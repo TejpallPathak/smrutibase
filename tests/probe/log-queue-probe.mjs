@@ -2,7 +2,7 @@
 // takes the logs table away, so the writer's next batch fails; once the table is back, logging must go on. PocketBase
 // loses the failed batch's entries too. Then a burst of requests, each with its own URL, must all be in the log.
 //
-//   node tests/probe/log-queue-probe.mjs sb [requests]     (default 60,000 requests, 256 at a time)
+//   node tests/probe/log-queue-probe.mjs sb [requests]     (default 60,000 requests, 128 at a time)
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { Agent, request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -19,7 +19,9 @@ routerAdd("POST", "/table/{to}", (e) => {
 })
 `);
 const server = await startServer(kind, { extraArgs: [`--hooksDir=${hooksDir}`] });
-const agent = new Agent({ keepAlive: true, maxSockets: 256 });
+// Windows refuses a connection while 200 others wait to be accepted, which a busy machine can reach.
+const CONNECTIONS = 128;
+const agent = new Agent({ keepAlive: true, maxSockets: CONNECTIONS });
 try {
   const url = new URL(server.url);
   const send = (method, path, token) => new Promise((done, fail) => {
@@ -47,7 +49,7 @@ try {
 
   let next = 0;
   const t0 = performance.now();
-  await Promise.all(Array.from({ length: 256 }, async () => { while (next < total) { const i = next++; await send('GET', `/api/health?burst=${i}`); } }));
+  await Promise.all(Array.from({ length: CONNECTIONS }, async () => { while (next < total) { const i = next++; await send('GET', `/api/health?burst=${i}`); } }));
   const seconds = (performance.now() - t0) / 1000;
   const stored = await settled('burst');
   console.log(`burst: ${total} requests in ${seconds.toFixed(1)} s, ${stored} in the log`);

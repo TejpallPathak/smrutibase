@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using SmrutiBase.GoHttp;
 
 namespace SmrutiBase.Tests.Files;
@@ -142,8 +144,84 @@ public sealed class GoOsTests : IDisposable
     public void SplitPath_splits_as_removeall_at_does(string path, string parent, string name) => Assert.Equal((parent, name), GoOs.SplitPath(path));
 
     [Fact]
-    public void A_folder_has_the_size_stat_gives_it() =>
-        Assert.Equal(OperatingSystem.IsWindows() ? 0 : 4096, GoOs.Stat(Folder("sub")).Size);
+    public void A_folder_has_the_size_stat_gives_it()
+    {
+        var folder = Folder("sub");
+        for (var i = 0; i < 40; i++) File_($"sub/file-{i}.txt");
+        var size = GoOs.Stat(folder).Size;
+        Assert.True(size > 0);
+        Assert.Equal(size, GoOs.StatInfo(folder).Size());
+        if (!OperatingSystem.IsWindows())
+        {
+            string[] args = OperatingSystem.IsMacOS() ? ["-f", "%z", folder] : ["-c", "%s", folder];
+            using var stat = Process.Start(new ProcessStartInfo("stat", args) { RedirectStandardOutput = true })!;
+            Assert.Equal(long.Parse(stat.StandardOutput.ReadToEnd()), size);
+        }
+    }
+
+    [Fact]
+    public void A_file_has_no_names_to_list()
+    {
+        using var file = GoOs.OpenFile(File_("a.txt"), 0, 0);
+        Assert.Equal(OperatingSystem.IsMacOS() ? "fdopendir <W>/a.txt: not a directory" : On("readdir <W>/a.txt: The system cannot find the path specified.", "readdirent <W>/a.txt: not a directory"),
+            Error(() => file.ReadDirNames(-1)));
+    }
+}
+
+/// <summary>os.Getwd. The current folder is the whole process's, so nothing runs beside these tests.</summary>
+[Collection(Timing.Alone)]
+public sealed class WorkingFolderTests : IDisposable
+{
+    readonly TempDir _temp = new();
+    readonly string _before = Directory.GetCurrentDirectory();
+    readonly string? _pwd = Environment.GetEnvironmentVariable("PWD");
+
+    public void Dispose()
+    {
+        Directory.SetCurrentDirectory(_before);
+        Environment.SetEnvironmentVariable("PWD", _pwd);
+        _temp.Dispose();
+    }
+
+    [Fact]
+    public void A_short_name_stays_short_on_Windows()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "short 8.3 names exist on Windows only");
+        var folder = Directory.CreateDirectory(_temp.File("a folder with a long name")).FullName;
+        var buffer = new char[300];
+        var name = new string(buffer, 0, (int)GetShortPathName(folder, buffer, buffer.Length));
+        Assert.SkipUnless(name.Contains('~'), "this drive makes no short names");
+        Assert.True(SetCurrentDirectory(name)); // .NET's own SetCurrentDirectory makes the name long first
+        Assert.Equal(name, GoOs.Getwd());
+        Assert.Equal(name + "\\x.txt", GoFilepath.Abs("x.txt"));
+    }
+
+    [Fact]
+    public void PWD_names_the_folder_while_it_is_the_current_one()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Go doesn't read PWD on Windows");
+        var folder = Directory.CreateDirectory(_temp.File("real")).FullName;
+        var link = _temp.File("link");
+        Directory.CreateSymbolicLink(link, folder);
+        Directory.SetCurrentDirectory(link);
+        var real = Directory.GetCurrentDirectory();
+        Assert.NotEqual(link, real);
+
+        Environment.SetEnvironmentVariable("PWD", link);
+        Assert.Equal(link, GoOs.Getwd());
+        Assert.Equal(link + "/x.txt", GoFilepath.Abs("x.txt"));
+        foreach (var other in new[] { null, "", "real", _temp.Path, link + "/missing" })
+        {
+            Environment.SetEnvironmentVariable("PWD", other);
+            Assert.Equal(real, GoOs.Getwd());
+        }
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = CharSet.Unicode)]
+    private static extern uint GetShortPathName(string name, [Out] char[] buffer, int size);
+
+    [DllImport("kernel32.dll", EntryPoint = "SetCurrentDirectoryW", CharSet = CharSet.Unicode)]
+    private static extern bool SetCurrentDirectory(string name);
 }
 
 /// <summary>What Go's own resolver, which PocketBase has on Linux, says about a name it can't find.</summary>

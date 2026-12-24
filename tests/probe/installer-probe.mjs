@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { logsStored } from '../lib/logs.mjs';
 import { exePath, freePort } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -137,9 +138,11 @@ try {
   line('second serve: sign in as the new superuser', signIn.status);
   line('second serve: superusers', await superusers(srv, adminToken));
   line('second serve: the installer token afterwards', await superusers(srv, srv.token));
-  await sleep(3500); // the logs are written in batches, at least every 3 s
+  await logsStored(srv.url, adminToken);
   const logs = await api(srv, 'GET', `/api/logs?filter=${encodeURIComponent("message~'password' || data.error~'installer'")}&sort=created`, undefined, adminToken);
-  line('second serve: logs about the installer', logs.status === 200 ? logs.json.items.map((l) => `${l.level} ${l.message} ${JSON.stringify(l.data.error ?? '')}`) : logs.status);
+  line('second serve: logs about the installer', logs.status === 200
+    ? logs.json.items.map((l) => `${l.level} ${l.message} ${JSON.stringify(l.data.error ?? '')}`).sort() // the refused email is logged beside its request, in either order
+    : logs.status);
   await srv.stop();
 
   // ---- 3. serve with a superuser: no installer ----

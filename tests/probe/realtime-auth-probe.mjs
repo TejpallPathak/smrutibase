@@ -2,6 +2,7 @@
 // and the hooks that unset a client's auth). Prints one line per case; run it with pb and sb and diff the outputs.
 // Usage: node tests/probe/realtime-auth-probe.mjs [pb|sb]
 // Expected differences: none known.
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -113,7 +114,7 @@ try {
   await subscribe('connected via 203.0.113.9, subscribing via 198.51.100.7', id, undefined, { 'x-real-ip': '198.51.100.7' });
 
   // the request log's details for the refused cases (the log is written in batches)
-  await new Promise((r) => setTimeout(r, 3500));
+  await logsStored(srv.url, su);
   const logs = await api('GET', '/api/logs?perPage=100&sort=-created,-id&filter=' + encodeURIComponent("data.url = '/api/realtime' && data.method = 'POST' && data.status >= 400"), undefined, su);
   // requests of the same moment are logged in any order
   const refused = (logs.json?.items ?? []).map((item) => `${item.data.status} ${item.message} ${JSON.stringify(item.data.error ?? '')} ${JSON.stringify(item.data.details ?? '')}`);

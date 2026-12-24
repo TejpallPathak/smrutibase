@@ -337,7 +337,7 @@ internal static partial class GoFilepath
             if (GoWin.HasNul(path)) throw GoOs.EInval();
             return Clean(GoWin.FullPath(path, out var error) ?? throw GoErrno.Of(error));
         }
-        return IsAbs(path) ? Clean(path) : Join(Directory.GetCurrentDirectory(), path);
+        return IsAbs(path) ? Clean(path) : Join(GoOs.Getwd(), path);
     }
 
     // ---- Rel ---------------------------------------------------------------------------------------------------------

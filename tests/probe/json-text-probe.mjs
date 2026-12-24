@@ -10,6 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -73,7 +74,7 @@ try {
   await raw('PATCH', `/api/collections/texts/records/${ids.html}`, JSON.stringify({ t: texts.html + texts.emoji }));
   console.log('realtime: ' + show(Buffer.from((await reader.read()).value).toString('utf8')).replace(/^id:\S+?<U\+000A>/, ''));
 
-  await new Promise((r) => setTimeout(r, 3500));
+  await logsStored(server.url, token);
   print('logs', await raw('GET', `/api/logs?perPage=50&sort=@rowid&skipTotal=1&filter=${encodeURIComponent('message ~ "json " || (message ~ "filter" && message ~ "PATCH" = false && message ~ "/texts/")')}`, undefined, token));
   const db = new DatabaseSync(join(server.dataDir, 'auxiliary.db'), { readOnly: true });
   for (const r of db.prepare("SELECT data FROM _logs WHERE message LIKE 'json %' ORDER BY rowid").all()) console.log('stored log data: ' + show(r.data));

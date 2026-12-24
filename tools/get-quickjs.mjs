@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
+import { download } from './download.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [version, asset, expected] = readFileSync(join(here, 'quickjs', 'VERSION'), 'utf8').trim().split(/\s+/);
@@ -19,9 +20,7 @@ if (!process.argv.includes('--force') && existsSync(join(outDir, 'quickjs-amalga
 }
 
 const url = `https://github.com/quickjs-ng/quickjs/releases/download/${version}/${asset}`;
-const res = await fetch(url, { redirect: 'follow' });
-if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-const zip = Buffer.from(await res.arrayBuffer());
+const zip = await download(url);
 const actual = createHash('sha256').update(zip).digest('hex');
 if (actual !== expected) throw new Error(`SHA-256 mismatch for ${url}: expected ${expected}, got ${actual}`);
 

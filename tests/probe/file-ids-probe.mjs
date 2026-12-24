@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -125,7 +126,7 @@ try {
   await step('a record with two file fields', () => create('goodrecord00002', { title: 'ok' }, { doc: { name: 'one.txt', text: '1' }, more: { name: 'two.txt', text: '2' } }));
   await step('its folder goes with it', () => send('DELETE', '/api/collections/docs/records/goodrecord00002', null, token), true);
   // the warnings PocketBase logs for the clean-ups it refused
-  await new Promise((r) => setTimeout(r, 3500));
+  await logsStored(server.url, token);
   const logs = (await send('GET', `/api/logs?perPage=200&sort=created&filter=${encodeURIComponent('level > 0')}`, null, token)).body.items ?? [];
   const seen = new Map();
   for (const l of logs) { const line = `${l.level} ${l.message} ${mask(JSON.stringify({ error: l.data.error, failedToDelete: l.data.failedToDelete }))}`; seen.set(line, (seen.get(line) ?? 0) + 1); }

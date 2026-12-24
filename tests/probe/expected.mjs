@@ -39,7 +39,7 @@ export const expected = {
   complete: { seconds: 1, lines: 121 },
   'concurrent-updates': { check: true, seconds: 9, lines: 36 },
   cors: { seconds: 6, lines: 64 },
-  crons: { seconds: 46, lines: 88 },
+  crons: { seconds: 46, lines: 90 },
   dbx: { seconds: 10, lines: 293 },
   dev: { seconds: 26, lines: 161 },
   encryption: {
@@ -82,7 +82,7 @@ export const expected = {
   'os-js': {
     seconds: 7, lines: 100, why: [identity],
     mask: [
-      [/^((?:stat time|modTime): object array \[.*,)3\d(,|\])/, '$1<length>$2'], // the zeros a time's nanoseconds end in are left out
+      [/^((?:stat time|modTime): object array \[.*,)[23]\d(,|\])/, '$1<length>$2'], // the zeros a time's nanoseconds end in are left out (22 letters without any, in UTC)
       // sys() of a FileInfo: null in SmrutiBase off Windows (RESULTS §8), Go's Stat_t in PocketBase, whose fields differ by system and CPU
       ...(process.platform === 'win32' ? [] : [[/^(stat file: .*"object","object",)(?:\[[^\]]*\]|"null")/, '$1<sys>']]),
     ],

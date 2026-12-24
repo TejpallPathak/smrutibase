@@ -142,6 +142,14 @@ export async function startSmtp({ username = '', password = '', name = 'smtp.tes
       const deadline = Date.now() + timeoutMs;
       while (sockets.size && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
     },
+    /**
+     * Resolves once the send that a request started has ended on the server too. A server sets its "try again later"
+     * guard only after its mail client is done, which is later than the moment the message arrives here.
+     */
+    async sent() {
+      await this.idle();
+      await new Promise((r) => setTimeout(r, 300));
+    },
     clear() { messages.length = 0; log.length = 0; },
     async stop() {
       for (const s of sockets) s.destroy();

@@ -1,7 +1,7 @@
 // One command for the whole local check: build, then every test that runs on this machine.
 // Usage: node tools/check.mjs [--no-build] [--only=step,step] [--skip=step,step]
 //        node tools/check.mjs --pr [--no-build]   before every pull request: what its CI runs, in parallel (below)
-// Steps, in order: pocketbase, admin-ui, quickjs, sqlite, publish, unit, jsvm, compat, routes, jshooks, migrations,
+// Steps, in order: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations,
 // skill, probes, sample, admin, frontends. The quickjs step builds QuickJS-ng from its pinned source, which the
 // server links in (it skips an unchanged build); on Windows the sqlite step builds SQLite from the Windows pin, which
 // the server links in there (elsewhere it is skipped); the jsvm step publishes the binding's check program; the sample
@@ -53,6 +53,7 @@ const steps = [
     return r.code || (warnings.length ? 1 : 0);
   }],
   ['unit', "Unit tests, with PocketBase's own test tables", () => run('dotnet', ['test', '--project', 'tests/unit', '-c', 'Release']).code],
+  ['tools', "The tools' own tests", () => run('node', ['--test', 'tests/tools/*.test.mjs']).code],
   ['jsvm', 'QuickJS-ng (pinned source) and its binding layer, under Native AOT', () => run('node', ['tests/jsvm/jsvm.mjs']).code],
   ['compat', 'PocketBase JS SDK compatibility (both servers)', () => npmCi('tests') || run('node', ['tests/compat/compat.mjs']).code],
   ['routes', 'Custom routes, middlewares and request hooks (both servers)', () => npmCi('tests') || run('node', ['tests/hooks/hooks.mjs']).code],
@@ -122,7 +123,7 @@ if ('pr' in args) {
   if (built) {
     const suites = async () => {
       await step('unit', 'dotnet', ['test', '--project', 'tests/unit', '-c', 'Release', '--no-build']);
-      await Promise.all([node('compat', 'tests/compat/compat.mjs'), node('routes', 'tests/hooks/hooks.mjs'), node('jshooks', 'tests/jshooks/jshooks.mjs'), node('skill', 'tests/skill/skill.mjs')]);
+      await Promise.all([node('compat', 'tests/compat/compat.mjs'), node('routes', 'tests/hooks/hooks.mjs'), node('jshooks', 'tests/jshooks/jshooks.mjs'), node('skill', 'tests/skill/skill.mjs'), node('tools', '--test', 'tests/tools/*.test.mjs')]);
       await node('migrations', 'tests/migrations/migrations.mjs'); // after the hooks suite, whose build touches the same library
       await Promise.all([
         node('jsvm', 'tests/jsvm/jsvm.mjs').then(() => node('sample', 'tests/sample/sample.mjs', ...(win ? ['--static-sqlite=tools/bin/sqlite'] : []))),

@@ -118,7 +118,7 @@ try {
 
   // log effects: send one request per setting and read the newest log entry
   const lastLog = async (marker) => {
-    await new Promise((r) => setTimeout(r, 3500));
+    await new Promise((r) => setTimeout(r, 6000)); // stored every 3 s; some of these settings keep a marked request out of the log
     const list = await pb.logs.getList(1, 5, { filter: `data.url ~ '${marker}'`, sort: '-created' });
     // requests of the same moment are logged in any order
     list.items.sort((a, b) => (a.data.url < b.data.url ? -1 : 1));

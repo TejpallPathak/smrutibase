@@ -12,6 +12,7 @@
 //    500, when "fields" is a plain value; SmrutiBase ignores it.
 //  - settings: a @jsonPayload of null makes PocketBase panic (500); SmrutiBase changes nothing.
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { LOG_MARK, logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const srv = await startServer(process.argv[2] ?? 'pb');
@@ -50,6 +51,8 @@ try {
   for (const e of [[['@jsonPayload', JSON.stringify({ requests: [item('a')] })], ['@jsonPayload', JSON.stringify({ requests: [item('b')] })]], [['@jsonPayload', JSON.stringify({ requests: [item('a'), item('c')] })], ['@jsonPayload', '{}']], [['@jsonPayload', '{x'], ['@jsonPayload', JSON.stringify({ requests: [item('d')] })]], [['@jsonPayload', JSON.stringify({ requests: [item('a')] })], ['@jsonPayload', '{"requests":null}']], [['@jsonPayload', JSON.stringify({ requests: [item('a')] })], ['@jsonPayload', '{"requests":[{"method":"POST"}]}']], [['requests', 'x']], [['x', 'y']]]) for (const type of ['form', 'url']) {
     const [s, j] = await send('POST', '/api/batch', e, type); console.log(`batch ${type} ${JSON.stringify(e).slice(0, 200)}: ${s} ${JSON.stringify(Array.isArray(j) ? j.map((x) => [x.status, x.body.t]) : j)}`);
   }
-  await new Promise((r) => setTimeout(r, 3300));
-  for (const l of (await su.logs.getList(1, 200, { filter: 'data.status >= 400', sort: '@rowid' })).items) console.log(`log ${l.message}: ${l.data.error} | ${JSON.stringify(l.data.details)}`.replaceAll('unable to', 'cannot'));
+  await logsStored(srv.url, token, { failing: true }); // the forms above changed the log's settings
+  const logs = (await su.logs.getList(1, 200, { filter: `data.status >= 400 && data.url !~ '${LOG_MARK}'`, sort: '@rowid' })).items;
+  // sorted: PocketBase logs requests that follow each other closely in either order
+  for (const l of logs.map((l) => `log ${l.message}: ${l.data.error} | ${JSON.stringify(l.data.details)}`.replaceAll('unable to', 'cannot')).sort()) console.log(l);
 } finally { await srv.stop(); }

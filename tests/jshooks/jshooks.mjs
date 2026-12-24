@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startOAuth2 } from '../lib/oauth2.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { exePath, label, root, startServer } from '../lib/servers.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -341,7 +342,7 @@ async function scenario(kind) {
     await step('api: the old token no longer works', () => get('/js/api/auth', { token: ut }));
 
     // ---- request logs of the steps above ----
-    await sleep(3500); // both servers write request logs in batches (every 3 s)
+    await logsStored(base, st);
     // A recovered panic's details end with the stack: Go's goroutine dump there, the .NET stack trace here. A thrown
     // value that isn't an Error has no position in QuickJS-ng (goja records where it was thrown), so it is left out.
     await step('request logs (a panic\'s stack and a thrown string\'s position masked)', async () => {

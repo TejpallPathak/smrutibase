@@ -30,7 +30,7 @@ Standard GitHub-hosted runners are free for this public repository. Still pick o
 - In `matrix.yml` every test step runs once the build is ready, even after an earlier test failed: give the last setup step an `id` (`packages` in the OS jobs, `ready` in the distros jobs) and each test `if: ${{ !cancelled() && steps.<id>.outcome == 'success' }}` (plus its own condition). Otherwise one failed check skips every later suite, and a run shows one failure at a time.
 - Upload artifacts only on failure, `retention-days: 3`. The one exception is `ci.yml`'s `build`, which its other jobs download (`retention-days: 1`).
 - Use Linux runners for everyday work. No larger runners and no paid Marketplace actions.
-- QuickJS-ng and, on Windows, SQLite are built before the publish and kept in the Actions cache; the key is a hash of their versions and build scripts, so repeat runs skip the compile.
+- QuickJS-ng and, on Windows, SQLite are built before the publish and kept in the Actions cache; the key is a hash of their versions and build scripts, so repeat runs skip the compile. The pinned PocketBase is kept there too: its server refuses connections when many jobs download at once. Tools download only through `tools/download.mjs`, which tries again when a server is busy.
 - The Linux release build lives in `tools/release/build-linux.sh`, called by both the matrix's distro jobs and `release.yml`. Change the build there, not in a workflow, so the two can't drift apart. It writes each publish log as `<out>-publish.log`.
 - Lint workflows before handing them over: `actionlint` (a single binary from rhysd/actionlint's releases, checked against its `checksums.txt`; keep it outside the repo).
 

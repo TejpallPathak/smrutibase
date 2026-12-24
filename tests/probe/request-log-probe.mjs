@@ -14,6 +14,7 @@
 // Expected differences: none.
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
 import { EventSource } from 'eventsource';
+import { LOG_MARK, logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 import { startSmtp, mailToken } from '../lib/smtp.mjs';
 import { startS3 } from '../lib/s3.mjs';
@@ -44,10 +45,10 @@ async function section(title, run, filter) {
     await su.collection('_superusers').authWithPassword(srv.email, srv.password);
     const mask = masker();
     await run({ srv, su, st: su.authStore.token, mask });
-    await sleep(3500); // the request log is written in batches
+    await logsStored(srv.url, su.authStore.token);
     const list = [];
     for (let page = 1; ; page++) {
-      const res = await su.logs.getList(page, 500, { filter: `data.url !~ '/api/logs' && (${filter})`, sort: 'created' });
+      const res = await su.logs.getList(page, 500, { filter: `data.url !~ '/api/logs' && data.url !~ '${LOG_MARK}' && (${filter})`, sort: 'created' });
       list.push(...res.items);
       if (page >= res.totalPages) break;
     }
@@ -196,6 +197,7 @@ await section('4. answers before errors, and answers without a body', async (ctx
     const mailTo = async (to, subject) => {
       const m = await smtp.waitFor((x) => x.to.includes(to) && x.raw.includes(subject));
       smtp.messages.splice(smtp.messages.indexOf(m), 1);
+      await smtp.sent(); // a second request right after it must meet the resend guard
       return mailToken(m.raw);
     };
 

@@ -31,7 +31,7 @@ sealed class TempDir : IDisposable
     }
 }
 
-/// <summary>The tests that measure time: they run one after another, with nothing beside them.</summary>
+/// <summary>The tests that measure time or change something of the whole process: they run one after another, with nothing beside them.</summary>
 [CollectionDefinition(Alone, DisableParallelization = true)]
 public class Timing
 {

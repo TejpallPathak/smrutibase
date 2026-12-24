@@ -3,6 +3,7 @@
 // file clean-ups, realtime delete events, and a rollback when one delete fails. Scaffolds are the new collection of each
 // type, as PocketBase's admin UI starts them. Prints one line per case; run it with pb and sb and diff the outputs.
 // Usage: node tests/probe/truncate-scaffolds-probe.mjs [pb|sb]
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -161,7 +162,7 @@ try {
   await show('truncate _otps', 'DELETE', '/api/collections/_otps/truncate', undefined, su);
 
   console.log('== 6. request log');
-  await sleep(3500);
+  await logsStored(srv.url, su);
   const logs = await api('GET', `/api/logs?perPage=50&sort=created&filter=${encodeURIComponent("data.url ~ '/truncate' || data.url ~ '/scaffolds'")}`, undefined, su);
   line('request log', logs.json.items.map((l) => `${l.level} ${l.data.method} ${l.data.url} ${l.data.status} ${JSON.stringify(l.data.error ?? '')} ${JSON.stringify(l.data.details ?? '')}`));
 } finally {

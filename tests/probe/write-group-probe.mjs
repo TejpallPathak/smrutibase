@@ -1,6 +1,6 @@
 // Probe: record writes that share a transaction (TASKS C1). When creates, updates and deletes wait for the one writing
 // connection, SmrutiBase runs them in one transaction, each in a savepoint. So this checks what must hold whatever the
-// grouping: with 200 requests at a time, some of which must fail,
+// grouping: with 128 requests at a time, some of which must fail,
 //  1. a value under a UNIQUE index is stored once, and each other request gets the 400 for it;
 //  2. a refused write leaves nothing behind, and doesn't undo the ones around it;
 //  3. updates of one record (count+) all count in SmrutiBase (PocketBase loses most of them: C7), and creates, updates, deletes and batches at the same time add up;
@@ -17,7 +17,7 @@ import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
 import { exePath, freePort, startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'sb';
-const agent = new Agent({ keepAlive: true, maxSockets: 200 });
+const agent = new Agent({ keepAlive: true, maxSockets: 128 }); // Windows refuses a connection while 200 others wait to be accepted
 const sender = (base, token) => {
   const url = new URL(base);
   return (method, path, body) => new Promise((done) => {

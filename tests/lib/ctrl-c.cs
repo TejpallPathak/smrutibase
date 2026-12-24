@@ -5,7 +5,7 @@
 //                           handler that returns TRUE; the "ignore" flag covers only Ctrl+C) and raises CTRL_C_EVENT or
 //                           CTRL_BREAK_EVENT for the processes on that console
 // tests/probe/terminate-probe.mjs uses both.
-// Usage: dotnet run tests/lib/ctrl-c.cs -- start <exe> [args...] | send <pid> c|break
+// Usage: dotnet run tests/lib/ctrl-c.cs -- start <exe> [args...] | send <pid> c|break (the probe builds a copy first)
 using System.Runtime.InteropServices;
 using System.Text;
 

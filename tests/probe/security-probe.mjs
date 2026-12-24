@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -384,7 +385,7 @@ try {
   // The request log of the calls that ended in a 500 (a Go panic): the error and the details up to the stack.
   const su = new PocketBase(server.url);
   await su.collection('_superusers').authWithPassword(server.email, server.password);
-  await new Promise((r) => setTimeout(r, 3500)); // the request log is written in batches
+  await logsStored(server.url, su.authStore.token);
   const logs = (await su.logs.getList(1, 200, { filter: 'data.status = 500', sort: 'created' })).items;
   console.log(`request log: ${logs.length} entries with status 500`);
   for (const l of logs) {
