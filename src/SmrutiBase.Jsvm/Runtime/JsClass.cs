@@ -109,6 +109,23 @@ internal abstract class JsClass(string name, Type type, JsClass? parent)
     public bool GoStruct { get; set; }
 
     /// <summary>
+    /// Whether two of the class's values are one Go value, where that isn't "the same .NET object": a named number or
+    /// string type compares its values, and a struct that Go passes by value is never equal to another copy of it.
+    /// </summary>
+    public Func<object, object, bool>? Same { get; set; }
+
+    /// <summary>
+    /// How goja compares the Go values behind two objects (objectGoReflect.equal): pointers by address, which is the .NET
+    /// object here; <see cref="Same"/> says otherwise. A map or a []any is never equal to another object for it.
+    /// </summary>
+    public static bool SameValue(object a, object b)
+    {
+        if (a.GetType() != b.GetType() || a is System.Collections.IDictionary) return false;
+        if (a is IGoPart part) return ReferenceEquals(part.Whole, ((IGoPart)b).Whole);
+        return Find(a.GetType())?.Same is { } same ? same(a, b) : ReferenceEquals(a, b);
+    }
+
+    /// <summary>
     /// The global constructor whose prototype the class's prototype inherits from ("Number" or "String"), for Go values
     /// of a named number or string type, which goja gives Number.prototype or String.prototype; null for Object.prototype.
     /// </summary>
@@ -310,6 +327,15 @@ internal interface IJsProxy
 internal sealed class JsErrorException(JsErrorKind kind, string message) : Exception(message)
 {
     public JsErrorKind Kind { get; } = kind;
+}
+
+/// <summary>
+/// An object made each time a script reads it, for a part of a Go value (a struct inside another one, a slice field): two of
+/// the same kind for one <see cref="Whole"/> are the same Go value (<see cref="JsClass.SameValue"/>).
+/// </summary>
+internal interface IGoPart
+{
+    object Whole { get; }
 }
 
 /// <summary>What a Proxy stands for when that isn't the .NET value itself: the value to export.</summary>

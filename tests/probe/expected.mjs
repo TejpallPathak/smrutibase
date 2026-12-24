@@ -17,7 +17,6 @@
 
 const strictDelete = 'the engine words the error of a strict-mode delete itself (RESULTS §8)';
 const goTrace = [/(\s|\\n)*goroutine \d+ \[running\].*?(?="|$)/g, '']; // the stack trace of a Go panic
-const identity = '=== between two objects for one Go value (TASKS B31)';
 
 export const expected = {
   'app-js': { seconds: 8, lines: 393, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
@@ -46,6 +45,13 @@ export const expected = {
     seconds: 3, lines: 40, mask: [goTrace],
     why: ['a stored value too short to hold a nonce makes PocketBase panic; SmrutiBase stops with an error'],
   },
+  'equality-js': {
+    seconds: 6, lines: 276,
+    why: [
+      'comparing two objects for a Go map type with methods ends the request with a 500 in PocketBase (a Go panic); here they are not equal',
+      'a list, a date or a rare part read twice from one object is a new object where goja keeps the first, and a list is the same one through two objects (RESULTS §8)',
+    ],
+  },
   expand: { seconds: 10, lines: 177 },
   'extras-js': { seconds: 10, lines: 305 },
   'field-checks': { seconds: 6, lines: 184 },
@@ -53,7 +59,7 @@ export const expected = {
   'file-ids': { seconds: 13, lines: 58 },
   fields: { seconds: 2, lines: 137 },
   files: { seconds: 6, lines: 208, mask: [[/("content-type":"image\/(?:png|jpeg)".*"content-length":)"\d+"(.*"body":"(?:png|jpe?g) )/, '$1"<size>"$2'], [/^(png thumb HEAD: .*"content-length":)"\d+"/, '$1"<size>"']] },
-  'filesystem-js': { seconds: 8, lines: 122, why: ['a file read back from a FormData is a new object', "a struct's []byte field is a copy (RESULTS §8)"] },
+  'filesystem-js': { seconds: 8, lines: 122, why: ["a struct's []byte field is a copy (RESULTS §8)"] },
   'form-body': {
     seconds: 9, lines: 130, mask: [goTrace],
     why: ['a form never opens a collection rule it does not send: PocketBase makes a locked rule public there', 'a plain "fields" and a @jsonPayload of null make PocketBase panic; SmrutiBase ignores them'],
@@ -80,7 +86,7 @@ export const expected = {
   'mails-js': { seconds: 24, lines: 2766, why: [strictDelete] },
   oauth2: { seconds: 31, lines: 897 },
   'os-js': {
-    seconds: 7, lines: 100, why: [identity],
+    seconds: 7, lines: 100,
     mask: [
       [/^((?:stat time|modTime): object array \[.*,)[23]\d(,|\])/, '$1<length>$2'], // the zeros a time's nanoseconds end in are left out (22 letters without any, in UTC)
       // sys() of a FileInfo: null in SmrutiBase off Windows (RESULTS §8), Go's Stat_t in PocketBase, whose fields differ by system and CPU
@@ -90,6 +96,7 @@ export const expected = {
   'otp-mfa': { seconds: 22, lines: 108 },
   'png-thumbs': { seconds: 6, lines: 24, mask: [[/ bytes=\d+/, '']], ignore: [/^(total bytes|first requests)/] },
   'public-files': { seconds: 5, lines: 34, why: ['Go reads content types from the Windows registry, which can name JavaScript differently'] },
+  'quoted-printable': { seconds: 5, lines: 151 },
   'rare-js': { seconds: 4, lines: 708 },
   ratelimit: { seconds: 17, lines: 96 },
   'realtime-auth': { seconds: 10, lines: 36 },
@@ -107,7 +114,7 @@ export const expected = {
     why: ['a transaction the SQL console leaves open is rolled back; PocketBase leaves it on a pooled connection, which reads old data'],
   },
   'system-tables': { check: true, seconds: 15, lines: 25, args: [] },
-  'template-js': { seconds: 6, lines: 32, why: [identity] },
+  'template-js': { seconds: 6, lines: 32 },
   terminate: { seconds: 8, lines: 40 },
   'truncate-scaffolds': { seconds: 10, lines: 44 },
   types: { check: true, seconds: 10, args: ['--listed'] },

@@ -14,7 +14,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { exePath, freePort, label, root } from '../lib/servers.mjs';
+import { exePath, freePort, hostProgram, label, root } from '../lib/servers.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -301,11 +301,7 @@ async function automigrate(kind) {
 
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7);
 const serverExe = exePath('sb'); // the published smrutibase server (SMRUTIBASE_EXE overrides it)
-const hostExe = join(root, 'tests', 'migrations', 'host', 'bin', 'Release', 'net11.0', 'migrationshost' + (process.platform === 'win32' ? '.exe' : ''));
-if (!only || only === 'host') {
-  const build = spawnSync('dotnet', ['build', join(root, 'tests', 'migrations', 'host'), '-c', 'Release', '-v', 'q', '-nologo'], { encoding: 'utf8' });
-  if (build.status !== 0) throw new Error(`building tests/migrations/host failed:\n${build.stdout}${build.stderr}`);
-}
+const hostExe = !only || only === 'host' ? hostProgram('tests/migrations/host', 'migrationshost') : null;
 
 // each scenario has folders and ports of its own, so they run at the same time
 const wanted = (name) => !only || only === name;

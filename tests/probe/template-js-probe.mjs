@@ -10,9 +10,6 @@
 // Each case is a function run in a hooks route as (show, fail, W): W is a work folder holding template files. The
 // cases share one registry, so the ones that add funcs come last. Masked: the work folder (<W>) and a func's address
 // (fmt's %v of a JS function).
-//
-// Known difference (TASKS B31, D23): goja's === compares the Go values two wrappers hold, so a cached renderer loaded
-// twice is === in PocketBase and not in SmrutiBase ("render reuse", the 9th value).
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

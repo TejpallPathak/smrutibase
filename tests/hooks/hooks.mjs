@@ -3,7 +3,6 @@
 // that binds the same hooks (built here first). Each step's status, chosen headers and body are compared field by
 // field after masking ids and dates, as the compat suite does.
 // Usage: node tests/hooks/hooks.mjs [--json=out.json]
-import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +10,7 @@ import { join } from 'node:path';
 import PocketBase from 'pocketbase';
 import { startOAuth2 } from '../lib/oauth2.mjs';
 import { logsStored, sortEntries } from '../lib/logs.mjs';
-import { label, root, startServer } from '../lib/servers.mjs';
+import { hostProgram, label, root, startServer } from '../lib/servers.mjs';
 import { mailParts, mailToken, startSmtp } from '../lib/smtp.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -668,9 +667,7 @@ function diff(a, b, path = '') {
 }
 
 // The SmrutiBase side is the C# host on the library.
-const build = spawnSync('dotnet', ['build', join(root, 'tests', 'hooks', 'host'), '-c', 'Release', '-v', 'q', '-nologo'], { encoding: 'utf8' });
-if (build.status !== 0) throw new Error(`building tests/hooks/host failed:\n${build.stdout}${build.stderr}`);
-process.env.SMRUTIBASE_EXE = join(root, 'tests', 'hooks', 'host', 'bin', 'Release', 'net11.0', 'hookshost' + (process.platform === 'win32' ? '.exe' : ''));
+process.env.SMRUTIBASE_EXE = hostProgram('tests/hooks/host', 'hookshost');
 
 const runs = [];
 for (const kind of ['pb', 'sb']) {

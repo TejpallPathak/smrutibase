@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 using SmrutiBase.GoHttp;
 
 namespace SmrutiBase;
@@ -191,10 +193,9 @@ internal sealed class GoRequestForm(HttpContext ctx)
         if (!ctx.Request.HasFormContentType) return new GoProtocolError(NotMultipart);
         try
         {
-            EnsureFormFeature();
-            Parts = await ctx.Request.ReadFormAsync(ctx.RequestAborted);
+            Parts = await ReadPartsAsync(ctx.RequestAborted);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ApiException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ApiException or GoNetError)
         {
             return Error(ex);
         }
@@ -206,20 +207,62 @@ internal sealed class GoRequestForm(HttpContext ctx)
         return formError;
     }
 
-    private static Exception Error(Exception ex) => ex is ApiException ? ex : new GoNetError(GoStr.FromText(ex.Message), ex);
+    private static Exception Error(Exception ex) => ex is ApiException or GoNetError ? ex : new GoNetError(GoStr.FromText(ex.Message), ex);
 
-    // The server's form reader with the request's body limit in place of its own smaller ones.
-    private void EnsureFormFeature()
+    // ASP.NET Core's FormFeature.InnerReadFormAsync for a multipart body, with two changes: the request's body limit in place
+    // of its own smaller ones, and a quoted-printable part is decoded, as Go's reader does.
+    private async Task<IFormCollection> ReadPartsAsync(CancellationToken ct)
     {
-        if (ctx.Features.Get<IFormFeature>() is LimitedFormFeature) return;
+        var options = new FormOptions();
         var max = (_state is null ? Apis.DefaultMaxBodySize : _state.BodyLimit) ?? long.MaxValue;
-        ctx.Features.Set<IFormFeature>(new LimitedFormFeature(ctx.Request, new FormOptions
+        var values = new KeyValueAccumulator();
+        FormFileCollection? files = null;
+        if (ctx.Request.ContentLength != 0)
         {
-            MultipartBodyLengthLimit = max,
-            ValueLengthLimit = (int)Math.Min(max, int.MaxValue),
-            ValueCountLimit = int.MaxValue,
-        }));
+            _ = MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var type);
+            var boundary = HeaderUtilities.RemoveQuotes(type?.Boundary ?? default);
+            if (StringSegment.IsNullOrEmpty(boundary)) throw new InvalidDataException("Missing content-type boundary.");
+            if (boundary.Length > options.MultipartBoundaryLengthLimit)
+                throw new InvalidDataException($"Multipart boundary length limit {options.MultipartBoundaryLengthLimit} exceeded.");
+            var reader = new MultipartReader(boundary.ToString(), ctx.Request.Body)
+            {
+                HeadersCountLimit = options.MultipartHeadersCountLimit,
+                HeadersLengthLimit = options.MultipartHeadersLengthLimit,
+                BodyLengthLimit = max,
+            };
+            while (await reader.ReadNextSectionAsync(ct) is { } section)
+            {
+                if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition))
+                    throw new InvalidDataException("Form section has invalid Content-Disposition value: " + section.ContentDisposition);
+                GoQuotedPrintable.Decode(section);
+                if (disposition.IsFileDisposition())
+                {
+                    var part = new FileMultipartSection(section, disposition);
+                    if (!section.Body.CanSeek)
+                    {
+                        // in memory, or in a temporary file once it is larger
+                        section.Body = new FileBufferingReadStream(section.Body, options.MemoryBufferThreshold);
+                        ctx.Response.RegisterForDispose(section.Body);
+                    }
+                    await section.Body.DrainAsync(ct);
+                    // a piece of a body that is kept (a batch item's), or a buffer of its own
+                    var file = section.BaseStreamOffset is { } offset
+                        ? new FormFile(ctx.Request.Body, offset, section.Body.Length, part.Name, part.FileName)
+                        : new FormFile(section.Body, 0, section.Body.Length, part.Name, part.FileName);
+                    file.Headers = new HeaderDictionary(section.Headers);
+                    (files ??= []).Add(file);
+                }
+                else if (disposition.IsFormDisposition())
+                {
+                    var part = new FormMultipartSection(section, disposition);
+                    values.Append(part.Name, await part.GetValueAsync(ct));
+                }
+            }
+        }
+        if (ctx.Request.Body.CanSeek) ctx.Request.Body.Seek(0, SeekOrigin.Begin);
+        var form = values.HasValues || files is not null ? new FormCollection(values.GetResults(), files) : FormCollection.Empty;
+        // a program's own ctx.Request.Form finds them too
+        ctx.Features.Set<IFormFeature>(new FormFeature(form));
+        return form;
     }
-
-    private sealed class LimitedFormFeature(HttpRequest request, FormOptions options) : FormFeature(request, options);
 }

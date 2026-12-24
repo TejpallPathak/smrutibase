@@ -10,11 +10,10 @@ What is built, what is open, and the technical decisions behind the code. Commen
 
 | # | Task | Notes |
 |---|---|---|
-| B31 | `===` between two objects for the same Go value in JS hooks | goja compares the Go values two wrapper objects hold, so `info.mode() === info.mode()` is true. QuickJS-ng compares the objects, and SmrutiBase makes a new one each time, so it is false. A fix needs one object per Go value and VM, or a hook in the engine's strict equality; measure its cost first |
 | E1 | Admin UI: what PocketBase's still has and ours lacks | API preview docs, the relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions |
 | E2 | Automatic HTTPS (`serve domain.com`) and the `update` command | Today TLS ends at a reverse proxy. Built-in HTTPS on Linux would load OpenSSL, which the server avoids on purpose, so it needs a design first |
 | E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
-| T4 | A script that measures which code no test reaches | Measured by hand on 2026-12-24 with `dotnet-coverage` on a JIT build of the server. The largest untested parts: failure branches of a restore, C# migration snapshots, quoted-printable multipart parts, and rarely used `$os`, `$template` and mail parsing code |
+| T6 | Tests for what `tools/coverage.mjs` lists first | 83.8% of the lines were reached on 2026-12-25 (Windows x64). The largest parts without a test: the HTML parser's rare modes (an email's plain text), `os.Root` and `$os.cmd`'s rare members, printing and quoting in `$template`, dates in unusual formats, BMP thumbnails. Code for Linux and macOS counts as not reached on Windows |
 
 ## Decisions
 
@@ -70,8 +69,10 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | B13 | Collection editing: fields and collections renamed, fields removed, every option checked, Go's regular expressions | `Core/CollectionValidation.cs`, `Core/FieldValidation.cs`, `Core/GoRegexp/`, `collections-edit-probe.mjs`, `regex-probe.mjs` |
 | B14, B38 | `?fields=` on every JSON answer; since 2026-12-24 a port of PocketBase's picker (nested paths in JSON fields, `:excerpt` of HTML, its errors) | `Core/Picker.cs`, `fields-probe.mjs` |
 | B28 | `Object.keys`, `for...in`, spreads and destructuring of host objects in JS hooks | A Go value's fields and methods are the object's own properties, in goja's order (`QuickJs/`, `Runtime/JsClass.cs`, `Binds/GoKeys.cs`, `tools/quickjs/engine.c`); `const { findRecordById } = $app` works, and about 60 members that nobody had missed were added on the way. `keys-js-probe.mjs`: 370 lines, 12 known differences |
+| B31 | `===` between two objects for the same Go value in JS hooks | Equal, as in PocketBase, with every way to compare; a `Map` or a `Set` still finds the object itself (2026-12-25). The engine asks the binding only when two different host objects or Go lists meet (`tools/quickjs/engine.c`, `JsClass.SameValue`). `equality-js-probe.mjs`: 276 lines, 48 known differences; three other probes lost a known difference each |
 | B39 | JSON nested up to 10,000 levels in every program on the library | Every walk over JSON is a loop, and `Json.Parse` limits what one text may cost (`Core/Json.cs`, `tests/unit/Json`, the hooks suite) |
 | B40 | `$os`, `$http` and time zones on Linux and macOS as PocketBase has them there | The first run of every probe on Linux (2026-12-24) found what no test had compared there: `rename`, `removeAll`, `truncate` and `openRoot` with Go's errors, a rename that never replaces an empty folder, a folder's size, the name server in a failed lookup, and the local zone's name when `TZ` is set. The first run on macOS and ARM64 (the same day) found the rest: thumbnails with the pixels PocketBase gives them on ARM64, a folder's real size, and `$os.getwd()` with a short Windows name or a linked folder as given (`Core/GoOsFiles.cs`, `Core/GoUnixStat.cs`, `Core/GoHttp/GoNetErrors.cs`, `Core/GoZoneInfo.cs`, `Core/Thumbs.cs`, `tests/unit/Files`) |
+| B41 | Form parts sent as quoted-printable | Decoded as Go's `mime/multipart` does, in values, files, batches and backup uploads (`Core/Router/GoQuotedPrintable.cs`). Before (also in 0.1.1), the text was stored as it was sent, a file too. `tools/coverage.mjs` showed that no test had ever run the decoder. `quoted-printable-probe.mjs`: 151 lines, identical |
 | B15 | WebP thumbnails | `Core/WebP/`, `webp-thumbs-probe.mjs` |
 | B16 | JSON text escaped as Go's json v2 escapes it | `Core/GoJsonEncoder.cs`, `json-text-probe.mjs` |
 | B17, B19 | Request bodies read as PocketBase's `BindBody` reads them: JSON, forms, `@jsonPayload`, and Go's error texts in the log | `Core/GoShape.cs`, `body-probe.mjs`, `json-body-probe.mjs`, `form-body-probe.mjs`. One difference on purpose: a form never opens a collection rule it doesn't send (PocketBase turns a locked rule into a public one there) |
@@ -132,7 +133,8 @@ The numbers and methods are in [RESULTS §3](RESULTS.md).
 
 | # | Task | Result |
 |---|---|---|
-| T1 | One suite of every probe, with a verdict | 70 probes, about 16,000 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
+| T1 | One suite of every probe, with a verdict | 72 probes, about 16,000 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
 | T2 | Unit tests | 263 tests in one xUnit project (`tests/unit`), with 317 cases from PocketBase's own Go tests; it replaced three check programs |
 | T3 | One process for every change | `tools/check.mjs --pr` locally, the same tests in CI in parallel jobs with one verdict, and a guard that a change has a test (D26) |
+| T4 | A script that shows which code no test reaches | `node tools/coverage.mjs` (Windows x64, about five minutes): the suites on builds that count the lines they run, then the files and methods with the most lines left (2026-12-25). It found B41 on its first day |
 | T5 | Probes that pass on slow machines too | They wait for the event itself, not for a fixed time (`tests/lib/logs.mjs`, `sent` in `tests/lib/smtp.mjs`), and downloads try again (`tools/download.mjs`). All 70 passed twice in a row on 4 of 28 CPUs (2026-12-24, Windows x64) |

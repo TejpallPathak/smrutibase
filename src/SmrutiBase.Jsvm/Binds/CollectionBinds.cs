@@ -84,9 +84,10 @@ internal static class CollectionBinds
     static readonly JsClass<Collection> CollectionModelClass = CollectionClass.View("BaseModel");
 
     /// <summary>A Go []string with JSON methods (types.JSONArray[string]): its string form is its JSON.</summary>
-    internal sealed class JsonStringArray(List<string> items)
+    internal sealed class JsonStringArray(List<string> items) : IGoPart
     {
         public List<string> Items { get; } = items;
+        object IGoPart.Whole => Items;
     }
 
     internal static readonly JsClass<JsonStringArray> JsonArrayClass = new JsClass<JsonStringArray>("JSONArray")
@@ -403,34 +404,40 @@ internal static class CollectionBinds
 
     // ---- the auth collection options --------------------------------------------------------------------------------
 
-    internal sealed class AuthAlertView(AuthOptions a)
+    internal sealed class AuthAlertView(AuthOptions a) : IGoPart
     {
         public AuthOptions A { get; } = a;
+        object IGoPart.Whole => A;
     }
 
-    internal sealed class OAuth2View(AuthOptions a)
+    internal sealed class OAuth2View(AuthOptions a) : IGoPart
     {
         public AuthOptions A { get; } = a;
+        object IGoPart.Whole => A;
     }
 
-    internal sealed class MappedFieldsView(AuthOptions a)
+    internal sealed class MappedFieldsView(AuthOptions a) : IGoPart
     {
         public AuthOptions A { get; } = a;
+        object IGoPart.Whole => A;
     }
 
-    internal sealed class PasswordAuthView(AuthOptions a)
+    internal sealed class PasswordAuthView(AuthOptions a) : IGoPart
     {
         public AuthOptions A { get; } = a;
+        object IGoPart.Whole => A;
     }
 
-    internal sealed class MfaView(AuthOptions a)
+    internal sealed class MfaView(AuthOptions a) : IGoPart
     {
         public AuthOptions A { get; } = a;
+        object IGoPart.Whole => A;
     }
 
-    internal sealed class OtpView(AuthOptions a)
+    internal sealed class OtpView(AuthOptions a) : IGoPart
     {
         public AuthOptions A { get; } = a;
+        object IGoPart.Whole => A;
     }
 
     // An option's own Validate (the checks PocketBase makes on the whole collection aside).

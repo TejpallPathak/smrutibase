@@ -182,7 +182,7 @@ internal sealed class GoMultipartPart : Stream
     private readonly GoMultipartReader _owner;
     private long _total;
     private bool _ended;
-    private QuotedPrintable? _decoder;
+    private GoQuotedPrintable? _decoder;
     private string? _disposition;
     private Dictionary<string, string>? _parameters;
 
@@ -196,10 +196,10 @@ internal sealed class GoMultipartPart : Stream
         var part = new GoMultipartPart(owner);
         var header = await GoHeader.ReadMimeHeaderAsync(owner.Reader, ct);
         foreach (var (k, list) in header.Entries) part.Header.Header![GoStr.ToText(k)] = list.ConvertAll(GoStr.ToText);
-        if (!raw && header.Get("Content-Transfer-Encoding").Equals("quoted-printable", StringComparison.OrdinalIgnoreCase))
+        if (!raw && GoQuotedPrintable.Is(header.Get("Content-Transfer-Encoding")))
         {
             part.Header.Header!.Remove("Content-Transfer-Encoding");
-            part._decoder = new QuotedPrintable(part.ReadRawAsync);
+            part._decoder = new GoQuotedPrintable(part.ReadRawAsync, part.AtEndAsync);
         }
         return part;
     }
@@ -247,16 +247,29 @@ internal sealed class GoMultipartPart : Stream
         }
     }
 
+    // whether the part's content has been read, without reading on
+    private async ValueTask<bool> AtEndAsync(CancellationToken ct)
+    {
+        while (!_ended)
+        {
+            var (n, end) = _owner.Scan(_total, _owner.Reader.SawEof);
+            if (n > 0 || (!end && _owner.Reader.SawEof)) return false;
+            if (end) return true;
+            await _owner.Reader.PeekAsync(_owner.Reader.Buffered + 1, ct);
+        }
+        return true;
+    }
+
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
         _decoder is { } d ? d.ReadAsync(buffer, cancellationToken) : ReadRawAsync(buffer, cancellationToken);
 
-    /// <summary>Part.Close: reads the rest of the part.</summary>
+    /// <summary>Part.Close: reads the rest of the part, decoded: after an error of the decoder the rest stays, as in Go.</summary>
     public async Task SkipAsync(CancellationToken ct)
     {
         var buffer = new byte[4096];
         try
         {
-            while (await ReadRawAsync(buffer, ct) > 0)
+            while (await ReadAsync(buffer.AsMemory(), ct) > 0)
             {
             }
         }
@@ -281,87 +294,4 @@ internal sealed class GoMultipartPart : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-    /// <summary>Go's mime/quotedprintable Reader over a part, line by line.</summary>
-    private sealed class QuotedPrintable(Func<Memory<byte>, CancellationToken, ValueTask<int>> read)
-    {
-        private readonly List<byte> _raw = [];
-        private byte[] _line = [];
-        private int _at;
-        private bool _sourceEnded;
-
-        public async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct)
-        {
-            while (_at == _line.Length)
-            {
-                if (await NextLineAsync(ct) is not { } raw) return 0;
-                (_line, _at) = (Decode(raw), 0);
-            }
-            var n = Math.Min(buffer.Length, _line.Length - _at);
-            _line.AsSpan(_at, n).CopyTo(buffer.Span);
-            _at += n;
-            return n;
-        }
-
-        private async ValueTask<byte[]?> NextLineAsync(CancellationToken ct)
-        {
-            var chunk = new byte[4096];
-            while (true)
-            {
-                var i = _raw.IndexOf((byte)'\n');
-                if (i >= 0 || _sourceEnded)
-                {
-                    if (_raw.Count == 0) return null;
-                    var n = i >= 0 ? i + 1 : _raw.Count;
-                    var line = _raw.GetRange(0, n).ToArray();
-                    _raw.RemoveRange(0, n);
-                    return line;
-                }
-                var got = await read(chunk, ct);
-                if (got == 0) _sourceEnded = true;
-                else _raw.AddRange(chunk.AsSpan(0, got));
-            }
-        }
-
-        private static byte[] Decode(byte[] line)
-        {
-            var hasLf = line[^1] == '\n';
-            var hasCr = hasLf && line.Length > 1 && line[^2] == '\r';
-            var text = line.AsSpan().TrimEnd(" \t\r\n"u8);
-            var soft = text.EndsWith("="u8);
-            if (soft)
-            {
-                var stripped = line.AsSpan(text.Length);
-                text = text[..^1];
-                if (!stripped.StartsWith("\n"u8) && !stripped.StartsWith("\r\n"u8) && stripped.Length > 0)
-                    throw new GoNetError("quotedprintable: invalid bytes after =: " + GoStr.Quote(GoStr.FromBytes(stripped)));
-            }
-            var output = new List<byte>(line.Length);
-            for (var i = 0; i < text.Length; i++)
-            {
-                var b = text[i];
-                if (b == '=')
-                {
-                    if (i + 2 >= text.Length) throw GoNetError.UnexpectedEof();
-                    var (hi, lo) = (Hex(text[i + 1]), Hex(text[i + 2]));
-                    if (hi < 0 || lo < 0)
-                        throw new GoNetError("quotedprintable: invalid hex byte 0x" + (hi < 0 ? text[i + 1] : text[i + 2]).ToString("x2", System.Globalization.CultureInfo.InvariantCulture));
-                    output.Add((byte)(hi << 4 | lo));
-                    i += 2;
-                }
-                else if (b is (byte)'\t' or (byte)'\r' or (byte)'\n' or >= 0x80 || b is >= (byte)' ' and <= (byte)'~') output.Add(b);
-                else throw new GoNetError("quotedprintable: invalid unescaped byte 0x" + b.ToString("x2", System.Globalization.CultureInfo.InvariantCulture) + " in body");
-            }
-            if (hasLf && !soft) output.AddRange(hasCr ? "\r\n"u8 : "\n"u8);
-            return [.. output];
-        }
-
-        private static int Hex(byte b) => b switch
-        {
-            >= (byte)'0' and <= (byte)'9' => b - '0',
-            >= (byte)'A' and <= (byte)'F' => b - 'A' + 10,
-            >= (byte)'a' and <= (byte)'f' => b - 'a' + 10,
-            _ => -1,
-        };
-    }
 }

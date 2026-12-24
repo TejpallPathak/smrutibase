@@ -6,7 +6,7 @@ SmrutiBase is MIT-licensed ([LICENSE](LICENSE)). Its binary contains the softwar
 
 | Component | What it does in SmrutiBase | License | Copyright |
 |---|---|---|---|
-| [.NET runtime](https://github.com/dotnet/runtime) and [ASP.NET Core](https://github.com/dotnet/aspnetcore) | Compiled into the binary by Native AOT | MIT | .NET Foundation and Contributors. Their own third-party notices: [runtime](https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT), [ASP.NET Core](https://github.com/dotnet/aspnetcore/blob/main/THIRD-PARTY-NOTICES.txt) |
+| [.NET runtime](https://github.com/dotnet/runtime) and [ASP.NET Core](https://github.com/dotnet/aspnetcore) | Compiled into the binary by Native AOT; `src/SmrutiBase/Core/Router/GoRequestForm.cs` holds an adapted copy of ASP.NET Core's multipart form loop | MIT | .NET Foundation and Contributors. Their own third-party notices: [runtime](https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT), [ASP.NET Core](https://github.com/dotnet/aspnetcore/blob/main/THIRD-PARTY-NOTICES.txt) |
 | [Microsoft.Data.Sqlite](https://github.com/dotnet/efcore) | SQLite access | MIT | Microsoft Corporation |
 | [SQLitePCLRaw](https://github.com/ericsink/SQLitePCL.raw) | SQLite bindings and the bundled SQLite library | Apache-2.0 | Copyright 2014-2026 SourceGear, LLC |
 | [SQLite](https://sqlite.org) | The database engine | Public domain | The authors disclaim copyright |

@@ -1,4 +1,2 @@
-- formdata identity: object array [true,true]
 - bytes field element: object array ["Hello","Hello",false]
-+ formdata identity: object array [false,false]
 + bytes field element: object array ["hello","Hello",false]

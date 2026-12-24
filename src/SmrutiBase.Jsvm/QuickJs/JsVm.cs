@@ -135,6 +135,7 @@ internal sealed unsafe class JsVm : IDisposable
         _self = GCHandle.Alloc(this);
         Native.JS_SetContextOpaque(_ctx, GCHandle.ToIntPtr(_self));
         Native.JS_SetInterruptHandler(_rt, &OnInterrupt, (nint)_state);
+        Native.sb_js_set_host_equal(&FinalizeHostObject, &HostEqual);
         if (_options.MemoryLimit > 0) Native.JS_SetMemoryLimit(_rt, (nuint)_options.MemoryLimit);
 
         uint id = 0;
@@ -996,6 +997,7 @@ internal sealed unsafe class JsVm : IDisposable
                     Free(symbol);
                 }
                 if (_goValueAtom == 0) ThrowPending();
+                Native.JS_SetRuntimeOpaque(_rt, (nint)_goValueAtom); // engine.c finds the mark by it
             }
             // Takes the host object.
             if (Native.JS_DefinePropertyValue(_ctx, obj, _goValueAtom, NewHostObject(value), configurable ? Native.PropConfigurable : 0) < 0) ThrowPending();
@@ -1057,6 +1059,27 @@ internal sealed unsafe class JsVm : IDisposable
         finally
         {
             Free(target);
+        }
+    }
+
+    /// <summary>
+    /// Whether two objects that carry (or stand for, <see cref="SetGoValue"/>) these two .NET objects are equal, for
+    /// <c>===</c>, <c>==</c>, Object.is, switch and the array searches: goja compares the Go values (tools/quickjs/engine.c).
+    /// The same .NET object, unless a program sets another rule. It must not call into a VM.
+    /// </summary>
+    public static Func<object, object, bool> SameHost { get; set; } = ReferenceEquals;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static int HostEqual(nint a, nint b)
+    {
+        try
+        {
+            // every byte slice's array carries the same mark, whatever its bytes
+            return GCHandle.FromIntPtr(a).Target is { } x and not GoByteSliceMark && GCHandle.FromIntPtr(b).Target is { } y && SameHost(x, y) ? 1 : 0;
+        }
+        catch (Exception)
+        {
+            return 0; // no exception may cross into C
         }
     }
 

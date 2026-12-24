@@ -19,15 +19,113 @@
  * sb_js_go_object_exotic, sb_js_set_go_keys: the objects of the binding's classes, which show their fields and methods as
  * goja does (below).
  *
+ * sb_js_set_host_equal: how two objects for Go values are compared (below).
+ *
  * MIT license, Copyright (c) 2026 Tejpal Pathak (LICENSE).
  */
+#include "quickjs.h"
+
+/*
+ * goja makes a new object each time a Go value reaches a script, and compares what two such objects hold: info.mode() ===
+ * info.mode() is true. So does this engine: every comparison goes through its js_strict_eq2, which these macros put
+ * sb_strict_eq in front of, without a change to the source. They tell the two apart by the last argument: in the
+ * function's own declaration and definition it is "JSStrictEqModeEnum eq_mode", which leaves the engine's function there
+ * under the name eq_mode; in a call it is one of the three modes.
+ */
+static bool sb_strict_eq(JSContext *ctx, JSValueConst a, JSValueConst b, bool zero);
+static bool sb_same_value(JSContext *ctx, JSValueConst a, JSValueConst b);
+#define js_strict_eq2(ctx, a, b, mode) SB_EQ_##mode(ctx, a, b, mode)
+#define SB_EQ_JSStrictEqModeEnum
+#define SB_EQ_JS_EQ_STRICT(ctx, a, b, mode) sb_strict_eq(ctx, a, b, false)
+#define SB_EQ_JS_EQ_SAME_VALUE(ctx, a, b, mode) sb_same_value(ctx, a, b)
+#define SB_EQ_JS_EQ_SAME_VALUE_ZERO(ctx, a, b, mode) sb_strict_eq(ctx, a, b, true)
+
 #include "quickjs-amalgam.c"
+
+#undef js_strict_eq2
 
 #if defined(_WIN32)
 #define SB_ENGINE_EXPORT
 #else
 #define SB_ENGINE_EXPORT __attribute__((visibility("default")))
 #endif
+
+/* The finalizer of the binding's host object classes, which tells them from the others, and its comparison of two of them. */
+static JSClassFinalizer *sb_host_finalizer;
+static int (*sb_host_equal)(void *a, void *b);
+
+SB_ENGINE_EXPORT void sb_js_set_host_equal(JSClassFinalizer *finalizer, int (*equal)(void *a, void *b))
+{
+    sb_host_finalizer = finalizer;
+    sb_host_equal = equal;
+}
+
+/*
+ * What the binding keeps for the Go value an object stands for, or NULL: a host object, or a Go list, which is an array (or a
+ * Proxy over one) marked with a host object under the symbol whose atom the binding set as the runtime's opaque value.
+ */
+static void *sb_go_value(JSContext *ctx, JSObject *p)
+{
+    if (p->class_id == JS_CLASS_PROXY) {
+        JSProxyData *s = p->u.opaque;
+        if (s == NULL || s->is_revoked || JS_VALUE_GET_TAG(s->target) != JS_TAG_OBJECT)
+            return NULL;
+        p = JS_VALUE_GET_OBJ(s->target);
+        if (p->class_id != JS_CLASS_ARRAY)
+            return NULL;
+    }
+    if (p->class_id == JS_CLASS_ARRAY) {
+        JSAtom mark = (JSAtom)(uintptr_t)JS_GetRuntimeOpaque(ctx->rt);
+        JSProperty *pr;
+        JSShapeProperty *prs = mark == JS_ATOM_NULL ? NULL : find_own_property(&pr, p, mark);
+        if (prs == NULL || (prs->flags & JS_PROP_TMASK) != 0 || JS_VALUE_GET_TAG(pr->u.value) != JS_TAG_OBJECT)
+            return NULL;
+        p = JS_VALUE_GET_OBJ(pr->u.value);
+    }
+    return ctx->rt->class_array[p->class_id].finalizer == sb_host_finalizer ? p->u.opaque : NULL;
+}
+
+/* Whether two different values are objects for the same Go value: a plain object, the usual case, is none. */
+static inline bool sb_maybe_go(JSValueConst a, JSValueConst b)
+{
+    return JS_VALUE_GET_TAG(a) == JS_TAG_OBJECT && JS_VALUE_GET_TAG(b) == JS_TAG_OBJECT &&
+        JS_VALUE_GET_OBJ(a)->class_id != JS_CLASS_OBJECT && JS_VALUE_GET_OBJ(b)->class_id != JS_CLASS_OBJECT;
+}
+
+static no_inline bool sb_go_equal(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    if (sb_host_equal == NULL)
+        return false;
+    void *x = sb_go_value(ctx, JS_VALUE_GET_OBJ(a));
+    if (x == NULL)
+        return false;
+    void *y = sb_go_value(ctx, JS_VALUE_GET_OBJ(b));
+    return y != NULL && sb_host_equal(x, y);
+}
+
+/*
+ * `zero`: +0 and -0 are the same and so are two NaN, which Array.prototype.includes asks for, and a Map or a Set for its
+ * keys. goja finds a key by the object's address, so there only the object itself counts.
+ */
+static bool sb_strict_eq(JSContext *ctx, JSValueConst a, JSValueConst b, bool zero)
+{
+    if (eq_mode(ctx, a, b, zero ? JS_EQ_SAME_VALUE_ZERO : JS_EQ_STRICT))
+        return true;
+    if (likely(!sb_maybe_go(a, b)))
+        return false;
+    if (zero) {
+        JSStackFrame *sf = ctx->rt->current_stack_frame;
+        JSObject *f = sf && JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(sf->cur_func) : NULL;
+        if (!f || f->class_id != JS_CLASS_C_FUNCTION || f->u.cfunc.c_function.generic != js_array_includes)
+            return false;
+    }
+    return sb_go_equal(ctx, a, b);
+}
+
+static bool sb_same_value(JSContext *ctx, JSValueConst a, JSValueConst b)
+{
+    return eq_mode(ctx, a, b, JS_EQ_SAME_VALUE) || (sb_maybe_go(a, b) && sb_go_equal(ctx, a, b));
+}
 
 SB_ENGINE_EXPORT int sb_js_caller_throws(JSContext *ctx)
 {

@@ -10,8 +10,8 @@
 //
 // A Go panic ends a request, so the cases that panic have a group each ("p-..." and others that answer 500).
 //
-// Left out: Object.keys of host objects (keys-js-probe.mjs); and, as known differences, === between two objects for one Go value
-// (B31), a nil Go slice's JSON (null, where SmrutiBase gives []), and what SmrutiBase refuses with "not supported yet": the IP
+// Left out: Object.keys of host objects (keys-js-probe.mjs) and === between them (equality-js-probe.mjs); and, as known
+// differences, a nil Go slice's JSON (null, where SmrutiBase gives []), and what SmrutiBase refuses with "not supported yet": the IP
 // and text flags, the provider's client(), the response's hijack(), the router's buildMux(), transactions on
 // $app.db().unwrap(), trigger() of a request event a script made.
 //
