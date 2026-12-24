@@ -4,7 +4,7 @@ SmrutiBase is an open-source alternative to PocketBase, built with .NET 11 and C
 
 December 2026. Every number here was measured, with the scripts in this repo, against PocketBase (the official binary, sha256-verified) and SmrutiBase, the .NET 11 Native AOT server in `src/SmrutiBase`. The reference is PocketBase 0.43.3 since 2026-12-22; before that it was 0.43.1, and 0.43.0 until 2026-12-15, so older tables compare with those versions. Between them, PocketBase changed who may expand a hidden relation, a file security fix, one daily job and the Go libraries it is built with. How to re-run each measurement is at the end.
 
-**Development PC:** Windows 11, 28 logical CPUs, x64, on mains power; every speed number that matters comes from it. **CI:** GitHub-hosted runners (see section 7). The CI results here were measured before this repository was public, so their runs can't be opened. The matrix can be started again by anyone with a fork (section 9).
+**Development PC:** Windows 11, 28 logical CPUs, x64, on mains power; every speed number that matters comes from it. **CI:** GitHub-hosted runners (see section 7). The latest results for every system are from the public [run of 2026-12-24](https://github.com/TejpallPathak/smrutibase/actions/runs/51486879868). Older CI results were measured before this repository was public, so those runs can't be opened. Anyone can start the matrix again in a fork (section 9).
 
 ## 1. Summary
 
@@ -17,7 +17,7 @@ December 2026. Every number here was measured, with the scripts in this repo, ag
 | Admin UI? | Built (Angular, compiled and embedded). Every step of the walk-through passes, each checked against the API. It loads faster than PocketBase's and sends about 6x fewer bytes. It has fewer features (see section 8). |
 | Works with HTML, Angular, React, Vue, Svelte? | Yes. 5 frameworks, each same-origin and cross-origin (CORS), make 10 runs of 16 steps per server. .NET passes 10 of 10 on every OS tested. PocketBase passes 10 of 10 on Linux and macOS but 9 of 10 on Windows, because of a PocketBase-on-Windows quirk (section 5). |
 | A better embedded database than SQLite? | See section 6. Short answer: stay on SQLite. Turso (the Rust rewrite of SQLite) is the only real multi-writer option, and is worth tracking. |
-| Every OS and CPU? | Yes, with two limits (section 7). All 6 OS/CPU targets (Linux, macOS and Windows, each on x64 and ARM64) gave 108 of 109 identical SDK responses with the earlier 109-step suite (before the settings and backup steps), and pass the frontends and admin UI wherever a browser exists. On 2026-12-08 all 6 targets gave 408 of 408 with the current suite, after two macOS build problems found that day were fixed (section 7.1). The Linux build made in AlmaLinux 8, with SQLite linked in, runs on every glibc distro tested: Ubuntu 20.04–24.04, Debian 11–13, RHEL 8–10 family, Fedora, Amazon Linux 2023 and openSUSE 15.6. The musl build runs on Alpine. PocketBase runs on all of these too. The limits: .NET 11 needs an x86-64-v2 CPU (Intel from 2008, AMD from 2011), where PocketBase also runs on older ones; and SQLite 3.54 and later are slower on Windows (3.55.0: 5% fewer creates, §7.2), so Windows stays on SQLite 3.53.4, linked into one file since A2. |
+| Every OS and CPU? | Yes, with two limits (section 7). All 6 OS/CPU targets (Linux, macOS and Windows, each on x64 and ARM64) gave 487 of 487 identical SDK responses on 2026-12-24, and pass the JavaScript hooks suite (1 known difference), the frontends and the admin UI wherever a browser exists (section 7.1). The Linux build made in AlmaLinux 8, with SQLite linked in, runs on every glibc distro tested: Ubuntu 20.04–24.04, Debian 11–13, RHEL 8–10 family, Fedora, Amazon Linux 2023 and openSUSE 15.6. The musl build runs on Alpine. PocketBase runs on all of these too. The limits: .NET 11 needs an x86-64-v2 CPU (Intel from 2008, AMD from 2011), where PocketBase also runs on older ones; and SQLite 3.54 and later are slower on Windows (3.55.0: 5% fewer creates, §7.2), so Windows stays on SQLite 3.53.4, linked into one file since A2. |
 
 ## 2. API compatibility (official PocketBase JS SDK)
 
@@ -646,9 +646,23 @@ Runners are small, shared machines (2–4 vCPUs), so the benchmark only shows di
 
 ### 7.1 Six OS/CPU targets
 
-**Latest check of Linux ARM64, Windows ARM64 and the distros: 2026-12-23** (the code of version 0.1.0): compat 487/487 on both, the JavaScript hooks suite 188/189 and 192/193 with the 1 known difference, the sample 12/12. The release builds passed the smoke test and the 8-part JavaScript check on 12 glibc images and 2 Alpine versions. The complete 0.1.0 build of the same day passed the same two checks on all 6 release platforms, macOS ARM64 included.
+**Latest run with every target: 2026-12-24** (the code of version 0.1.0, [run of 2026-12-24](https://github.com/TejpallPathak/smrutibase/actions/runs/51486879868)). Every target passed the SDK suite 487/487, the crypto checks, the 179 engine checks and the sample 12/12. The JavaScript hooks suite gave its 1 known difference and no other (188/189, and 192/193 on Windows).
 
-**Last run with every target and the speeds: 2026-12-08**, the code of B9 step 5 part 2 with the 408-step suite (macOS after the two fixes below):
+| Target | Runner image | Binary | SDK compat | Frontends, .NET (10 runs) | Admin UI (39 steps) | Create note, req/s (PocketBase → .NET) | Auth list filter+sort, req/s | bcrypt sign-in | Peak memory (PocketBase → .NET) | Startup |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Linux x64 | `ubuntu-24.04` | 25.8 MB | 487/487 | 10/10 | 39/39 | 4,110 → 11,549 (2.8x) | 2,848 → 9,912 (3.5x) | 1.07x faster | 593 → 143 MB | 32 → 39 ms |
+| Linux ARM64 | `ubuntu-24.04-arm` | 26.2 MB | 487/487 | not run (no Chrome build for Linux ARM64) | not run | 3,001 → 7,411 (2.5x) | 2,663 → 7,527 (2.8x) | 1.05x faster | 321 → 138 MB | 44 → 42 ms |
+| macOS ARM64 | `macos-26-arm64` | 24.2 MB | 487/487 | 10/10 | 39/39 | 2,135 → 3,924 (1.8x) | 1,408 → 5,864 (4.2x) | 1.70x faster | 232 → 127 MB | 42 → 82 ms |
+| macOS Intel | `macos-15` | 25.6 MB | 487/487 | 10/10 | 39/39 | 755 → 2,244 (3.0x) | 682 → 1,779 (2.6x) | 1.87x faster | 107 → 114 MB | 476 → 387 ms |
+| Windows x64 | `windows-2025-vs2026` | 28.2 MB, SQLite inside | 487/487 | 10/10 | 39/39 | 118 → 1,811 (noise, see below) | 1,626 → 7,094 (4.4x) | 1.19x slower | 423 → 109 MB | 75 → 61 ms |
+| Windows ARM64 | `windows-11-vs2026-arm64` | 28.4 MB, SQLite inside | 487/487 | 10/10 (Edge) | 39/39 | 2,003 → 4,654 (2.3x) | 3,969 → 13,385 (3.4x) | 1.14x slower | 1,063 → 134 MB | 49 → 55 ms |
+
+- **Speed:** no request path was slower than PocketBase's on any target, except bcrypt sign-in on Windows. This is one short round on shared machines, so it shows direction only. On Windows x64 the create figure is noise: PocketBase's slowest requests took 6 seconds there.
+- **Not better:** SmrutiBase started more slowly on Linux x64, macOS ARM64 and Windows ARM64, and used slightly more peak memory on macOS Intel.
+- **Both Windows jobs needed a [second run](https://github.com/TejpallPathak/smrutibase/actions/runs/51489127547) for the JavaScript hooks suite.** In the first one PocketBase's file watcher reported a change in the freshly checked-out hooks folder, and that message landed in the compared output. SmrutiBase's answers were right. The suite now runs its scenario without the watcher, which has a test of its own, and both targets then passed.
+- PocketBase failed the plain-HTML same-origin frontend on both Windows targets, as always (section 5).
+
+**The run of 2026-12-08**, the code of B9 step 5 part 2 with the 408-step suite (macOS after the two fixes below):
 
 | Target | Runner image | Binary (plus a 1.5–2 MB SQLite library) | SDK compat | Frontends, .NET (10 runs) | Admin UI (22 steps) | Create note, req/s (PocketBase → .NET) | Auth list filter+sort, req/s | bcrypt sign-in | Peak memory (PocketBase → .NET) | Startup |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -671,9 +685,10 @@ The earlier run (all six targets, the 109-step suite): Linux x64 108/109, create
 
 The smoke test (`tests/smoke/smoke.mjs`, official SDK; 11 steps in the run below) runs inside each image, against each Linux build and against PocketBase as the reference. The steps cover sign-in (JWT + bcrypt), sign-up, a file upload with MIME sniffing, a 100x100 thumbnail, list with filter, realtime events over SSE, logs and a zip backup. Since 2026-12-06 it has S3 steps, and since 2026-12-07 SMTP steps (15 in all): S3 over plain http and SMTP without TLS must work, and S3 over https or SMTP with TLS (where .NET loads TLS, which is OpenSSL 3 on Linux) must fail with a 400 while the server keeps running (D9).
 
-**With 15 smoke steps (2026-12-08, two runs)** the results are the same as in the table below. The release builds passed again on 2026-12-23, on every image:
+**With 15 smoke steps (2026-12-08, two runs)** the results are the same as in the table below. The release builds passed again on 2026-12-24, on every image ([run of 2026-12-24](https://github.com/TejpallPathak/smrutibase/actions/runs/51486879868)):
 - Build B passed 15/15 on all 12 glibc images, and build C 15/15 on both Alpine images. PocketBase passed 15/15 on all 14.
 - Build A failed only where glibc is older than 2.34, as before (Ubuntu 20.04, Debian 11, AlmaLinux 8).
+- Since the JavaScript engine is linked in, build A needs glibc 2.38: on 2026-12-24 it started on 5 of the 12 glibc images (Ubuntu 24.04, Debian 13, Rocky Linux 10, Fedora, openSUSE 15.6). A program you build on Ubuntu 24.04 has the same limit; the releases are build B.
 - D9 holds:
   - Images without OpenSSL 3 (Ubuntu 20.04, Debian 11, `debian:12-slim`, AlmaLinux 8, Fedora) answered the https S3 and TLS SMTP steps with a 400. The answer was "TLS is not available: OpenSSL 3 (libssl.so.3) was not found on this system…", and the server kept running.
   - Images with OpenSSL 3 loaded it, then failed the TLS handshake against the plain test server, also with a 400.
@@ -795,7 +810,7 @@ The binding now checks against the bound its C glue reads (which on musl's main 
 
 On ARM64, .NET 11's minimum is armv8.0-a on Linux, armv8.0-a with LSE atomics (an armv8.1 feature) on Windows, and unchanged on macOS, where every Apple silicon Mac qualifies (Microsoft's .NET 11 breaking change "Minimum hardware requirements", https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/11/minimum-hardware-requirements). A CPU below the minimum stops at startup with "The current CPU is missing one or more of the baseline instruction sets". So 64-bit Linux on a Raspberry Pi 3 or 4 (Cortex-A53 or A72, armv8.0) is enough; 32-bit ARM isn't built. QEMU user mode can only emulate Linux, so the Windows LSE rule isn't tested here.
 
-Until A3 the ARM rows only proved start-up (`--help`). Since A3 (2026-12-13) the matrix's linux-arm64 job also runs the 15-step smoke test (`serve` with SQLite, bcrypt, files and thumbnails, realtime, backups, the S3 and SMTP fakes) and a JavaScript route (QuickJS-ng) under `qemu-aarch64 -cpu cortex-a53`, for both servers, and still `--help` on all three cores. QuickJS-ng and SQLite are compiled for plain armv8-a there, like the .NET code. The newer cores only add instructions, so the cortex-a53 run covers them. On 2026-12-13, on the emulated Cortex-A53 both servers passed the 15 smoke steps and answered the JS route (`{"sum":12,"text":"ababab"}`), and both start on all three cores. So SmrutiBase runs on a Raspberry Pi 3 or 4 class CPU, as PocketBase does. SmrutiBase passed again on 2026-12-23.
+Until A3 the ARM rows only proved start-up (`--help`). Since A3 (2026-12-13) the matrix's linux-arm64 job also runs the 15-step smoke test (`serve` with SQLite, bcrypt, files and thumbnails, realtime, backups, the S3 and SMTP fakes) and a JavaScript route (QuickJS-ng) under `qemu-aarch64 -cpu cortex-a53`, for both servers, and still `--help` on all three cores. QuickJS-ng and SQLite are compiled for plain armv8-a there, like the .NET code. The newer cores only add instructions, so the cortex-a53 run covers them. On 2026-12-13, on the emulated Cortex-A53 both servers passed the 15 smoke steps and answered the JS route (`{"sum":12,"text":"ababab"}`), and both start on all three cores. So SmrutiBase runs on a Raspberry Pi 3 or 4 class CPU, as PocketBase does. Both servers passed again on 2026-12-24.
 
 
 

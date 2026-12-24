@@ -60,7 +60,9 @@ async function raw(base, path, { method = 'GET', token, headers = {}, body } = {
 }
 
 async function scenario(kind) {
-  const server = await startServer(kind, { extraArgs: [`--hooksDir=${hooksDir}`, '--hooksPool=2'], env: { JSHOOKS_VAR: 'from the environment' } });
+  // The watcher is off here and has a test of its own (watchCase). On GitHub's Windows runners the fresh checkout's folders
+  // still report a change while the first server runs, and its message then lands in the compared output.
+  const server = await startServer(kind, { extraArgs: [`--hooksDir=${hooksDir}`, '--hooksPool=2', '--hooksWatch=false'], env: { JSHOOKS_VAR: 'from the environment' } });
   const fake = await startOAuth2();
   const r = [];
   const dirs = { '<hooks>': hooksDir, '<root>': root };
