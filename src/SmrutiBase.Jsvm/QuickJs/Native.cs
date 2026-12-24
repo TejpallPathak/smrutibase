@@ -216,6 +216,9 @@ internal static unsafe partial class Native
     // tools/quickjs/engine.c: the helpers that need the engine's internals.
     [LibraryImport(Lib)] public static partial int sb_js_caller_throws(nint ctx);
     [LibraryImport(Lib)] public static partial void* sb_js_go_struct_exotic();
+    [LibraryImport(Lib)] public static partial void* sb_js_go_object_exotic();
+    [LibraryImport(Lib)] public static partial void* sb_js_go_prototype_finalizer();
+    [LibraryImport(Lib)] public static partial int sb_js_set_go_keys(nint ctx, JSValue proto, byte* names, uint count);
 
     [LibraryImport(Lib)] public static partial JSValue JS_NewProxy(nint ctx, JSValue target, JSValue handler);
     [LibraryImport(Lib)] public static partial byte JS_IsProxy(JSValue value);

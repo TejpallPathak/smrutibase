@@ -21,6 +21,8 @@
     <ProjectReference Include="..\..\src\SmrutiBase.Jsvm\SmrutiBase.Jsvm.csproj" />
   </ItemGroup>
 
+  <!-- Linked as every program on the library is (macOS Intel needs a linker flag of its own). -->
+  <Import Project="..\..\src\SmrutiBase\buildTransitive\SmrutiBase.targets" />
   <Import Project="..\..\src\SmrutiBase.Jsvm\build\SmrutiBase.Jsvm.targets" />
 
 </Project>

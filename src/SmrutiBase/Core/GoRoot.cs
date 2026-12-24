@@ -513,7 +513,7 @@ internal sealed class GoRoot
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            throw Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).Any() ? GoErrno.Of(39) : GoOs.UnixErrno(e, full);
+            throw Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).Any() ? GoErrno.Of(GoOs.ENotEmpty) : GoOs.UnixErrno(e, full);
         }
     }
 

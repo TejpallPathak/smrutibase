@@ -17,7 +17,7 @@ How a release is made (TASKS A4, decisions D12 and D18). The workflow is `.githu
 | `smrutibase-sample-<version>.zip` | `samples/custom-server`, with its build workflow |
 | `checksums.txt` | The SHA-256 of every file above |
 
-Each archive holds one folder with the program, `LICENSE`, `THIRD-PARTY-NOTICES.md` and a `README.txt` that gives that platform's requirements, a quick start, and the first-run step for unsigned programs on macOS and Windows.
+Each archive holds one folder with the program, `LICENSE`, `THIRD-PARTY-NOTICES.md`, a `README.txt` that gives that platform's requirements, a quick start, and the first-run step for unsigned programs on macOS and Windows, and `skills/smrutibase/`, the skill for app builders and their coding agents (D27).
 
 There is no `osx-x64` (Intel Mac) build (D18). The matrix still tests it, and it can be built from source.
 
@@ -32,7 +32,7 @@ There is no `osx-x64` (Intel Mac) build (D18). The matrix still tests it, and it
 ## Steps
 
 1. **A pull request** that:
-   - raises `<Version>` in `src/SmrutiBase/SmrutiBase.csproj` and the sample's `SmrutiBase` reference in `samples/custom-server/CustomServer.csproj`, together (`tests/sample/sample.mjs` and the release check both compare them);
+   - raises `<Version>` in `src/Directory.Build.props` and the sample's `SmrutiBase` reference in `samples/custom-server/CustomServer.csproj`, together (`tests/sample/sample.mjs` and the release check both compare them), and the version that the README, `docs/EXTENDING.md`, `CLAUDE.md` and `skills/smrutibase/SKILL.md` name (`tests/unit/Repository` lists the ones that are missing);
    - moves every entry of `src/SmrutiBase/PublicAPI.Unshipped.txt` into `PublicAPI.Shipped.txt`.
 
    Versions are `MAJOR.MINOR.PATCH`. While the version is 0.x, a change to the public C# API raises the minor version and goes in the release notes.
@@ -55,7 +55,7 @@ There is no `osx-x64` (Intel Mac) build (D18). The matrix still tests it, and it
    - Then it builds the 6 platforms. Each binary must print the version, pass the 15-step smoke test and answer a JavaScript hooks route that tries the engine, the database, files, a child process, HTTP, crypto and a template on that platform.
    - It packs the NuGet package and checks the sample built from it.
 5. **Review the draft:** the Releases page shows it, visible to maintainers only.
-   - Edit the notes and add what changed.
+   - Edit the notes and add what changed. The "not production ready" lines stay until the maintainer decides otherwise (D28).
    - Download one archive and check it against `checksums.txt` (`Get-FileHash` on Windows).
    - Then publish the draft.
 

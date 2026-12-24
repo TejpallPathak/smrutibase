@@ -16,6 +16,9 @@
  * object" in strict mode (or always, for callers that ask, such as Object.assign); QuickJS-ng calls set_property in
  * the caller's frame, so is_strict_mode sees that code.
  *
+ * sb_js_go_object_exotic, sb_js_set_go_keys: the objects of the binding's classes, which show their fields and methods as
+ * goja does (below).
+ *
  * MIT license, Copyright (c) 2026 Tejpal Pathak (LICENSE).
  */
 #include "quickjs-amalgam.c"
@@ -61,4 +64,250 @@ static const JSClassExoticMethods sb_go_struct_exotic = {
 SB_ENGINE_EXPORT const JSClassExoticMethods *sb_js_go_struct_exotic(void)
 {
     return &sb_go_struct_exotic;
+}
+
+/*
+ * Go objects: the binding's host objects for Go values with fields and methods. Their members live on a prototype that
+ * every object of the class shares, as accessors (fields) and functions (methods). The exotic methods below show them
+ * as goja shows a wrapped Go value, whose fields and methods are its own enumerable properties:
+ *
+ *  - Object.keys, for...in, a spread, hasOwnProperty and `in` see the members, in goja's order (the struct's fields, then
+ *    the methods by name): the list that sb_js_set_go_keys gave the prototype;
+ *  - a method that is read and not called at once (const { get } = record) stays bound to its object. A method call
+ *    (record.get("x")) gets the shared function: the interpreter reads it with an opcode of its own;
+ *  - a property the object doesn't have can't be added, a method can't be replaced and no member can be deleted, with
+ *    goja's error in strict-mode code;
+ *  - an object that inherits from one (Object.create(record)) uses its members, and keeps what is set on it to itself.
+ *
+ * A member is a non-configurable property of the prototype or of one it inherits from; what the binding adds for itself
+ * (toJSON, toString, valueOf) is configurable, and Object.prototype's own properties are too.
+ */
+typedef struct {
+    uint32_t count;
+    JSAtom keys[];
+} SbGoKeys;
+
+static JSShapeProperty *sb_go_member(JSObject *p, JSProperty **ppr, JSAtom atom)
+{
+    for (JSObject *q = p->shape->proto; q != NULL; q = q->shape->proto) {
+        JSShapeProperty *prs = find_own_property(ppr, q, atom);
+        if (prs)
+            return (prs->flags & JS_PROP_CONFIGURABLE) ? NULL : prs;
+    }
+    return NULL;
+}
+
+/*
+ * Whether the running bytecode reads `atom` to call it as a method: OP_get_field2 with that name, or OP_get_array_el2, and
+ * then the first argument or the call. A destructuring reads with the same two, but its next opcode takes the value off the
+ * stack, which no argument starts with.
+ */
+static bool sb_is_method_call(JSContext *ctx, JSAtom atom)
+{
+    JSStackFrame *sf = ctx->rt->current_stack_frame;
+    if (sf == NULL || JS_VALUE_GET_TAG(sf->cur_func) != JS_TAG_OBJECT)
+        return false;
+    JSObject *f = JS_VALUE_GET_OBJ(sf->cur_func);
+    if (!js_class_has_bytecode(f->class_id))
+        return false;
+    const uint8_t *start = f->u.func.function_bytecode->byte_code_buf, *pc = sf->cur_pc;
+    if (pc == NULL)
+        return false;
+    if (pc[0] != OP_call_method && pc[0] != OP_tail_call_method && short_opcode_info(pc[0]).n_pop != 0)
+        return false;
+    if (pc - start >= 5 && pc[-5] == OP_get_field2 && get_u32(pc - 4) == atom)
+        return true;
+    /* a spread reads properties too, with an operand byte after its opcode */
+    return pc - start >= 2 && pc[-1] == OP_get_array_el2 && pc[-2] != OP_copy_data_properties;
+}
+
+/* A member's value: a field's, or the method bound to the object. */
+static JSValue sb_go_member_value(JSContext *ctx, JSValueConst obj, JSShapeProperty *prs, JSProperty *pr)
+{
+    if ((prs->flags & JS_PROP_TMASK) != JS_PROP_GETSET)
+        return js_function_bind(ctx, pr->u.value, 1, &obj);
+    if (pr->u.getset.getter == NULL)
+        return JS_UNDEFINED;
+    return JS_CallFree(ctx, js_dup(JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter)), obj, 0, NULL);
+}
+
+/* `receiver` is another object when that one inherits from this one; the members still work on this one. */
+static JSValue sb_go_object_get_property(JSContext *ctx, JSValueConst obj, JSAtom atom, JSValueConst receiver)
+{
+    JSObject *p = JS_VALUE_GET_OBJ(obj), *proto = p->shape->proto;
+    JSProperty *pr;
+    JSShapeProperty *prs = sb_go_member(p, &pr, atom);
+    if (prs) {
+        if ((prs->flags & JS_PROP_TMASK) == 0 && JS_VALUE_GET_TAG(receiver) == JS_TAG_OBJECT &&
+            JS_VALUE_GET_OBJ(receiver) == p && sb_is_method_call(ctx, atom))
+            return js_dup(pr->u.value);
+        return sb_go_member_value(ctx, obj, prs, pr);
+    }
+    return proto ? JS_GetPropertyInternal(ctx, JS_MKPTR(JS_TAG_OBJECT, proto), atom, receiver, false) : JS_UNDEFINED;
+}
+
+static int sb_go_refuse(JSContext *ctx, JSAtom atom, int flags, const char *format)
+{
+    if ((flags & JS_PROP_THROW) || ((flags & JS_PROP_THROW_STRICT) && is_strict_mode(ctx))) {
+        const char *name = JS_AtomToCString(ctx, atom);
+        JS_ThrowTypeError(ctx, format, name ? name : "");
+        if (name)
+            JS_FreeCString(ctx, name);
+        return -1;
+    }
+    return false;
+}
+
+static int sb_go_object_set_property(JSContext *ctx, JSValueConst obj, JSAtom atom, JSValueConst value,
+                                     JSValueConst receiver, int flags)
+{
+    bool self = JS_VALUE_GET_TAG(receiver) == JS_TAG_OBJECT && JS_VALUE_GET_OBJ(receiver) == JS_VALUE_GET_OBJ(obj);
+    JSProperty *pr;
+    JSShapeProperty *prs = sb_go_member(JS_VALUE_GET_OBJ(obj), &pr, atom);
+    if (self && prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET && pr->u.getset.setter)
+        return call_setter(ctx, pr->u.getset.setter, receiver, js_dup(value), flags);
+    if (!self && JS_VALUE_GET_TAG(receiver) != JS_TAG_OBJECT)
+        return sb_go_refuse(ctx, atom, flags, "Cannot assign to property %s of a host object");
+    /* a symbol is an ordinary property, and an object that inherits from this one gets a property of its own */
+    if (!self || JS_AtomGetKind(ctx, atom) == JS_ATOM_KIND_SYMBOL)
+        return JS_DefineProperty(ctx, receiver, atom, value, JS_UNDEFINED, JS_UNDEFINED,
+                                 JS_PROP_C_W_E | JS_PROP_HAS_VALUE | JS_PROP_HAS_CONFIGURABLE | JS_PROP_HAS_WRITABLE | JS_PROP_HAS_ENUMERABLE);
+    return sb_go_refuse(ctx, atom, flags, "Cannot assign to property %s of a host object");
+}
+
+/*
+ * The description of a member. A script that asks for it gets a value, as in goja; the engine's own questions
+ * (Object.keys asks for one of each member) get the accessor, which runs no getter.
+ */
+static int sb_go_object_get_own_property(JSContext *ctx, JSPropertyDescriptor *desc, JSValueConst obj, JSAtom atom)
+{
+    JSProperty *pr;
+    JSShapeProperty *prs = sb_go_member(JS_VALUE_GET_OBJ(obj), &pr, atom);
+    if (!prs)
+        return false;
+    if (desc) {
+        bool field = (prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET;
+        JSStackFrame *sf = ctx->rt->current_stack_frame;
+        JSObject *f = sf && JS_VALUE_GET_TAG(sf->cur_func) == JS_TAG_OBJECT ? JS_VALUE_GET_OBJ(sf->cur_func) : NULL;
+        JSCFunctionMagic *native = f && f->class_id == JS_CLASS_C_FUNCTION ? f->u.cfunc.c_function.generic_magic : NULL;
+        bool asked = native == js_object_getOwnPropertyDescriptor;
+        desc->value = desc->getter = desc->setter = JS_UNDEFINED;
+        desc->flags = JS_PROP_ENUMERABLE;
+        if (native == js_object_seal) { /* Object.freeze asks whether it can be written */
+            desc->flags |= field ? JS_PROP_WRITABLE : 0;
+            return true;
+        }
+        if (field && !asked) {
+            desc->flags |= JS_PROP_GETSET;
+            if (pr->u.getset.getter)
+                desc->getter = js_dup(JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.getter));
+            if (pr->u.getset.setter)
+                desc->setter = js_dup(JS_MKPTR(JS_TAG_OBJECT, pr->u.getset.setter));
+        } else {
+            if (field)
+                desc->flags |= JS_PROP_WRITABLE;
+            desc->value = sb_go_member_value(ctx, obj, prs, pr);
+            if (JS_IsException(desc->value))
+                return -1;
+        }
+    }
+    return true;
+}
+
+/* Object.defineProperty: a new value for a field, nothing else. */
+static int sb_go_object_define_own_property(JSContext *ctx, JSValueConst obj, JSAtom atom, JSValueConst value,
+                                            JSValueConst getter, JSValueConst setter, int flags)
+{
+    if (JS_AtomGetKind(ctx, atom) == JS_ATOM_KIND_SYMBOL)
+        return JS_DefineProperty(ctx, obj, atom, value, getter, setter, flags | JS_PROP_NO_EXOTIC);
+    if (flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET))
+        return sb_go_refuse(ctx, atom, flags, "Host objects do not support accessor properties");
+    if ((flags & JS_PROP_HAS_WRITABLE) && !(flags & JS_PROP_WRITABLE))
+        return sb_go_refuse(ctx, atom, flags, "Host object field %s cannot be made read-only");
+    if ((flags & JS_PROP_HAS_CONFIGURABLE) && (flags & JS_PROP_CONFIGURABLE))
+        return sb_go_refuse(ctx, atom, flags, "Host object field %s cannot be made configurable");
+    JSProperty *pr;
+    JSShapeProperty *prs = sb_go_member(JS_VALUE_GET_OBJ(obj), &pr, atom);
+    if (prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET && pr->u.getset.setter)
+        return call_setter(ctx, pr->u.getset.setter, obj, js_dup(value), flags);
+    return sb_go_refuse(ctx, atom, flags, "Cannot define property '%s' on a host object");
+}
+
+static int sb_go_object_delete_property(JSContext *ctx, JSValueConst obj, JSAtom atom)
+{
+    JSProperty *pr;
+    if (!sb_go_member(JS_VALUE_GET_OBJ(obj), &pr, atom))
+        return true;
+    return sb_go_refuse(ctx, atom, JS_PROP_THROW_STRICT, "Cannot delete property %s from a Go type");
+}
+
+static int sb_go_object_get_own_property_names(JSContext *ctx, JSPropertyEnum **ptab, uint32_t *plen, JSValueConst obj)
+{
+    JSObject *p = JS_VALUE_GET_OBJ(obj);
+    SbGoKeys *keys = NULL;
+    *ptab = NULL;
+    *plen = 0;
+    /* the prototypes' class is the one registered after the objects' */
+    for (JSObject *q = p->shape->proto; q != NULL && keys == NULL; q = q->shape->proto)
+        if (q->class_id == p->class_id + 1)
+            keys = q->u.opaque;
+    if (keys == NULL || keys->count == 0)
+        return 0;
+    JSPropertyEnum *tab = js_malloc(ctx, sizeof(tab[0]) * keys->count);
+    if (tab == NULL)
+        return -1;
+    for (uint32_t i = 0; i < keys->count; i++) {
+        tab[i].atom = JS_DupAtom(ctx, keys->keys[i]);
+        tab[i].is_enumerable = true;
+    }
+    *ptab = tab;
+    *plen = keys->count;
+    return 0;
+}
+
+static const JSClassExoticMethods sb_go_object_exotic = {
+    .get_own_property = sb_go_object_get_own_property,
+    .get_own_property_names = sb_go_object_get_own_property_names,
+    .delete_property = sb_go_object_delete_property,
+    .define_own_property = sb_go_object_define_own_property,
+    .get_property = sb_go_object_get_property,
+    .set_property = sb_go_object_set_property,
+};
+
+SB_ENGINE_EXPORT const JSClassExoticMethods *sb_js_go_object_exotic(void)
+{
+    return &sb_go_object_exotic;
+}
+
+static void sb_go_prototype_finalizer(JSRuntime *rt, JSValueConst value)
+{
+    SbGoKeys *keys = JS_VALUE_GET_OBJ(value)->u.opaque;
+    if (keys == NULL)
+        return;
+    for (uint32_t i = 0; i < keys->count; i++)
+        JS_FreeAtomRT(rt, keys->keys[i]);
+    js_free_rt(rt, keys);
+}
+
+/* The finalizer of the prototypes' class. */
+SB_ENGINE_EXPORT JSClassFinalizer *sb_js_go_prototype_finalizer(void)
+{
+    return sb_go_prototype_finalizer;
+}
+
+/* The members of the objects with this prototype, in order: `names` as UTF-8, each ended by a zero byte. */
+SB_ENGINE_EXPORT int sb_js_set_go_keys(JSContext *ctx, JSValueConst proto, const char *names, uint32_t count)
+{
+    SbGoKeys *keys = js_malloc(ctx, sizeof(*keys) + sizeof(JSAtom) * count);
+    if (keys == NULL)
+        return -1;
+    keys->count = 0;
+    JS_VALUE_GET_OBJ(proto)->u.opaque = keys;
+    for (; keys->count < count; keys->count++, names += strlen(names) + 1) {
+        JSAtom atom = JS_NewAtom(ctx, names);
+        if (atom == JS_ATOM_NULL)
+            return -1;
+        keys->keys[keys->count] = atom;
+    }
+    return 0;
 }

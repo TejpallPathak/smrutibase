@@ -127,7 +127,7 @@ try {
   }
 } finally {
   for (let i = 0; i < 20; i++) {
-    try { rmSync(dataDir, { recursive: true, force: true }); break; } catch { await sleep(100); }
+    try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; } catch { await sleep(100); }
   }
   rmSync(file, { force: true });
 }

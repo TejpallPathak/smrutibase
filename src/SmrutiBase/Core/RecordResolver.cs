@@ -298,43 +298,14 @@ internal sealed partial class RecordResolver : IFieldResolver
     }
 
     /// <summary>Compact JSON with sorted keys, like Go's deterministic json.Marshal.</summary>
-    private static string GoJson(JsonElement e) => Json.Write(w => WriteSorted(w, e));
+    private static string GoJson(JsonElement e) => Json.Write(w => OAuth2.GoJson.WriteValue(w, e));
 
     private static string GoJson(List<JsonElement> items) => Json.Write(w =>
     {
         w.WriteStartArray();
-        foreach (var x in items) WriteSorted(w, x);
+        foreach (var x in items) OAuth2.GoJson.WriteValue(w, x);
         w.WriteEndArray();
     });
-
-    private static void WriteSorted(Utf8JsonWriter w, JsonElement e)
-    {
-        switch (e.ValueKind)
-        {
-            case JsonValueKind.Object:
-                w.WriteStartObject();
-                var last = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-                foreach (var p in e.EnumerateObject()) last[p.Name] = p.Value;
-                foreach (var (k, v) in last.OrderBy(x => x.Key, StringComparer.Ordinal))
-                {
-                    w.WritePropertyName(k);
-                    WriteSorted(w, v);
-                }
-                w.WriteEndObject();
-                break;
-            case JsonValueKind.Array:
-                w.WriteStartArray();
-                foreach (var x in e.EnumerateArray()) WriteSorted(w, x);
-                w.WriteEndArray();
-                break;
-            case JsonValueKind.Number:
-                w.WriteNumberValue(e.GetDouble());
-                break;
-            default:
-                e.WriteTo(w);
-                break;
-        }
-    }
 
     /// <summary>dbutils.FindSingleColumnUniqueIndex: a UNIQUE index on exactly this one column.</summary>
     internal static bool HasSingleColumnUniqueIndex(IEnumerable<string> indexes, string column) =>

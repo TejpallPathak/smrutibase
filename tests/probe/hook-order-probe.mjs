@@ -178,5 +178,5 @@ try {
   }
 } finally {
   await srv.stop();
-  if (hooksDir) rmSync(hooksDir, { recursive: true, force: true });
+  if (hooksDir) rmSync(hooksDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

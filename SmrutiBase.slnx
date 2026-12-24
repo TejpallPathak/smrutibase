@@ -5,12 +5,6 @@
     <Project Path="src/SmrutiBase.Server/SmrutiBase.Server.csproj" />
   </Folder>
   <Folder Name="/tests/" />
-  <Folder Name="/tests/crypto/">
-    <Project Path="tests/crypto/CryptoCheck.csproj" />
-  </Folder>
-  <Folder Name="/tests/hookcheck/">
-    <Project Path="tests/hookcheck/HookCheck.csproj" />
-  </Folder>
   <Folder Name="/tests/hookorder/">
     <Project Path="tests/hookorder/HookOrder.csproj" />
   </Folder>
@@ -23,7 +17,7 @@
   <Folder Name="/tests/migrations/">
     <Project Path="tests/migrations/host/MigrationsHost.csproj" />
   </Folder>
-  <Folder Name="/tests/mimetype/">
-    <Project Path="tests/mimetype/MimeCheck.csproj" />
+  <Folder Name="/tests/unit/">
+    <Project Path="tests/unit/SmrutiBase.Tests.csproj" />
   </Folder>
 </Solution>

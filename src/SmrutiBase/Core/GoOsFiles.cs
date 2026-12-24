@@ -195,7 +195,7 @@ internal static partial class GoOs
         else if (info is DirectoryInfo)
         {
             m |= GoFileMode.ModeDir;
-            size = 4096;
+            size = FolderSize;
         }
         else
         {
@@ -220,7 +220,7 @@ internal static partial class GoOs
     }
 
     // ENOENT, or ENOTDIR when one of the path's folders is a file
-    static int MissingErrno(string path)
+    internal static int MissingErrno(string path)
     {
         var dir = GoFilepath.Dir(path);
         while (dir.Length > 0 && dir != "." && dir != "/")
@@ -286,11 +286,18 @@ internal static partial class GoOs
         return list;
     }
 
-    /// <summary>os.Truncate.</summary>
+    /// <summary>os.Truncate: through an open file on Windows, truncate(2) elsewhere, whose errors all say "truncate".</summary>
     public static void Truncate(string name, long size)
     {
-        using var f = OpenFile(name, OWronly, 0x1B6);
-        f.GoTruncate(size);
+        try
+        {
+            using var f = OpenFile(name, OWronly, 0x1B6);
+            f.GoTruncate(size);
+        }
+        catch (GoPathError e) when (!s_windows && e.Op == "open")
+        {
+            throw new GoPathError("truncate", name, e.Err);
+        }
     }
 
     // ---- folders and names -------------------------------------------------------------------------------------------
@@ -385,39 +392,45 @@ internal static partial class GoOs
             throw new GoPathError("remove", name, GoErrno.Of(e));
         }
         // unlink, then rmdir; rmdir's error unless it is ENOTDIR
-        GoErrno unlinkErr, rmdirErr;
-        if (name.Length == 0) throw new GoPathError("remove", name, GoErrno.Of(2));
-        var isDir = Directory.Exists(name) && new DirectoryInfo(name).LinkTarget is null;
-        if (!isDir && (File.Exists(name) || new FileInfo(name).LinkTarget is not null))
-        {
-            try
-            {
-                File.Delete(name);
-                return;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                throw new GoPathError("remove", name, UnixErrno(ex, name));
-            }
-        }
-        unlinkErr = GoErrno.Of(isDir ? (OperatingSystem.IsMacOS() ? 1 : 21) : MissingErrno(name));
-        if (!isDir)
-        {
-            rmdirErr = unlinkErr;
-        }
-        else
-        {
-            try
-            {
-                Directory.Delete(name, recursive: false);
-                return;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                rmdirErr = UnixErrno(ex, name);
-            }
-        }
+        if (UnixUnlink(name) is not { } unlinkErr || UnixRmdir(name) is not { } rmdirErr) return;
         throw new GoPathError("remove", name, rmdirErr.Code != 20 ? rmdirErr : unlinkErr);
+    }
+
+    // unlink(2): the error, or null when the file or link is gone. For a folder EISDIR on Linux, EPERM on macOS.
+    static GoErrno? UnixUnlink(string name)
+    {
+        if (name.Length == 0) return GoErrno.Of(2);
+        if (name.Contains('\0')) return GoErrno.Of(22);
+        var isLink = new FileInfo(name).LinkTarget is not null;
+        if (!isLink && Directory.Exists(name)) return GoErrno.Of(OperatingSystem.IsMacOS() ? 1 : 21);
+        if (!isLink && !File.Exists(name)) return GoErrno.Of(MissingErrno(name));
+        try
+        {
+            File.Delete(name);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return UnixErrno(ex, name);
+        }
+    }
+
+    // rmdir(2): the error, or null when the folder is gone; ENOTDIR for a file
+    static GoErrno? UnixRmdir(string name)
+    {
+        if (name.Length == 0) return GoErrno.Of(2);
+        if (name.Contains('\0')) return GoErrno.Of(22);
+        if (new FileInfo(name).LinkTarget is not null || File.Exists(name)) return GoErrno.Of(20);
+        if (!Directory.Exists(name)) return GoErrno.Of(MissingErrno(name));
+        try
+        {
+            Directory.Delete(name, recursive: false);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return UnixErrno(ex, name);
+        }
     }
 
     /// <summary>os.RemoveAll (Go's removeall_at): nothing for "" or a missing path, EINVAL for a path ending in ".".</summary>
@@ -437,10 +450,60 @@ internal static partial class GoOs
         catch (GoNetError)
         {
         }
-        RemoveTree(path);
+        if (s_windows)
+        {
+            RemoveTree(path);
+            return;
+        }
+        var (parent, name) = SplitPath(path);
+        try
+        {
+            OpenFile(parent, ORdonly, 0).Dispose();
+        }
+        catch (GoNetError e) when (IsNotExist(e))
+        {
+            return;
+        }
+        if (UnixRemoveAllFrom(parent, name) is { } err) throw new GoPathError(err.Op, parent + "/" + err.PathText, err.Err);
     }
 
-    // the children first, then the folder itself (removeAllFrom on the folder's entries)
+    // splitPath: the folder ("." when the path has none) and the last part, without trailing slashes
+    internal static (string Parent, string Name) SplitPath(string path)
+    {
+        while (path.Length > 1 && path[0] == '/' && path[1] == '/') path = path[1..];
+        while (path.Length > 1 && path[^1] == '/') path = path[..^1];
+        var i = path.LastIndexOf('/', Math.Max(path.Length - 2, 0));
+        return i < 0 || path.Length == 1 ? (".", path) : (i == 0 ? "/" : path[..i], path[(i + 1)..]);
+    }
+
+    // removeAllFrom (removeall_at.go): the error, its path relative to the parent, or null
+    static GoPathError? UnixRemoveAllFrom(string parent, string name)
+    {
+        var path = parent + "/" + name;
+        if (UnixUnlink(path) is not { } unlinkErr || unlinkErr.IsNotExist) return null;
+        // EISDIR: a folder. EPERM and EACCES may hide one whose contents can still go.
+        if (unlinkErr.Code is not (21 or 1 or 13)) return new GoPathError("unlinkat", name, unlinkErr);
+        GoPathError? inner = null;
+        try
+        {
+            using var f = OpenFile(path, ORdonly | ODirectory, 0);
+            foreach (var child in f.ReadDirNames(-1))
+                if (UnixRemoveAllFrom(path, child) is { } e) inner ??= new GoPathError(e.Op, name + "/" + e.PathText, e.Err);
+        }
+        catch (GoPathError e) when (IsNotExist(e))
+        {
+            return null;
+        }
+        catch (GoPathError e)
+        {
+            if (e.Err is GoErrno { Code: 20 }) return new GoPathError("unlinkat", name, unlinkErr);
+            inner = new GoPathError(e.Op == "open" ? "openfdat" : "readdirnames", name, e.Err);
+        }
+        if (UnixRmdir(path) is not { } rmdirErr || rmdirErr.IsNotExist) return null;
+        return inner ?? new GoPathError("unlinkat", name, rmdirErr);
+    }
+
+    // Windows: the children first, then the folder itself (removeAllFrom on the folder's entries)
     static void RemoveTree(string path)
     {
         GoFileStat st;
@@ -488,37 +551,54 @@ internal static partial class GoOs
                 throw new GoLinkError("rename", oldPath, newPath, GoErrno.Of(GoWin.LastError));
             return;
         }
-        // Go's Unix rename refuses to replace a folder with a file or the other way round (EEXIST for a folder)
+        // rename (file_unix.go): a folder at the new name is refused, after the old name's own error
+        GoLinkError Fail(GoNetError err) => new("rename", oldPath, newPath, err);
+        if (UnixIsFolder(newPath))
+        {
+            try
+            {
+                LstatInfo(oldPath);
+            }
+            catch (GoPathError e)
+            {
+                throw Fail(e.Err);
+            }
+            // The same folder under another spelling: a change of letter case where the volume ignores it, else nothing to do.
+            string from = Path.GetFullPath(oldPath), to = Path.GetFullPath(newPath);
+            var same = string.Equals(from, to, OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            if (newPath == oldPath || !same) throw Fail(EExist());
+            if (from == to) return;
+        }
+        // rename(2)
+        if (oldPath.Length == 0 || newPath.Length == 0) throw Fail(GoErrno.Of(2));
+        if (oldPath.Contains('\0') || newPath.Contains('\0')) throw Fail(EInval());
         try
         {
-            if (Directory.Exists(oldPath) && new DirectoryInfo(oldPath).LinkTarget is null)
+            if (UnixIsFolder(oldPath))
             {
-                if (File.Exists(newPath)) throw new GoLinkError("rename", oldPath, newPath, GoErrno.Of(20));
-                if (Directory.Exists(newPath))
-                {
-                    if (Directory.EnumerateFileSystemEntries(newPath).Any())
-                        throw new GoLinkError("rename", oldPath, newPath, GoErrno.Of(ENotEmpty));
-                    Directory.Delete(newPath);
-                }
+                if (File.Exists(newPath)) throw Fail(GoErrno.Of(20));
                 Directory.Move(oldPath, newPath);
                 return;
             }
-            if (Directory.Exists(newPath)) throw new GoLinkError("rename", oldPath, newPath, EExist());
-            if (!File.Exists(oldPath) && new FileInfo(oldPath).LinkTarget is null)
-                throw new GoLinkError("rename", oldPath, newPath, GoErrno.Of(MissingErrno(oldPath)));
+            if (!File.Exists(oldPath) && new FileInfo(oldPath).LinkTarget is null) throw Fail(GoErrno.Of(MissingErrno(oldPath)));
             File.Move(oldPath, newPath, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            throw new GoLinkError("rename", oldPath, newPath, UnixErrno(e, oldPath));
+            throw Fail(UnixErrno(e, oldPath));
         }
     }
+
+    // a folder itself, not a link to one
+    static bool UnixIsFolder(string name) => Directory.Exists(name) && new DirectoryInfo(name).LinkTarget is null;
 
     /// <summary>os.Readlink.</summary>
     public static unsafe string Readlink(string name)
     {
         if (!s_windows)
         {
+            if (name.Length == 0) throw new GoPathError("readlink", name, GoErrno.Of(2));
+            if (name.Contains('\0')) throw new GoPathError("readlink", name, EInval());
             try
             {
                 var info = new FileInfo(name);

@@ -1011,35 +1011,5 @@ internal sealed class CollectionStore(Db db)
     }
 }
 
-/// <summary>JSON as PocketBase writes it (<see cref="GoJsonEncoder"/>), compact, in the order it is written.</summary>
-internal static class Json
-{
-    /// <summary>
-    /// How deep JSON may be nested: Go's limit (jsontext's maxNestingDepth). .NET's own default is 64 levels, which a
-    /// JSON field's value may pass, so stored and sent JSON is parsed with <see cref="Parse(string)"/>.
-    /// </summary>
-    public const int MaxDepth = 10_000;
-
-    public static readonly JsonDocumentOptions DeepOptions = new() { MaxDepth = MaxDepth };
-
-    public static JsonDocument Parse(string json) => JsonDocument.Parse(json, DeepOptions);
-
-    public static JsonDocument Parse(ReadOnlyMemory<byte> json) => JsonDocument.Parse(json, DeepOptions);
-
-    /// <summary>A JSON node's text, as deep as Go allows (<c>ToJsonString</c> stops at 1,000 levels).</summary>
-    public static string Write(System.Text.Json.Nodes.JsonNode node) => Write(w => node.WriteTo(w));
-
-    public static string Write(Action<Utf8JsonWriter> write) => Encoding.UTF8.GetString(Buffer(write).WrittenSpan);
-
-    public static byte[] WriteBytes(Action<Utf8JsonWriter> write) => Buffer(write).WrittenSpan.ToArray();
-
-    private static System.Buffers.ArrayBufferWriter<byte> Buffer(Action<Utf8JsonWriter> write)
-    {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(512);
-        using (var w = new Utf8JsonWriter(buffer, GoJsonEncoder.Options)) write(w);
-        return buffer;
-    }
-}
-
 /// <summary>A step of the record table sync that failed, with Go's wrapped error text.</summary>
 internal sealed class TableSyncException(string message, Exception? inner) : Exception(message, inner);

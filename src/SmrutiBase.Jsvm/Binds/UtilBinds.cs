@@ -33,7 +33,7 @@ internal static class UtilBinds
         if (GoJsonText.Unmarshal(data, !text.AsSpan().TrimStart().StartsWith("["), "map[string]interface {}", ref any) is { } error
             && error.StartsWith("jsontext:", StringComparison.Ordinal))
             throw new GoError(error);
-        var json = JsonDocument.Parse(data, GoDepth).RootElement;
+        var json = Json.Parse(data).RootElement;
         if (dst is DbxStruct) RequestBinds.DecodeJson(dst, json, exact: true);
         else UnmarshalJson(json, dst);
     }
@@ -88,10 +88,9 @@ internal static class UtilBinds
     internal static JsonElement? GoValueJson(object? value, out string? error)
     {
         var text = GoJsonWriter.TryMarshal(value, CoreBinds.GoFuncType, GoValue, out error);
-        return text is null ? null : JsonDocument.Parse(text, GoDepth).RootElement.Clone();
+        return text is null ? null : Json.Parse(text).RootElement.Clone();
     }
 
-    static readonly JsonDocumentOptions GoDepth = new() { MaxDepth = 10000 };
 
     // What Go holds for a bound value, applied by the JSON writer to each value it meets (nested ones too, without
     // recursion, so a deep or cyclic value from JavaScript ends with Go's depth or cycle error).

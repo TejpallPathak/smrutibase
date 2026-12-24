@@ -215,7 +215,8 @@ internal static class SettingsJson
     public static void Merge(AppSettings s, JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) throw new LoadException();
-        CheckDuplicates(root);
+        try { OAuth2.GoJson.CheckDuplicates(root); }
+        catch (OAuth2.GoJsonException) { throw new LoadException(); }
         if (Get(root, "superuserIPs", out var v)) s.SuperuserIPs = Strings(v);
         if (Get(root, "smtp", out v)) s.Smtp = Section(v, s.Smtp, MergeSmtp);
         if (Get(root, "backups", out v)) s.Backups = Section(v, s.Backups, MergeBackups);
@@ -336,21 +337,6 @@ internal static class SettingsJson
             if (!found && Payload.Fold(p.Name) == (folded ??= Payload.Fold(name))) { value = p.Value; found = true; }
         }
         return found;
-    }
-
-    private static void CheckDuplicates(JsonElement e)
-    {
-        if (e.ValueKind == JsonValueKind.Object)
-        {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var p in e.EnumerateObject())
-            {
-                if (!seen.Add(p.Name)) throw new LoadException();
-                CheckDuplicates(p.Value);
-            }
-        }
-        else if (e.ValueKind == JsonValueKind.Array)
-            foreach (var item in e.EnumerateArray()) CheckDuplicates(item);
     }
 
     private static string Str(JsonElement v) => v.ValueKind switch

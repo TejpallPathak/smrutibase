@@ -19,7 +19,11 @@ internal static class EventBinds
         // goja doesn't reach the router event's own Extra: it reads as null and keeps nothing
         .Value("extra", _ => null, (_, _) => { })
         .Value("request", e => new HttpBinds.HttpRequestView(e))
-        .Value("response", e => new HttpBinds.ResponseView(e));
+        .Value("response", e => new HttpBinds.ResponseView(e))
+        .Embedded("event", () => RouterEventClass!);
+
+    // the embedded router.Event
+    static readonly JsClass<RequestEvent> RouterEventClass = RequestEventClass.View("RouterEvent").Embedded("event", () => CoreBinds.EventClass);
 
     // ---- request events ---------------------------------------------------------------------------------------------
 
@@ -101,7 +105,7 @@ internal static class EventBinds
     internal static readonly JsClass<RecordAuthWithOTPRequestEvent> AuthWithOtpClass = new JsClass<RecordAuthWithOTPRequestEvent>("RecordAuthWithOTPRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
-        .Value("otp", e => e.OTP, (e, v) => e.OTP = Arg<Rec>(v));
+        .Value("otp", e => e.OTP is null ? null : new AppBinds.Otp(e.OTP), (e, v) => e.OTP = Arg<Rec>(v));
 
     internal static readonly JsClass<RecordEmailFlowRequestEvent> EmailFlowClass = new JsClass<RecordEmailFlowRequestEvent>("RecordEmailFlowRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
@@ -186,7 +190,13 @@ internal static class EventBinds
         .Value("url", r => r.Url, (r, v) => r.Url = GoCast.ToString(v))
         .Value("headers", r => r.Headers, (r, v) => r.Headers = v is Dictionary<string, object?> map
             ? map.ToDictionary(p => p.Key, p => GoCast.ToString(p.Value), StringComparer.Ordinal) : new(StringComparer.Ordinal))
-        .Value("body", r => Plain(r.Body), (r, v) => r.Body = Node(v) as JsonObject);
+        .Value("body", r => Plain(r.Body), (r, v) => r.Body = Node(v) as JsonObject)
+        .Method("validate", 0, (_, r) =>
+        {
+            var errors = new ErrorTree();
+            BatchApi.CheckItem(errors, r.Method, r.Url);
+            return SettingsBinds.Throw(errors);
+        });
 
     // ---- model and app events ---------------------------------------------------------------------------------------
 
@@ -195,6 +205,7 @@ internal static class EventBinds
         .Value("type", e => e.Type, (e, v) => e.Type = GoCast.ToString(v));
 
     internal static readonly JsClass<ModelErrorEvent> ModelErrorEventClass = new JsClass<ModelErrorEvent>("ModelErrorEvent", ModelEventClass)
+        .Embedded("modelEvent", () => ModelEventClass)
         .Value("error", e => e.Error);
 
     internal static readonly JsClass<RecordEvent> RecordEventClass = new JsClass<RecordEvent>("RecordEvent", CoreBinds.EventClass)
@@ -202,6 +213,7 @@ internal static class EventBinds
         .Value("type", e => e.Type, (e, v) => e.Type = GoCast.ToString(v));
 
     internal static readonly JsClass<RecordErrorEvent> RecordErrorEventClass = new JsClass<RecordErrorEvent>("RecordErrorEvent", RecordEventClass)
+        .Embedded("recordEvent", () => RecordEventClass)
         .Value("error", e => e.Error);
 
     internal static readonly JsClass<CollectionEvent> CollectionEventClass = new JsClass<CollectionEvent>("CollectionEvent", CoreBinds.EventClass)
@@ -209,6 +221,7 @@ internal static class EventBinds
         .Value("type", e => e.Type, (e, v) => e.Type = GoCast.ToString(v));
 
     internal static readonly JsClass<CollectionErrorEvent> CollectionErrorEventClass = new JsClass<CollectionErrorEvent>("CollectionErrorEvent", CollectionEventClass)
+        .Embedded("collectionEvent", () => CollectionEventClass)
         .Value("error", e => e.Error);
 
     // An enrich event's request info: one view per event, so a handler's changes show on the next read.
@@ -217,6 +230,10 @@ internal static class EventBinds
     internal static readonly JsClass<RecordEnrichEvent> RecordEnrichClass = new JsClass<RecordEnrichEvent>("RecordEnrichEvent", CoreBinds.EventClass)
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
         .Property("requestInfo", (vm, e) => vm.ToJs(s_enrichInfos.GetValue(e, static x => new RequestInfoView(x.RequestInfo))));
+
+    internal static readonly JsClass<BootstrapEvent> BootstrapClass = new("BootstrapEvent", CoreBinds.EventClass);
+
+    internal static readonly JsClass<SettingsReloadEvent> SettingsReloadClass = new("SettingsReloadEvent", CoreBinds.EventClass);
 
     internal static readonly JsClass<TerminateEvent> TerminateClass = new JsClass<TerminateEvent>("TerminateEvent", CoreBinds.EventClass)
         .Value("isRestart", e => e.IsRestart, (e, v) => e.IsRestart = GoCast.ToBool(v));
@@ -234,6 +251,7 @@ internal static class EventBinds
         .Property("message", (vm, e) => e.Message is null ? JSValue.Null : vm.ToJs(e.Message), (vm, e, v) => MailBinds.SetMessage(vm, e.Message, m => e.Message = m!, v));
 
     internal static readonly JsClass<MailerRecordEvent> MailerRecordClass = new JsClass<MailerRecordEvent>("MailerRecordEvent", MailerClass)
+        .Embedded("mailerEvent", () => MailerClass)
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
         .Value("meta", e => e.Meta, (e, v) => e.Meta = v as Dictionary<string, object?> ?? []);
 

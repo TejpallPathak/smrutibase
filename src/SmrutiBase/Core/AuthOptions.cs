@@ -342,37 +342,13 @@ public sealed class AuthOptions
     /// </summary>
     private static string MergeExtra(string? current, JsonElement v)
     {
-        try { OAuth2.GoJson.CheckDuplicates(v); }
-        catch (OAuth2.GoJsonException) { throw new OptionsLoadException(); }
         using var doc = current is null ? null : Json.Parse(current);
-        return Json.Write(w => WriteMerged(w, doc?.RootElement ?? default, v));
-    }
-
-    private static void WriteMerged(Utf8JsonWriter w, JsonElement old, JsonElement v)
-    {
-        if (v.ValueKind == JsonValueKind.Null || old.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
+        try
         {
-            OAuth2.GoJson.WriteValue(w, v);
-            return;
+            OAuth2.GoJson.CheckDuplicates(v);
+            return Json.Write(w => OAuth2.GoJson.WriteMerged(w, doc?.RootElement ?? default, v));
         }
-        static int Kind(JsonValueKind k) => k == JsonValueKind.False ? (int)JsonValueKind.True : (int)k;
-        if (Kind(old.ValueKind) != Kind(v.ValueKind)) throw new OptionsLoadException();
-        if (v.ValueKind != JsonValueKind.Object)
-        {
-            OAuth2.GoJson.WriteValue(w, v);
-            return;
-        }
-        var members = new SortedDictionary<string, (JsonElement Old, JsonElement New)>(StringComparer.Ordinal);
-        foreach (var m in old.EnumerateObject()) members[m.Name] = (m.Value, default);
-        foreach (var m in v.EnumerateObject()) members[m.Name] = (members.TryGetValue(m.Name, out var o) ? o.Old : default, m.Value);
-        w.WriteStartObject();
-        foreach (var (name, (o, n)) in members)
-        {
-            w.WritePropertyName(name);
-            if (n.ValueKind == JsonValueKind.Undefined) OAuth2.GoJson.WriteValue(w, o);
-            else WriteMerged(w, o, n);
-        }
-        w.WriteEndObject();
+        catch (OAuth2.GoJsonException) { throw new OptionsLoadException(); }
     }
 
     private static string? NullableString(JsonElement v) => v.ValueKind switch
@@ -505,18 +481,19 @@ public sealed class AuthOptions
                 return; // checkForDuplicatedProviders fails the list before its items are checked
             }
         }
-        for (var i = 0; i < Providers.Count; i++)
-        {
-            var p = Providers[i];
-            var item = list.Child(i.ToString(CultureInfo.InvariantCulture));
-            if (p.Name.Length == 0) item.Add("name", Required);
-            else if (!ProviderNames.Contains(p.Name))
-                item.Add("name", FieldError.With("validation_missing_provider", $"Invalid or missing provider with name {p.Name}.", "name", p.Name));
-            if (p.ClientId.Length == 0) item.Add("clientId", Required);
-            if (p.ClientSecret.Length == 0) item.Add("clientSecret", Required);
-            foreach (var (key, url) in new[] { ("authURL", p.AuthUrl), ("tokenURL", p.TokenUrl), ("userInfoURL", p.UserInfoUrl) })
-                if (url.Length > 0 && !Validators.IsUrl(url)) item.Add(key, ("validation_is_url", "Must be a valid URL."));
-        }
+        for (var i = 0; i < Providers.Count; i++) ValidateProvider(Providers[i], list.Child(i.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>PocketBase's OAuth2ProviderConfig.Validate.</summary>
+    internal static void ValidateProvider(OAuth2Provider p, ErrorTree item)
+    {
+        if (p.Name.Length == 0) item.Add("name", Required);
+        else if (!ProviderNames.Contains(p.Name))
+            item.Add("name", FieldError.With("validation_missing_provider", $"Invalid or missing provider with name {p.Name}.", "name", p.Name));
+        if (p.ClientId.Length == 0) item.Add("clientId", Required);
+        if (p.ClientSecret.Length == 0) item.Add("clientSecret", Required);
+        foreach (var (key, url) in new[] { ("authURL", p.AuthUrl), ("tokenURL", p.TokenUrl), ("userInfoURL", p.UserInfoUrl) })
+            if (url.Length > 0 && !Validators.IsUrl(url)) item.Add(key, ("validation_is_url", "Must be a valid URL."));
     }
 
     private static void ValidateTemplate(EmailTemplate t, ErrorTree errors)

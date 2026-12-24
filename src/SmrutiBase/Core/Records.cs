@@ -676,30 +676,55 @@ internal static class RecordJson
         }
         var c = rec.Collection;
         var superuser = viewer?.IsSuperuser == true;
-        var expandPending = rec.Expand is not null && (picker is null || picker.Includes("expand"));
+        var expand = rec.Expand is null ? default : picker?.For("expand") ?? Picker.Pick.Whole;
+        var expandPending = expand.Keep;
         w.WriteStartObject();
         foreach (var key in c.OutputKeys)
         {
-            if (expandPending && string.CompareOrdinal(key, "expand") > 0) { WriteExpand(w, rec, viewer, picker); expandPending = false; }
-            if (picker is not null && !picker.Includes(key)) continue;
-            if (key == "collectionId") { w.WriteString(key, c.Id); continue; }
-            if (key == "collectionName") { w.WriteString(key, c.Name); continue; }
+            if (expandPending && string.CompareOrdinal(key, "expand") > 0) { WriteExpand(w, rec, viewer, expand.Fields); expandPending = false; }
+            var pick = picker?.For(key) ?? Picker.Pick.Whole;
+            if (!pick.Keep) continue;
+            if (key == "collectionId") { WriteString(w, key, c.Id, pick); continue; }
+            if (key == "collectionName") { WriteString(w, key, c.Name, pick); continue; }
             var i = c.ColumnIndex[key];
             var f = c.Columns[i];
             if (f.Hidden && !superuser) continue;
             if (c.IsAuth && key == "email" && !superuser && !rec.ShowEmail && !(viewer?.Collection == c && viewer.Id == rec.Id) &&
                 !Equals(rec.RawGet("emailVisibility"), 1L))
                 continue;
-            // :excerpt only changes plain string values (not JSON, geoPoint or multi-value fields), like PocketBase.
-            if (picker?.ExcerptFor(key) is { } excerpt && rec.Values[i] is string text && f.Type is not ("json" or "geoPoint") && !f.IsMulti)
-            {
-                w.WriteString(key, excerpt.Apply(text));
-                continue;
-            }
-            WriteValue(w, key, f, rec.Values[i]);
+            WriteValue(w, key, f, rec.Values[i], pick);
         }
-        if (expandPending) WriteExpand(w, rec, viewer, picker);
+        if (expandPending) WriteExpand(w, rec, viewer, expand.Fields);
         w.WriteEndObject();
+    }
+
+    private static void WriteString(Utf8JsonWriter w, string key, string value, Picker.Pick pick) =>
+        w.WriteString(key, pick.Modifier is { } excerpt ? excerpt.Apply(value) : value);
+
+    /// <summary>
+    /// A field's value with what ?fields= says about it. A modifier or a path under the field works on the value as the
+    /// answer shows it, never on the stored one: a password field reads as "" whatever is asked.
+    /// </summary>
+    private static void WriteValue(Utf8JsonWriter w, string key, Field f, object? v, Picker.Pick pick)
+    {
+        if (pick.IsWhole) WriteValue(w, key, f, v);
+        else if (f.Type is "text" or "editor" && v is string text) WriteString(w, key, text, pick);
+        else WritePicked(w, key, pick, x => WriteValue(x, key, f, v));
+    }
+
+    // The value as JSON, then picked from.
+    private static void WritePicked(Utf8JsonWriter w, string key, Picker.Pick pick, Action<Utf8JsonWriter> write)
+    {
+        var json = Json.WriteBytes(x =>
+        {
+            x.WriteStartObject();
+            write(x);
+            x.WriteEndObject();
+        });
+        var reader = new Utf8JsonReader(json); // {"key":value}
+        for (var i = 0; i < 3; i++) reader.Read();
+        w.WritePropertyName(key);
+        Picker.WriteValue(w, json.AsSpan()[(int)reader.TokenStartIndex..^1], pick);
     }
 
     /// <summary>
@@ -722,18 +747,19 @@ internal static class RecordJson
         w.WriteStartObject();
         foreach (var key in keys)
         {
-            if (picker is not null && !picker.Includes(key)) continue;
+            var pick = picker?.For(key) ?? Picker.Pick.Whole;
+            if (!pick.Keep) continue;
             bool? custom = vis is not null && vis.TryGetValue(key, out var v) ? v : null;
             switch (key)
             {
                 case "collectionId":
-                    if (custom != false) w.WriteString(key, c.Id);
+                    if (custom != false) WriteString(w, key, c.Id, pick);
                     continue;
                 case "collectionName":
-                    if (custom != false) w.WriteString(key, c.Name);
+                    if (custom != false) WriteString(w, key, c.Name, pick);
                     continue;
                 case "expand" when !c.ColumnIndex.ContainsKey(key):
-                    if (custom != false) WriteExpand(w, rec, viewer, picker);
+                    if (custom != false) WriteExpand(w, rec, viewer, pick.Fields);
                     continue;
             }
             if (!c.ColumnIndex.TryGetValue(key, out var i))
@@ -741,9 +767,12 @@ internal static class RecordJson
                 // a custom key: auth records never show a password or tokenKey, whatever their source
                 if (custom == false || (c.IsAuth && key is "password" or "tokenKey")) continue;
                 var value = rec.Custom![key];
-                w.WritePropertyName(key);
-                if (picker?.ExcerptFor(key) is { } ex && value is string str) w.WriteStringValue(ex.Apply(str));
-                else WriteAny(w, value, viewer);
+                if (pick.IsWhole)
+                {
+                    w.WritePropertyName(key);
+                    WriteAny(w, value, viewer);
+                }
+                else WritePicked(w, key, pick, x => { x.WritePropertyName(key); WriteAny(x, value, viewer); });
                 continue;
             }
             var f = c.Columns[i];
@@ -752,12 +781,7 @@ internal static class RecordJson
                 !(rec.EmailVisibilityOverride ?? (superuser || rec.ShowEmail || (viewer?.Collection == c && viewer.Id == rec.Id))) &&
                 !Equals(rec.RawGet("emailVisibility"), 1L))
                 continue;
-            if (picker?.ExcerptFor(key) is { } excerpt && rec.Values[i] is string text && f.Type is not ("json" or "geoPoint") && !f.IsMulti)
-            {
-                w.WriteString(key, excerpt.Apply(text));
-                continue;
-            }
-            WriteValue(w, key, f, rec.Values[i]);
+            WriteValue(w, key, f, rec.Values[i], pick);
         }
         w.WriteEndObject();
     }
@@ -803,23 +827,23 @@ internal static class RecordJson
         }
     }
 
+    // `picker` holds the fields wanted under "expand", null for all of it.
     private static void WriteExpand(Utf8JsonWriter w, Rec rec, AuthInfo? viewer, Picker? picker)
     {
-        var sub = picker?.Child("expand");
         w.WriteStartObject("expand");
         foreach (var (name, value) in rec.Expand!.OrderBy(x => x.Key, StringComparer.Ordinal))
         {
-            if (sub is not null && !sub.Includes(name)) continue;
-            var itemPicker = sub?.Child(name);
+            var pick = picker?.For(name) ?? Picker.Pick.Whole;
+            if (!pick.Keep) continue;
             if (value is Rec one)
             {
                 w.WritePropertyName(name);
-                Write(w, one, viewer, itemPicker);
+                Write(w, one, viewer, pick.Fields);
             }
             else if (value is List<Rec> many)
             {
                 w.WriteStartArray(name);
-                foreach (var r in many) Write(w, r, viewer, itemPicker);
+                foreach (var r in many) Write(w, r, viewer, pick.Fields);
                 w.WriteEndArray();
             }
         }
@@ -1079,7 +1103,7 @@ internal sealed class Payload : IDisposable
                 // .NET doesn't look at the text's UTF-8, nor for half of a surrogate pair (\ud800), which Go refuses
                 if ((!whole || span[value.Length..].IndexOfAnyExcept(" \t\r\n"u8) < 0) && System.Text.Unicode.Utf8.IsValid(value)
                     && (value.IndexOf("\\ud"u8) < 0 && value.IndexOf("\\uD"u8) < 0 || GoJsonText.FirstError(value.ToArray(), whole) is null))
-                    return JsonDocument.Parse(json[..value.Length], FirstValueOptions);
+                    return Json.Parse(json[..value.Length], FirstValueOptions);
             }
         }
         catch (JsonException ex) { message = ex.Message; }

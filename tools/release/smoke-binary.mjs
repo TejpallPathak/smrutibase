@@ -2,19 +2,20 @@
 // (tests/smoke/smoke.mjs) against `serve` on a throwaway data folder, and a JavaScript hooks route that tries what
 // depends on the platform (tests/smoke/hooks/). Used by the release workflow on every platform.
 // Usage: node tools/release/smoke-binary.mjs --exe=<path> [--expect-version=0.1.0] [--image=<docker image>] [--label=<text>]
+//   --expect-version is the version in src/Directory.Build.props when it isn't given.
 //   --image runs the binary inside that container (the binary's folder mounted read-only, the host's network, so the
 //   smoke test's fake S3 and SMTP servers on 127.0.0.1 are reachable), for a build this runner can't run itself (musl)
 //   or to start it on an older C library (almalinux:8-minimal for glibc 2.28). Without it, the binary runs here.
 // Needs `npm ci` in tests/ (the smoke test uses the PocketBase SDK). The superuser password is random and never printed.
 import { spawnSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { freePort, root, startServer } from '../../tests/lib/servers.mjs';
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const exe = arg('exe') ? resolve(arg('exe')) : null;
-const expectVersion = arg('expect-version');
+const expectVersion = arg('expect-version') ?? /<Version>([^<]+)/.exec(readFileSync(join(root, 'src', 'Directory.Build.props'), 'utf8'))[1];
 const image = arg('image');
 const label = arg('label') ?? (image ? `${basename(exe ?? '')} in ${image}` : basename(exe ?? ''));
 if (!exe || !existsSync(exe)) throw new Error(`smoke-binary: --exe=<path to the binary> is missing or not found (${exe})`);
@@ -34,8 +35,8 @@ const v = image ? spawnSync('docker', inImage(['--version']), { encoding: 'utf8'
 const versionLine = (v.stdout ?? '').trim();
 const version = /version (\S+)$/.exec(versionLine)?.[1];
 console.log(`--version: ${versionLine || `(exit ${v.status}, ${v.error?.message ?? ((v.stderr ?? '').trim() || 'no output')})`}`);
-if (v.status !== 0 || !version || (expectVersion && version !== expectVersion)) {
-  console.log(`FAIL: --version${expectVersion ? ` should print ${expectVersion}` : ''}`);
+if (v.status !== 0 || !version || version !== expectVersion) {
+  console.log(`FAIL: --version should print ${expectVersion}`);
   failed = true;
 }
 

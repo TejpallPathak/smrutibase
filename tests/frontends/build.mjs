@@ -24,7 +24,7 @@ for (const fw of frameworks) {
   const t0 = performance.now();
   try {
     if (fw === 'html') {
-      rmSync(out, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       mkdirSync(out, { recursive: true });
       copyFileSync(join(here, 'html', 'index.html'), join(out, 'index.html'));
       copyFileSync(join(here, 'shared', 'scenario.js'), join(out, 'scenario.js'));

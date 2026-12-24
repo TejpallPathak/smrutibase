@@ -91,5 +91,5 @@ try {
   writeFileSync(join(root, 'src', 'SmrutiBase.Jsvm', 'types.d.ts.br'), compressed);
   console.log(`types.d.ts from PocketBase ${version}: ${ranges.length} members taken out (${empty} interfaces with them), ${shared} shared ones kept; ${result.length} characters, ${compressed.length} bytes compressed`);
 } finally {
-  rmSync(work, { recursive: true, force: true });
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

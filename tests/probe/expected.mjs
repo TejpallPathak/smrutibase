@@ -1,0 +1,118 @@
+// What the probe suite (run.mjs) needs to know about a probe. A probe that isn't here is run on both servers and must
+// give the same lines. Every entry is a promise somebody has to defend: write why, and prefer a probe that masks or sorts
+// what is random over an entry here.
+//
+//   seconds   how long it takes, to start the long ones first (10 when missing)
+//   lines     the fewest lines it prints: a probe that stops early on both servers would otherwise look the same
+//   why       why some lines differ; the exact lines are in known/<probe>.txt
+//   random    lines PocketBase answers at random: only SmrutiBase's own is checked, against known/<probe>.txt
+//   mask      [pattern, replacement] pairs for text that can't be the same (sizes, times)
+//   anyOrder  lines whose JSON PocketBase writes from a Go map, in random order: compared with sorted keys (only for a
+//             probe with more than a few of them, see MAX_REORDERED in run.mjs)
+//   ignore    lines left out
+//   check     runs on SmrutiBase alone and judges for itself (exit code 1); `args` are its arguments
+//   alone     measures time or memory, so nothing else runs beside it
+//   os        the only systems it runs on
+//   limit     seconds before it is stopped (180)
+
+const strictDelete = 'the engine words the error of a strict-mode delete itself (RESULTS §8)';
+const goTrace = [/(\s|\\n)*goroutine \d+ \[running\].*?(?="|$)/g, '']; // the stack trace of a Go panic
+const identity = '=== between two objects for one Go value (TASKS B31)';
+
+export const expected = {
+  'app-js': { seconds: 8, lines: 393, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
+  'apple-secret': { seconds: 6, lines: 65 },
+  'auth-options': { seconds: 9, lines: 212, anyOrder: [/^auth-methods with fields: /] },
+  backups: { seconds: 16, lines: 48, mask: [[/"\d+ bytes"/, '"<size> bytes"']], why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
+  'backups-cron': { seconds: 91, ignore: [/^\d+s: /] }, // what it saw every 5 seconds; the RESULT line counts
+  'backups-folder': { seconds: 72, lines: 40, why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
+  batch: {
+    seconds: 6, lines: 50, anyOrder: [/^(success|expand on update|records after): /],
+    mask: [[/\b[a-z0-9]{11}_[a-z0-9]{10}_<rand>/g, '<name>_<rand>']],
+  },
+  body: { seconds: 8, lines: 200 },
+  'cli-flags': { seconds: 7, lines: 54 },
+  'collection-case': { seconds: 7, lines: 65 },
+  'collection-name': { seconds: 5, lines: 26 },
+  'collections-edit': { seconds: 5, lines: 82 },
+  'collections-import': { seconds: 9, lines: 64 },
+  complete: { seconds: 1, lines: 121 },
+  'concurrent-updates': { check: true, seconds: 9, lines: 36 },
+  cors: { seconds: 6, lines: 64 },
+  crons: { seconds: 46, lines: 88 },
+  dbx: { seconds: 10, lines: 293 },
+  dev: { seconds: 26, lines: 161 },
+  encryption: {
+    seconds: 3, lines: 40, mask: [goTrace],
+    why: ['a stored value too short to hold a nonce makes PocketBase panic; SmrutiBase stops with an error'],
+  },
+  expand: { seconds: 10, lines: 177 },
+  'extras-js': { seconds: 10, lines: 305 },
+  'field-checks': { seconds: 6, lines: 184 },
+  'field-values': { seconds: 6, lines: 288 },
+  'file-ids': { seconds: 13, lines: 58 },
+  fields: { seconds: 2, lines: 137 },
+  files: { seconds: 6, lines: 208, mask: [[/("content-type":"image\/(?:png|jpeg)".*"content-length":)"\d+"(.*"body":"(?:png|jpe?g) )/, '$1"<size>"$2'], [/^(png thumb HEAD: .*"content-length":)"\d+"/, '$1"<size>"']] },
+  'filesystem-js': { seconds: 8, lines: 122, why: ['a file read back from a FormData is a new object', "a struct's []byte field is a copy (RESULTS §8)"] },
+  'form-body': {
+    seconds: 9, lines: 130, mask: [goTrace],
+    why: ['a form never opens a collection rule it does not send: PocketBase makes a locked rule public there', 'a plain "fields" and a @jsonPayload of null make PocketBase panic; SmrutiBase ignores them'],
+  },
+  'forms-js': { seconds: 10, lines: 38 },
+  geopoint: {
+    seconds: 5, lines: 45, random: [/^(string number lon|lat then bad lon|whole field = text|sort by lon):/],
+    why: ["PocketBase reads the point's keys in Go's random map order, so a bad longitude comes before or after the latitude"],
+  },
+  'hook-order': { seconds: 32, lines: 318 },
+  'http-js': { seconds: 27, lines: 855, why: [strictDelete] },
+  installer: { seconds: 30, lines: 34 },
+  'js-depth': { check: true, seconds: 6, args: ['sb', '--least=250'] },
+  'js-nesting': { seconds: 10, lines: 44, random: [/^e\.json\((10001|cycle|list cycle|NaN|func|1000[12] with \{\} inside)\) -> /], why: ['an e.json that fails sends none of the JSON; PocketBase sends the start of it now and then'] },
+  'json-body': { seconds: 12, lines: 512, why: ['a body of null is an empty body in e.requestInfo()', "PocketBase's encoder fails on a list or a realtime event with a value 9,998 levels deep or deeper"] },
+  'json-text': { seconds: 9, lines: 58 },
+  'keys-js': {
+    seconds: 6, lines: 364,
+    why: ["a list's methods, a rule and a record's prototype aren't shown as goja shows them (RESULTS §8)", 'rare members of Go\'s own types that SmrutiBase has no counterpart for: a server\'s TLS settings, reflect.Type, a query\'s log functions'],
+  },
+  'log-queue': { check: true, seconds: 25, args: ['sb', '20000'], alone: true },
+  mail: { seconds: 23, lines: 2466 },
+  memory: { check: true, seconds: 40, lines: 8, alone: true, args: ['sb', '--seconds=6', '--rounds=4'] },
+  'mails-js': { seconds: 24, lines: 2766, why: [strictDelete] },
+  oauth2: { seconds: 31, lines: 897 },
+  'os-js': {
+    seconds: 7, lines: 100, why: [identity],
+    mask: [
+      [/^((?:stat time|modTime): object array \[.*,)3\d(,|\])/, '$1<length>$2'], // the zeros a time's nanoseconds end in are left out
+      // sys() of a FileInfo: null in SmrutiBase off Windows (RESULTS §8), Go's Stat_t in PocketBase, whose fields differ by system and CPU
+      ...(process.platform === 'win32' ? [] : [[/^(stat file: .*"object","object",)(?:\[[^\]]*\]|"null")/, '$1<sys>']]),
+    ],
+  },
+  'otp-mfa': { seconds: 22, lines: 108 },
+  'png-thumbs': { seconds: 6, lines: 24, mask: [[/ bytes=\d+/, '']], ignore: [/^(total bytes|first requests)/] },
+  'public-files': { seconds: 5, lines: 34, why: ['Go reads content types from the Windows registry, which can name JavaScript differently'] },
+  'rare-js': { seconds: 4, lines: 708 },
+  ratelimit: { seconds: 17, lines: 96 },
+  'realtime-auth': { seconds: 10, lines: 36 },
+  regex: { seconds: 6, lines: 172 },
+  'request-js': { seconds: 5, lines: 82 },
+  'request-log': { seconds: 33, lines: 547 },
+  rules: { seconds: 7, lines: 204, anyOrder: [/^event payload expand\+fields: /] },
+  s3: { seconds: 11, lines: 160, mask: [[/(PUT backups\/.* )size=\d+/, '$1size=<size>']] },
+  security: { seconds: 9, lines: 416 },
+  settings: { seconds: 6, lines: 554 },
+  'settings-edge': { seconds: 20, lines: 88, mask: [[/"execTime":[\d.e-]+/g, '"execTime":0']], why: ['a body of null makes PocketBase panic; SmrutiBase changes nothing'] },
+  'slow-reads': { check: true, seconds: 12, alone: true, args: ['sb', '--most=50'] },
+  'superuser-tools': {
+    seconds: 16, lines: 163, anyOrder: [/^dry with \?fields: /],
+    why: ['a transaction the SQL console leaves open is rolled back; PocketBase leaves it on a pooled connection, which reads old data'],
+  },
+  'system-tables': { check: true, seconds: 15, lines: 25, args: [] },
+  'template-js': { seconds: 6, lines: 32, why: [identity] },
+  terminate: { seconds: 8, lines: 40 },
+  'truncate-scaffolds': { seconds: 10, lines: 44 },
+  types: { check: true, seconds: 10, args: ['--listed'] },
+  views: { seconds: 6, lines: 78, anyOrder: [/^list join expand: /] },
+  'vm-memory': { check: true, seconds: 30, args: ['sb', '4000', '--most=30'] },
+  'webp-thumbs': { seconds: 28, lines: 540, ignore: [/^(pb|sb): first requests/] },
+  'write-group': { check: true, seconds: 15, lines: 9 },
+};

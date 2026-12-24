@@ -29,7 +29,9 @@ The goal is identical behaviour for apps using the official PocketBase JS SDK. P
 4. Probe the edges too: `null`, wrong types, duplicate keys, empty and form bodies, very large numbers, odd but valid inputs. `tests/probe/settings-edge-probe.mjs` is the example: it prints one line per case, so running it with `pb` and `sb` and diffing the two outputs shows every difference at once.
 5. When the feature calls an outside service, run a fake of it in the test and log every request both servers send: `tests/lib/s3.mjs` (S3), `tests/lib/smtp.mjs` (SMTP: read a token from an email with `mailToken`) and `tests/lib/oauth2.mjs` (OAuth2/OpenID providers) are the examples. Make every value in the output deterministic (number tokens instead of random ones) or mask it in the probe (`oauth2-probe.mjs` masks random codes, the SDK's `state` and the server port; `mail-probe.mjs` masks tokens, codes and MIME boundaries at the same length, and lets a mask run across quoted-printable soft line breaks `=\r\n`, which can fall inside a token), so a byte-for-byte diff stays clean. `PROBE_SERVER_LOG=1` on `oauth2-probe.mjs` prints the server's own output, which shows the stack of a 400 "Something went wrong".
 
-## 2. Write the compat steps first
+## 2. Write the tests first
+
+The probe from step 1 stays in `tests/probe/` as the feature's test: `node tests/probe/run.mjs --only=<name>` compares both servers, and it runs with every pull request from then on. For a port of a Go function that PocketBase tests with a table, add that table to the unit tests too (`tools/gen-go-tests.mjs`, `tests/unit/PocketBase/`).
 
 Add steps to `tests/compat/compat.mjs` that use the SDK. Each runs against both servers and is compared field by field. Run `node tests/compat/compat.mjs`: the new steps must fail on SmrutiBase before you build the feature.
 
@@ -73,9 +75,18 @@ Follow the existing patterns:
 
 ## 5. Verify, then document
 
-1. Run `node tools/check.mjs`: publish with zero warnings, crypto, compat, admin, frontends (see the `smrutibase-test` skill).
+1. Run `node tools/check.mjs --pr`: it must end with "Ready for a pull request" (see the `smrutibase-test` skill).
 2. Update the docs:
    - `docs/RESULTS.md` §8 (the feature row) and §2 (new compat counts)
    - `docs/TASKS.md`: mark the item done, or describe what is left
    - the expected compat line in `CLAUDE.md` §4, `docs/TESTING.md` and the `smrutibase-test` skill
-3. Don't commit. Say which files changed and which checks only run in CI.
+3. Update the skill for app builders, `skills/smrutibase/` (D27), when an app builder would notice the change:
+   - a new command, flag or default: `references/commands.md`
+   - a hook, a `$` member, or something on its "missing or different" list: `references/hooks.md`
+   - collections, rules, files, realtime or sign-in: `references/rules-and-data.md`
+   - settings, backups, updates or running behind a proxy: `references/deploy.md`
+   - the C# API that the sample shows: `references/csharp.md`
+   - a mistake people make: the table "When something is wrong" in `SKILL.md`
+
+   Keep it short: it is for people who use the feature, not a list of everything. Give an example a file name in its code block, check it in `tests/skill/skill.mjs`, and run that.
+4. Don't commit. Say which files changed and which checks only run in CI.

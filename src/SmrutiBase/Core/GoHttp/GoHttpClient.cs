@@ -511,8 +511,8 @@ internal static class GoHttpClient
                 throw new GoOpError("dial", "tcp", null, null, e.SocketErrorCode switch
                 {
                     SocketError.HostNotFound or SocketError.NoData => GoDnsError.NotFound(host),
-                    SocketError.TryAgain => new GoDnsError(e.Message, host, false, true, false),
-                    _ => new GoDnsError(e.Message, host, false, false, false),
+                    SocketError.TryAgain => GoDnsError.Temporary(e.Message, host),
+                    _ => new GoDnsError(e.Message, host, "", false, false, false),
                 });
             }
             catch (ArgumentException)

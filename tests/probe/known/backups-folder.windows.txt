@@ -1,0 +1,19 @@
+- restore full.zip: no change seen
+- records: <rec2>:<file>.txt
+-   .notify/n.txt="notify"
+-   .notify/n2.txt="notify-2"
+-   custom/new.txt="custom-new"
+-   extra.txt="extra-2"
+-   new_after.txt="new"
+-   storage/<col>/<rec2>/<file>.txt="second"
+-   storage/<col>/<rec2>/<file>.txt.attrs="{\"user.cache_control\":\"\",\"user.content_disposition\":\"\",\"user.content_encoding\":\"\",\"user.content_language\":\"\",\"user.content_type\":\"text/plain; charset=utf-8\",\"user.metadata\":{\"original-filename\":\"b.txt\"},\"md5\":\"qfDmGhN9hqqdtTRl4IAWEg==\"}"
+- restore keep_x.zip: no change seen
+-   custom/new.txt="custom-new"
+-   extra.txt="extra-3"
++ records: <rec1>:<file>.txt
++   custom/nested/c.txt="custom-c"
++   extra.txt="extra-1"
++   storage/<col>/<rec1>/<file>.txt="first"
++   storage/<col>/<rec1>/<file>.txt.attrs="{\"user.cache_control\":\"\",\"user.content_disposition\":\"\",\"user.content_encoding\":\"\",\"user.content_language\":\"\",\"user.content_type\":\"text/plain; charset=utf-8\",\"user.metadata\":{\"original-filename\":\"a.txt\"},\"md5\":\"iwTV43ddKY54RV78XKQE1Q==\"}"
++   custom/nested/c.txt="custom-c"
++   extra.txt="extra-1"

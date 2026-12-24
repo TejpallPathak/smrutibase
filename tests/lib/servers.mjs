@@ -88,7 +88,7 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
         await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
       }
       for (let i = 0; i < 20; i++) {
-        try { rmSync(dataDir, { recursive: true, force: true }); break; }
+        try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; }
         catch { await new Promise((r) => setTimeout(r, 100)); }
       }
     },

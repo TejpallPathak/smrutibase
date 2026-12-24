@@ -105,6 +105,6 @@ for (const [label, args, stdin = ''] of cases) {
     const help = /Usage:/.test(r.stdout ?? '');
     console.log(`${label}: exit ${r.status}; folders ${JSON.stringify(folders)}; ${help ? 'help text' : `stdout ${JSON.stringify(mask(r.stdout))}`}; stderr ${JSON.stringify(mask(r.stderr))}`);
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }

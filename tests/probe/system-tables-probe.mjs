@@ -257,7 +257,7 @@ try {
 } finally {
   for (const stop of [...running]) await stop();
   for (const d of dirs) {
-    try { rmSync(d, { recursive: true, force: true }); } catch { /* still in use */ }
+    try { rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* still in use */ }
   }
 }
 const failed = results.filter((ok) => !ok).length;

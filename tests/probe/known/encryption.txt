@@ -1,0 +1,4 @@
+- stored value too short, with the key: 2 "" "panic: runtime error: slice bounds out of range [:12] with capacity 3
+- stored value empty, with the key: 2 "" "panic: runtime error: slice bounds out of range [:12] with capacity 0
++ stored value too short, with the key: 1 "" "cipher: message too short"
++ stored value empty, with the key: 1 "" "cipher: message too short"

@@ -13,7 +13,7 @@ import { startServer } from '../lib/servers.mjs';
 
 const srv = await startServer(process.argv[2] ?? 'pb');
 const out = (label, text) => console.log(`${label}: ${text}`);
-const mask = (t) => t.replace(/"execTime":\d+/g, '"execTime":N').replace(/"pbc_\d+","collectionName":"temp_view_\w{5}"/g, '"pbc_N","collectionName":"temp_view_X"').replace(/20\d\d-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}Z/g, (d) => d.startsWith('2026-01-02') ? d : 'TIME').replace(/_clone_\w{4,}/g, '_clone_X')
+const mask = (t) => t.replace(/"execTime":\d+/g, '"execTime":N').replace(/temp_view_\w{5}/g, 'temp_view_X').replace(/^(?=.*temp_view_X).*$/gm, (l) => l.replace(/"collectionId":"pbc_\d+"/g, '"collectionId":"pbc_N"')).replace(/20\d\d-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}Z/g, (d) => d.startsWith('2026-01-02') ? d : 'TIME').replace(/_clone_\w{4,}/g, '_clone_X')
   .replace(/_v_id_\w+|_v_\w{4}\b/g, '_v_X');
 const short = (t) => t.length > 1500 ? t.slice(0, 700) + `...(${t.length} chars, sha ${createHash('sha256').update(t).digest('hex').slice(0, 12)})` : t;
 

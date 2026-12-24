@@ -85,6 +85,11 @@ internal static class HookBinds
         .Action("trigger", 1, Trigger)
         .Json(_ => "{}");
 
+    // hook.TaggedHook, which embeds the hook
+    static readonly JsClass<HookRef> TaggedHookClass = new JsClass<HookRef>("TaggedHook", HookClass, register: false)
+        .Embedded("hook", () => HookClass)
+        .Json(_ => "{\"hook\":{}}");
+
     static void Trigger(JsCall c, HookRef h)
     {
         if (c[0].IsNullish) throw new GoPanicException(GoStructs.NilPanic);
@@ -185,9 +190,8 @@ internal static class HookBinds
 
     public static void Init()
     {
-        GC.KeepAlive(HookClass);
+        HookClass.Variant = h => ((HookRef)h).Point.Tagged ? TaggedHookClass : null;
         GC.KeepAlive(ServeClass);
-        GC.KeepAlive(RouteClass);
         GC.KeepAlive(RouterClass);
     }
 
@@ -261,7 +265,7 @@ internal static class HookBinds
 
     // router.Router: the root group; BuildMux makes Go's handler of it, which the server does itself here
     static readonly JsClass<Router> RouterClass = new JsClass<Router>("Router", GroupClass)
-        .Value("routerGroup", r => r)
+        .Embedded("routerGroup", () => GroupClass)
         .UnsupportedMethods("buildMux")
         .Json(_ => "{}");
 

@@ -132,7 +132,7 @@ try {
   for (const [line, n] of [...seen].filter(([l]) => !/^\d+ (POST|GET|PATCH|DELETE) /.test(l)).sort()) console.log(`log ${n}x: ${line}`.replaceAll(server.dataDir.replaceAll('\\', '\\\\\\\\'), '<data>').replaceAll(server.dataDir.replaceAll('\\', '\\\\'), '<data>'));
 } finally {
   await server.stop();
-  rmSync(hooksDir, { recursive: true, force: true });
+  rmSync(hooksDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 console.error(`${lost} stored files lost or changed`);
 if (lost > 0) process.exitCode = 1;

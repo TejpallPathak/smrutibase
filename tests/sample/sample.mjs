@@ -42,7 +42,7 @@ const check = (step, ok, detail) => rows.push({ step, ok: !!ok, detail });
 
 // --- 1 and 2: pack, then publish the sample from the package ---------------------------------------------------
 if (!noBuild) {
-  const libVersion = readFileSync(join(root, 'src', 'SmrutiBase', 'SmrutiBase.csproj'), 'utf8').match(/<Version>([^<]+)<\/Version>/)[1];
+  const libVersion = readFileSync(join(root, 'src', 'Directory.Build.props'), 'utf8').match(/<Version>([^<]+)<\/Version>/)[1];
   const sampleVersion = readFileSync(join(sampleDir, 'CustomServer.csproj'), 'utf8').match(/Include="SmrutiBase" Version="([^"]+)"/)[1];
   if (libVersion !== sampleVersion) throw new Error(`the sample references SmrutiBase ${sampleVersion}, the library is ${libVersion}: update samples/custom-server/CustomServer.csproj`);
 
@@ -54,9 +54,9 @@ if (!noBuild) {
   console.log(`packed ${nupkg}${staticSqlite ? ` with the static SQLite libraries in ${staticSqlite}` : ''}`);
 
   // A package version is cached once per folder; this folder's copy of SmrutiBase goes, so the new one is used.
-  rmSync(join(cacheDir, 'smrutibase'), { recursive: true, force: true });
+  rmSync(join(cacheDir, 'smrutibase'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   mkdirSync(cacheDir, { recursive: true });
-  rmSync(outDir, { recursive: true, force: true });
+  rmSync(outDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   const started = performance.now();
   const publishArgs = ['publish', '-c', 'Release', '-r', rid, '--packages', cacheDir, '-o', outDir, '-nologo'];
   if (jit) publishArgs.push('-p:PublishAot=false', '--self-contained');

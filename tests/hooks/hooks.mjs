@@ -4,7 +4,7 @@
 // field after masking ids and dates, as the compat suite does.
 // Usage: node tests/hooks/hooks.mjs [--json=out.json]
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -142,6 +142,13 @@ async function scenario(kind) {
     await step(r, 'requireSuperuserAuth: guest', () => get('/x/superuser'));
     await step(r, 'requireSuperuserAuth: user', () => get('/x/superuser', { token: ut }));
     await step(r, 'requireSuperuserAuth: superuser', () => get('/x/superuser', { token: st }));
+    const own = user.authStore.record.id, other = 'other0000000000';
+    await step(r, 'requireSuperuserOrOwnerAuth: guest', () => get(`/x/owner/${other}`));
+    await step(r, 'requireSuperuserOrOwnerAuth: another record', () => get(`/x/owner/${other}`, { token: ut }));
+    await step(r, 'requireSuperuserOrOwnerAuth: the owner', () => get(`/x/owner/${own}?fields=ok`, { token: ut }));
+    await step(r, 'requireSuperuserOrOwnerAuth: a superuser', () => get(`/x/owner/${other}`, { token: st }));
+    await step(r, 'requireSuperuserOrOwnerAuth: a parameter of another name, another record', () => get(`/x/owner/${own}/${other}`, { token: ut }));
+    await step(r, 'requireSuperuserOrOwnerAuth: a parameter of another name, the owner', () => get(`/x/owner/${other}/${own}`, { token: ut }));
     await step(r, 'requireGuestOnly: guest', () => get('/x/guest'));
     await step(r, 'requireGuestOnly: user', () => get('/x/guest', { token: ut }));
     await step(r, 'requestInfo: JSON body', () => get('/x/echo?q=z', {
@@ -525,6 +532,37 @@ async function scenario(kind) {
     }
     // Stored file names end in 10 random characters.
     const files = (res) => JSON.parse(JSON.stringify(res).replace(/_[a-z0-9]{10}\.(txt|gif)/g, '_<random>.$1'));
+    // ---- values nested as deep as Go reads them ----
+    // The host's threads have .NET's default stack, as a developer's own server has (the smrutibase program's is bigger).
+    {
+      const nested = '{"a":'.repeat(9000) + '1' + '}'.repeat(9000), list = '['.repeat(9000) + '1' + ']'.repeat(9000);
+      const rule = '@request.body.data = title || @request.body.data != title';
+      await su.collections.create({ name: 'nested', type: 'base', listRule: '', viewRule: '', createRule: rule, fields: [{ name: 'title', type: 'text' }, { name: 'data', type: 'json', maxSize: 100000 }] });
+      await su.collections.create({ name: 'nestedauth', type: 'auth' });
+      // the answers are too deep to compare as values: their length and hash are
+      const send = async (method, path, body, token) => {
+        const res = await fetch(base + path, { method, body, headers: { 'content-type': 'application/json', ...(token && { authorization: token }) } });
+        let text = await res.text();
+        // a list picked with ?fields= has its keys in random order (a Go map): only its items are compared
+        const at = text.indexOf('"items":[') + 8;
+        if (at > 8) for (let i = at, open = 0; i < text.length; i++) if ('[{'.includes(text[i])) open++; else if (']}'.includes(text[i]) && --open === 0) { text = text.slice(at, i + 1); break; }
+        return { status: res.status, body: `${text.length} bytes, sha256 ${createHash('sha256').update(text).digest('hex')}` };
+      };
+      const records = '/api/collections/nested/records';
+      await step(r, 'nested values: a rule on an object in the body', () => send('POST', `${records}?fields=data`, `{"title":"a","data":${nested}}`));
+      await step(r, 'nested values: a rule on a list in the body', () => send('POST', `${records}?fields=data`, `{"title":"b","data":${list}}`));
+      await step(r, 'nested values: a list with a filter on one', () => send('GET', `${records}?fields=data&filter=${encodeURIComponent('data.a.a != null')}`));
+      await step(r, 'nested values: a path of 3,000 fields', () => send('GET', `${records}?filter=${encodeURIComponent('title="a"')}&fields=data${'.a'.repeat(3000)}`));
+      await step(r, 'nested values: a batch', () => send('POST', '/api/batch', `{"requests":[{"method":"POST","url":"${records}?fields=data","body":{"title":"c","data":${nested}}}]}`));
+      await step(r, 'nested values: a sign-in with an unknown member', () => send('POST', '/api/collections/users/auth-with-password', `{"identity":"a","password":"b","more":${nested}}`));
+      await step(r, 'nested values: the settings with an unknown member', () => send('PATCH', '/api/settings?nested=1&fields=meta.appName', `{"more":${nested}}`, st));
+      const provider = `{"oauth2":{"enabled":true,"providers":[{"name":"google","clientId":"a","clientSecret":"b","extra":{"more":${nested}}}]}}`;
+      await step(r, 'nested values: a provider\'s extra data', () => send('PATCH', '/api/collections/nestedauth?fields=name', provider, st));
+      await step(r, 'nested values: the same, merged into what is stored', () => send('PATCH', '/api/collections/nestedauth?fields=oauth2.providers.extra', provider, st));
+      await step(r, 'nested values: an import with unknown members', () => send('PUT', '/api/collections/import', `{"collections":[{"name":"nested2","type":"base","fields":[{"name":"a","type":"text","more":${nested}}]}]}`, st));
+      await step(r, 'nested values: a filter of 1,500 parentheses', () => send('GET', `${records}?filter=${'('.repeat(1500)}title=1${')'.repeat(1500)}`));
+    }
+
     await step(r, 'record API: setters and getters on a new record', () => get('/x/rv/set', { token: st }));
     await step(r, 'record API: files set by a program, saved, then one removed', () => get('/x/rv/save', { method: 'POST', token: st }).then(files));
     await step(r, 'record API: auth helpers and passwords', () => get('/x/rv/auth', { method: 'POST', token: st }));

@@ -10,11 +10,11 @@ What is built, what is open, and the technical decisions behind the code. Commen
 
 | # | Task | Notes |
 |---|---|---|
-| B28 | `Object.keys` and `for...in` of host objects in JS hooks | goja shows a Go value's exported fields and methods as its own enumerable keys (69 for a record, 194 for `$app`). SmrutiBase's bound classes keep their members on the prototype, so `Object.keys` gives none, and a script that spreads a host object (`{...e.record}`) sees nothing. Probe the key lists and their order first, then give `JsClass` own enumerable keys |
 | B31 | `===` between two objects for the same Go value in JS hooks | goja compares the Go values two wrapper objects hold, so `info.mode() === info.mode()` is true. QuickJS-ng compares the objects, and SmrutiBase makes a new one each time, so it is false. A fix needs one object per Go value and VM, or a hook in the engine's strict equality; measure its cost first |
 | E1 | Admin UI: what PocketBase's still has and ours lacks | API preview docs, the relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions |
 | E2 | Automatic HTTPS (`serve domain.com`) and the `update` command | Today TLS ends at a reverse proxy. Built-in HTTPS on Linux would load OpenSSL, which the server avoids on purpose, so it needs a design first |
 | E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
+| T4 | A script that measures which code no test reaches | Measured by hand on 2026-12-24 with `dotnet-coverage` on a JIT build of the server. The largest untested parts: failure branches of a restore, C# migration snapshots, quoted-printable multipart parts, and rarely used `$os`, `$template` and mail parsing code |
 
 ## Decisions
 
@@ -34,10 +34,13 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | D18 | A release has 6 platforms: linux-x64, linux-musl-x64, linux-arm64, win-x64, win-arm64, osx-arm64 | macOS carries `libe_sqlite3.dylib` beside the program. Intel Macs (`osx-x64`) are tested in the matrix and not shipped; there is no `linux-musl-arm64` build |
 | D20 | The request log's table is PocketBase's, with its three indexes | Measured first (RESULTS §3.2): writes cost little, and the admin UI's logs page is 13x faster |
 | D21 | The request log never drops an entry, and its memory is capped | When 64 MB of entries wait to be written, a request waits for room. PocketBase lets its memory grow instead |
-| D22 | While building a part: publish with no AOT warnings, and run that feature's own probe against PocketBase | The full suites run before a pull request (D24) and in CI |
-| D23 | The JavaScript API is exact where apps see it | Results, errors and texts match PocketBase. Introspection details (`Object.keys` of Go values, `===` between Go values, strict-mode texts) are listed, not chased. `html/template`'s escaping is always exact, because it is security |
-| D24 | `node tools/check.mjs --pr` must pass before a pull request | It builds every C# project and runs every suite that CI runs, in parallel, in a few minutes |
+| D22 | While building a part: publish with no AOT warnings, and run the unit tests and that feature's own probe | Everything runs before a push (D24) and in CI |
+| D23 | The JavaScript API is exact where apps see it | Results, errors and texts match PocketBase. Introspection details (`===` between Go values, strict-mode texts, rare members of Go's own types) are listed, not chased. `Object.keys`, spreads and `for...in` match since B28, because scripts use them. `html/template`'s escaping is always exact, because it is security |
+| D24 | `node tools/check.mjs --pr` must pass before every push | It builds every C# project and runs every test that CI runs, in parallel, in a few minutes |
 | D25 | Updates of one record at the same time are exact, which PocketBase's aren't | An update writes only the fields that were set, on top of what is stored now, so counters, files and other fields aren't lost. Answers, errors and hooks stay PocketBase's (C7) |
+| D26 | Every change has a test that fails without it, and nothing is pushed or merged while a test fails (2026-12-24) | The leak and the lost list changes in 0.1.0 were in code that no test checked. `tools/test-guard.mjs` refuses a change of the product without a test or a stated reason; CI's one verdict is the job "Tests passed" (TESTING, "The rule") |
+| D27 | People who build on SmrutiBase, and their coding agents, get a skill of their own: `skills/smrutibase/` (2026-12-24) | It holds what is easy to get wrong: rules, handlers that run alone, flags, old PocketBase names. `tests/skill/skill.mjs` runs its examples and compares its commands and flags with the program, so a change of the program that the skill doesn't follow fails. It ships in every release archive |
+| D28 | SmrutiBase is called "not production ready yet" wherever somebody first meets it (2026-12-24) | The README, the package's page, the developer guide, the skill, each archive's `README.txt` and the release notes say it. Only the maintainer decides when that changes |
 
 ## Done: platforms (A)
 
@@ -65,7 +68,10 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | B11 | Settings encrypted with a key from an environment variable (`--encryptionEnv`), in PocketBase's format | `Core/SettingsCipher.cs`, `encryption-probe.mjs` |
 | B12 | PocketBase's checks for each kind of record field | `Core/RecordValidation.cs`, `field-checks-probe.mjs` |
 | B13 | Collection editing: fields and collections renamed, fields removed, every option checked, Go's regular expressions | `Core/CollectionValidation.cs`, `Core/FieldValidation.cs`, `Core/GoRegexp/`, `collections-edit-probe.mjs`, `regex-probe.mjs` |
-| B14 | `?fields=` on every JSON answer | `Respond` |
+| B14, B38 | `?fields=` on every JSON answer; since 2026-12-24 a port of PocketBase's picker (nested paths in JSON fields, `:excerpt` of HTML, its errors) | `Core/Picker.cs`, `fields-probe.mjs` |
+| B28 | `Object.keys`, `for...in`, spreads and destructuring of host objects in JS hooks | A Go value's fields and methods are the object's own properties, in goja's order (`QuickJs/`, `Runtime/JsClass.cs`, `Binds/GoKeys.cs`, `tools/quickjs/engine.c`); `const { findRecordById } = $app` works, and about 60 members that nobody had missed were added on the way. `keys-js-probe.mjs`: 370 lines, 12 known differences |
+| B39 | JSON nested up to 10,000 levels in every program on the library | Every walk over JSON is a loop, and `Json.Parse` limits what one text may cost (`Core/Json.cs`, `tests/unit/Json`, the hooks suite) |
+| B40 | `$os`, `$http` and time zones on Linux and macOS as PocketBase has them there | The first run of every probe on Linux (2026-12-24) found what no test had compared there: `rename`, `removeAll`, `truncate` and `openRoot` with Go's errors, a rename that never replaces an empty folder, a folder's size, the name server in a failed lookup, and the local zone's name when `TZ` is set (`Core/GoOsFiles.cs`, `Core/GoHttp/GoNetErrors.cs`, `Core/GoZoneInfo.cs`, `tests/unit/Files`) |
 | B15 | WebP thumbnails | `Core/WebP/`, `webp-thumbs-probe.mjs` |
 | B16 | JSON text escaped as Go's json v2 escapes it | `Core/GoJsonEncoder.cs`, `json-text-probe.mjs` |
 | B17, B19 | Request bodies read as PocketBase's `BindBody` reads them: JSON, forms, `@jsonPayload`, and Go's error texts in the log | `Core/GoShape.cs`, `body-probe.mjs`, `json-body-probe.mjs`, `form-body-probe.mjs`. One difference on purpose: a form never opens a collection rule it doesn't send (PocketBase turns a locked rule into a public one there) |
@@ -92,7 +98,7 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | Step | What | Where to look |
 |---|---|---|
 | Phase 1, step 1 | The server split into a library (`src/SmrutiBase`) and the executable (`src/SmrutiBase.Server`) | |
-| Phase 1, step 2 | PocketBase's hook system | `Core/Hooks/`, `tests/hookcheck` |
+| Phase 1, step 2 | PocketBase's hook system | `Core/Hooks/`, `tests/unit/Hooks` |
 | Phase 1, steps 3–4 | The model layer: records, collections and settings saved through hooks, as PocketBase's `core/db.go` | `SmrutiApp.Models.cs`, `hook-order-probe.mjs` |
 | Phase 1, step 5 | PocketBase's router and middlewares, and its 30 request hooks | `Core/Router/`, `Api/Apis.cs`, `tests/hooks` |
 | Phase 1, step 6 | C# migrations, and the command line (ports of cobra and pflag) | `Migrations.cs`, `Core/GoCli.cs`, `tests/migrations`, `cli-flags-probe.mjs` |
@@ -120,3 +126,12 @@ The numbers and methods are in [RESULTS §3](RESULTS.md).
 | C7 | Updates of one record at the same time lost changes | Exact now, and nothing measurable slower (D25, `concurrent-updates-probe.mjs`, §3.10) |
 | C8 | The full comparison with PocketBase on a quiet machine | 2026-12-23 (§3) |
 | C9 | JavaScript VMs made for calls that found the pool busy were never freed (also in 0.1.0) | Freed when the call ends; the server's memory levels off (`vm-memory-probe.mjs`, §3.11). Found on 2026-12-24 |
+| C10 | Memory under every kind of steady work | Levels off for all seven kinds (`memory-probe.mjs`); it runs with every pull request |
+
+## Done: tests (T)
+
+| # | Task | Result |
+|---|---|---|
+| T1 | One suite of every probe, with a verdict | 70 probes, about 16,000 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
+| T2 | Unit tests | 254 tests in one xUnit project (`tests/unit`), with 317 cases from PocketBase's own Go tests; it replaced three check programs |
+| T3 | One process for every change | `tools/check.mjs --pr` locally, the same tests in CI in parallel jobs with one verdict, and a guard that a change has a test (D26) |

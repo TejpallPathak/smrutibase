@@ -94,10 +94,16 @@ internal sealed class JsRuntime : IDisposable
             return false;
         }
         if (c.Variant?.Invoke(value) is { } variant) c = variant;
-        result = c.Slice is { } slice ? Binds.LiveViews.NewList(vm, value, slice, Prototype(c)) : c.Items is { } items ? NewList(c, value, items(value)) : vm.NewHostObject(value, Prototype(c), c.GoStruct);
+        result = c.Slice is { } slice ? Binds.LiveViews.NewList(vm, value, slice, Prototype(c)) : c.Items is { } items ? NewList(c, value, items(value)) : NewHostObject(c, value, Prototype(c));
         if (c.Decorate is { } decorate) Decorated(result, value, decorate);
         return true;
     }
+
+    JSValue NewHostObject(JsClass? c, object value, JSValue prototype) =>
+        c is not null && Binds.GoKeys.Of(c).Length > 0 ? Vm.NewGoObject(value, prototype) : Vm.NewHostObject(value, prototype, c?.GoStruct == true);
+
+    /// <summary><paramref name="value"/> as an object of <paramref name="c"/>, whatever the class of its type is.</summary>
+    public JSValue View(object value, JsClass c) => NewHostObject(c, value, Prototype(c));
 
     void Decorated(JSValue obj, object value, Action<JsRuntime, JSValue, object> decorate)
     {
@@ -169,7 +175,7 @@ internal sealed class JsRuntime : IDisposable
         JSValue proto;
         try
         {
-            proto = Vm.NewObject(parent);
+            proto = Binds.GoKeys.Of(c) is { Length: > 0 } keys ? Vm.NewGoPrototype(parent, keys) : Vm.NewObject(parent);
         }
         finally
         {
@@ -179,8 +185,11 @@ internal sealed class JsRuntime : IDisposable
         {
             foreach (var m in c.Members)
             {
-                if (m.Function is { } f) Vm.Define(proto, m.Name, Vm.NewFunction(m.FunctionName ?? m.Name, m.Length, f), enumerable: false);
-                else Vm.DefineAccessor(proto, m.Name, m.Getter, m.Setter);
+                // a Go field or method can't be deleted or replaced (tools/quickjs/engine.c tells members by it); what the
+                // binding adds for JavaScript's own conversions isn't one
+                var member = m.Name is not ("toJSON" or "toString" or "valueOf");
+                if (m.Function is { } f) Vm.Define(proto, m.Name, Vm.NewFunction(m.FunctionName ?? m.Name, m.Length, f), enumerable: false, writable: !member, configurable: !member);
+                else Vm.DefineAccessor(proto, m.Name, m.Getter, m.Setter, configurable: !member);
             }
         }
         catch
@@ -211,7 +220,8 @@ internal sealed class JsRuntime : IDisposable
     public JSValue NewInstance(object target, JSValue prototype)
     {
         var c = JsClass.Find(target.GetType());
-        var obj = Vm.NewHostObject(target, prototype, c?.GoStruct == true);
+        if (c?.Variant?.Invoke(target) is { } variant) c = variant;
+        var obj = NewHostObject(c, target, prototype);
         if (c?.Decorate is { } decorate) Decorated(obj, target, decorate);
         return obj;
     }

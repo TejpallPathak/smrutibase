@@ -302,7 +302,9 @@ try {
   await show('self password after link', 'POST', '/api/collections/members/auth-with-password', { identity: 'self@example.test', password: 'Password-123' }, undefined, (j) => j.record.email);
   await showOauth('signed-in user, identity linked elsewhere', 'members', 'github', octo, {}, selfToken, (j) => ({ email: j.record.email }));
   await showOauth('superuser token, new identity', 'members', 'github', fake.code('e-su', { ...gh(3107, 'sutok'), ...ghEmail('sutok@example.test') }), {}, su, (j) => ({ email: j.record.email, isNew: j.meta.isNew }));
-  await showOauth('invalid token', 'members', 'github', fake.code('e-other', { ...gh(3108, 'othertok'), ...ghEmail('othertok@example.test') }), {}, selfToken.replace(/.$/, 'x'));
+  // The first letter of the signature: another last letter can still be the same signature (its two lowest bits don't count).
+  const badToken = (token) => token.replace(/\.([^.])([^.]*)$/, (_, c, rest) => `.${c === 'A' ? 'B' : 'A'}${rest}`);
+  await showOauth('invalid token', 'members', 'github', fake.code('e-other', { ...gh(3108, 'othertok'), ...ghEmail('othertok@example.test') }), {}, badToken(selfToken));
   void self;
 
   // create rule

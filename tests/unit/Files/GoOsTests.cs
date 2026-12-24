@@ -1,0 +1,202 @@
+using SmrutiBase.GoHttp;
+
+namespace SmrutiBase.Tests.Files;
+
+/// <summary>Go's file functions ($os, $filepath and the storage run on them): what they do, and the error texts Go gives
+/// on each system. The probe os-js-probe.mjs compares many more cases with PocketBase.</summary>
+public sealed class GoOsTests : IDisposable
+{
+    readonly TempDir _temp = new();
+    readonly string _dir;
+
+    public GoOsTests() => _dir = _temp.Path.Replace('\\', '/');
+
+    public void Dispose() => _temp.Dispose();
+
+    string At(string name) => _dir + "/" + name;
+
+    string File_(string name, string text = "x")
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(At(name))!);
+        File.WriteAllText(At(name), text);
+        return At(name);
+    }
+
+    string Folder(string name) => Directory.CreateDirectory(At(name)).FullName.Replace('\\', '/');
+
+    // the text of the error, with the test's folder as <W>
+    string Error(Action run) => Assert.ThrowsAny<GoNetError>(run).Message.Replace(_dir, "<W>");
+
+    static string On(string windows, string unix) => OperatingSystem.IsWindows() ? windows : unix;
+
+    [Fact]
+    public void Rename_moves_files_and_folders_and_replaces_a_file()
+    {
+        GoOs.RenamePath(File_("a.txt", "new"), File_("b.txt", "old"));
+        Assert.Equal("new", File.ReadAllText(At("b.txt")));
+        File_("sub/c.txt");
+        GoOs.RenamePath(At("sub"), At("moved"));
+        Assert.True(File.Exists(At("moved/c.txt")));
+        Assert.False(Directory.Exists(At("sub")));
+    }
+
+    [Fact]
+    public void Rename_never_replaces_a_folder()
+    {
+        Folder("empty");
+        Assert.Equal(On("rename <W>/a.txt <W>/empty: Access is denied.", "rename <W>/a.txt <W>/empty: file exists"),
+            Error(() => GoOs.RenamePath(File_("a.txt"), At("empty"))));
+        Folder("other");
+        Assert.Equal(On("rename <W>/other <W>/empty: Access is denied.", "rename <W>/other <W>/empty: file exists"),
+            Error(() => GoOs.RenamePath(At("other"), At("empty"))));
+        Assert.True(Directory.Exists(At("other")) && Directory.Exists(At("empty")));
+    }
+
+    [Theory]
+    [InlineData("missing", "x", "The system cannot find the file specified.", "no such file or directory")]
+    [InlineData("missing", "folder", "The system cannot find the file specified.", "no such file or directory")]
+    [InlineData("a.txt", "missing/x", "The system cannot find the path specified.", "no such file or directory")]
+    [InlineData("a.txt/x", "y", "The system cannot find the path specified.", "not a directory")]
+    public void Rename_says_what_is_wrong(string from, string to, string windows, string unix)
+    {
+        File_("a.txt");
+        Folder("folder");
+        Assert.Equal($"rename <W>/{from} <W>/{to}: {On(windows, unix)}", Error(() => GoOs.RenamePath(At(from), At(to))));
+    }
+
+    [Fact]
+    public void An_empty_name_is_a_missing_file_and_never_an_error_of_NET()
+    {
+        var missing = On("The system cannot find the path specified.", "no such file or directory");
+        Assert.Equal($"rename  <W>/x: {missing}", Error(() => GoOs.RenamePath("", At("x"))));
+        Assert.EndsWith(On("The system cannot find the file specified.", "no such file or directory"), Error(() => GoOs.OpenRead("")));
+        Assert.StartsWith("open : ", Error(() => GoRoot.OpenPath("")));
+        Assert.StartsWith("readlink : ", Error(() => GoOs.Readlink("")));
+        Assert.StartsWith("remove : ", Error(() => GoOs.RemovePath("")));
+        Assert.StartsWith("mkdir : ", Error(() => GoOs.Mkdir("", 0x1FF)));
+        Assert.StartsWith(On("Stat : ", "stat : "), Error(() => GoOs.StatInfo("")));
+        GoOs.RemoveAll(""); // nothing, as in Go
+    }
+
+    [Fact]
+    public void Truncate_shortens_and_lengthens_and_names_itself_on_Unix()
+    {
+        GoOs.Truncate(File_("t.txt", "hello world"), 5);
+        Assert.Equal("hello", File.ReadAllText(At("t.txt")));
+        GoOs.Truncate(At("t.txt"), 7);
+        Assert.Equal("hello\0\0", File.ReadAllText(At("t.txt")));
+        Assert.Equal(On("open <W>/missing: The system cannot find the file specified.", "truncate <W>/missing: no such file or directory"),
+            Error(() => GoOs.Truncate(At("missing"), 1)));
+    }
+
+    [Fact]
+    public void RemoveAll_removes_a_tree_and_nothing_beside_it()
+    {
+        File_("tree/a/b/c.txt");
+        File_("tree/d.txt");
+        Folder("tree/empty");
+        File_("beside.txt");
+        GoOs.RemoveAll(At("tree") + "/");
+        Assert.False(Directory.Exists(At("tree")));
+        Assert.True(File.Exists(At("beside.txt")));
+        GoOs.RemoveAll(At("beside.txt"));
+        Assert.False(File.Exists(At("beside.txt")));
+        GoOs.RemoveAll(At("missing/x")); // nothing to do
+        Assert.Equal("RemoveAll .: invalid argument", Error(() => GoOs.RemoveAll(".")));
+    }
+
+    [Fact]
+    public void RemoveAll_removes_a_link_and_not_what_it_points_to()
+    {
+        File_("target/keep.txt");
+        Folder("tree");
+        try
+        {
+            Directory.CreateSymbolicLink(At("tree/link"), At("target"));
+        }
+        catch (IOException) when (OperatingSystem.IsWindows())
+        {
+            return; // Windows lets only an administrator or developer mode make links
+        }
+        GoOs.RemoveAll(At("tree"));
+        Assert.False(Directory.Exists(At("tree")));
+        Assert.True(File.Exists(At("target/keep.txt")));
+    }
+
+    [Fact]
+    public void RemoveAll_below_a_file_says_so_on_Unix()
+    {
+        File_("a.txt");
+        if (OperatingSystem.IsWindows()) GoOs.RemoveAll(At("a.txt/x")); // a missing path there
+        else Assert.Equal("unlinkat <W>/a.txt/x: not a directory", Error(() => GoOs.RemoveAll(At("a.txt/x"))));
+        Assert.True(File.Exists(At("a.txt")));
+    }
+
+    [Theory]
+    [InlineData("a", ".", "a")]
+    [InlineData("a/b", "a", "b")]
+    [InlineData("/a", "/", "a")]
+    [InlineData("//a//", "/", "a")]
+    [InlineData("a/b/c/", "a/b", "c")]
+    [InlineData("/", ".", "/")]
+    public void SplitPath_splits_as_removeall_at_does(string path, string parent, string name) => Assert.Equal((parent, name), GoOs.SplitPath(path));
+
+    [Fact]
+    public void A_folder_has_the_size_stat_gives_it() =>
+        Assert.Equal(OperatingSystem.IsWindows() ? 0 : 4096, GoOs.Stat(Folder("sub")).Size);
+}
+
+/// <summary>What Go's own resolver, which PocketBase has on Linux, says about a name it can't find.</summary>
+public class GoResolverTests
+{
+    [Theory]
+    [InlineData("nameserver 10.0.0.2\nnameserver 10.0.0.3\n", "10.0.0.2:53")]
+    [InlineData("# a comment\n; another\nsearch example.test\nnameserver\t127.0.0.53\noptions edns0\n", "127.0.0.53:53")]
+    [InlineData("nameserver not-an-address\nnameserver 2001:db8::1", "[2001:db8::1]:53")]
+    [InlineData("search example.test\n", "127.0.0.1:53")]
+    [InlineData("", "127.0.0.1:53")]
+    public void The_first_server_of_resolv_conf(string text, string server) => Assert.Equal(server, GoResolver.FirstServer(text));
+
+    [Theory]
+    [InlineData("example.test", true)]
+    [InlineData("example.test.", true)]
+    [InlineData("a_b-c.test", true)]
+    [InlineData("localhost", true)]
+    [InlineData("", false)]
+    [InlineData("1.2.3", false)]
+    [InlineData("-a.test", false)]
+    [InlineData("a-.test", false)]
+    [InlineData("a..test", false)]
+    [InlineData("a b.test", false)]
+    public void Which_names_are_asked_for(string name, bool asked) => Assert.Equal(asked, GoResolver.IsDomainName(name));
+
+    [Fact]
+    public void The_server_is_in_the_error_on_Linux_only()
+    {
+        var server = GoResolver.Server();
+        Assert.Equal(OperatingSystem.IsLinux(), server.Length > 0);
+        Assert.Equal(server.Length > 0 ? $"lookup nothing.test on {server}: no such host" : "lookup nothing.test: no such host", GoDnsError.NotFound("nothing.test").Message);
+        Assert.Equal("lookup a b: no such host", GoDnsError.NotFound("a b").Message);
+    }
+}
+
+/// <summary>The name of the machine's time zone, as Go's initLocal picks it on Unix.</summary>
+public class LocalZoneNameTests
+{
+    [Theory]
+    [InlineData(null, "Local")]
+    [InlineData("", "UTC")]
+    [InlineData(":", "UTC")]
+    [InlineData("UTC", "UTC")]
+    [InlineData("Europe/Sofia", "Europe/Sofia")]
+    [InlineData(":Europe/Sofia", "Europe/Sofia")]
+    [InlineData("No/Zone", "UTC")]
+    [InlineData("/etc/localtime", "Local")]
+    [InlineData("/zones/x", "/zones/x")]
+    [InlineData("/zones/missing", "UTC")]
+    public void TZ_decides(string? tz, string name) =>
+        Assert.Equal(name, GoZoneInfo.LocalName(tz, path => path is "/etc/localtime" or "/zones/x", zone => zone == "Europe/Sofia"));
+
+    [Fact]
+    public void No_zone_file_is_UTC() => Assert.Equal("UTC", GoZoneInfo.LocalName(null, _ => false, _ => false));
+}

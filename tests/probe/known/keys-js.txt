@@ -1,0 +1,29 @@
+- core.Collection.listRule (0): 
+- http.ResponseWriter.responseWriter (12): closeNotify enableFullDuplex flush flushError header hijack readFrom setReadDeadline setWriteDeadline write writeHeader writeString
+- core.TableInfoRow.defaultValue (4): string valid scan value
+- dbx.QueryInfo.builder (31): baseBuilder addColumn addForeignKey addPrimaryKey alterColumn createIndex createTable createUniqueIndex db delete dropColumn dropForeignKey dropIndex dropPrimaryKey dropTable executor generatePlaceholder insert model newQuery queryBuilder quote quoteSimpleColumnName quoteSimpleTableName renameColumn renameTable select truncateTable unwrap update upsert
+- dbx.QueryInfo.context (6): context deadline done err string value
+- dbx.DB (48): builder fieldMapper tableMapper logFunc perfFunc queryLogFunc execLogFunc addColumn addForeignKey addPrimaryKey alterColumn begin beginTx clone close context createIndex createTable createUniqueIndex db delete driverName dropColumn dropForeignKey dropIndex dropPrimaryKey dropTable generatePlaceholder insert model newQuery queryBuilder quote quoteColumnName quoteSimpleColumnName quoteSimpleTableName quoteTableName renameColumn renameTable select transactional transactionalContext truncateTable unwrap update upsert withContext wrap
+- context.Context.context (5): deadline done err string value
+- sql.Result (5): locker lastInsertId lock rowsAffected unlock
+- sql.Result.locker (5): mutex close lock tryLock unlock
+- reflect.Type (39): align assignableTo bits canSeq canSeq2 chanDir comparable convertibleTo elem field fieldAlign fieldByIndex fieldByName fieldByNameFunc fields implements in ins isVariadic key kind len method methodByName methods name numField numIn numMethod numOut out outs overflowComplex overflowFloat overflowInt overflowUint pkgPath size string
+- prototype: [true,true,"[object Object]"]
+- json raw: ["0","1","2","3","4","5","6","marshalJSON","scan","string","unmarshalJSON","value"]
+- json raw own: [true,"function",true]
+- list methods: [["0","1","2","3","4","add","addAt","addMarshaledJSON","addMarshaledJSONAt","asMap","clone","fieldNames","getById","getByName","marshalJSON","removeById","removeByName","scan","string","unmarshalJSON","value"],"function",true]
+- onServe (11): event extra app router server certManager listener installerFunc uiExtensions startBannerFunc next
+- onServe.server (26): addr handler disableGeneralOptionsHandler tlsConfig readTimeout readHeaderTimeout writeTimeout idleTimeout maxHeaderBytes maxHeaderValueCount tlsNextProto connState errorLog baseContext connContext http2 protocols disableClientPriority close listenAndServe listenAndServeTLS registerOnShutdown serve serveTLS setKeepAlivesEnabled shutdown
+- onServe.certManager (13): prompt cache hostPolicy renewBefore client email forceRSA extraExtensions externalAccountBinding getCertificate httpHandler listener tlsConfig
++ http.Request.cancel (0): 
++ http.ResponseWriter.responseWriter (7): flush flushError header hijack readFrom write writeHeader
++ core.TableInfoRow.defaultValue (2): string valid
++ dbx.QueryInfo.context (5): deadline done err string value
++ dbx.DB (44): builder fieldMapper tableMapper addColumn addForeignKey addPrimaryKey alterColumn begin beginTx clone close context createIndex createTable createUniqueIndex db delete driverName dropColumn dropForeignKey dropIndex dropPrimaryKey dropTable generatePlaceholder insert model newQuery queryBuilder quote quoteColumnName quoteSimpleColumnName quoteSimpleTableName quoteTableName renameColumn renameTable select transactional transactionalContext truncateTable unwrap update upsert withContext wrap
++ sql.Result (2): lastInsertId rowsAffected
++ reflect.Type (2): name string
++ prototype: [false,true,"[object Object]"]
++ json raw: ["0","1","2","3","4","5","6"]
++ json raw own: [false,"function",true]
++ list methods: [["0","1","2","3","4"],"function",false]
++ onServe (7): event extra app router installerFunc startBannerFunc next

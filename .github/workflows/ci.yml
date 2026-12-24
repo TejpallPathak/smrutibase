@@ -1,21 +1,22 @@
-# Everyday CI on Linux only: full tests on pull requests, quick checks on main.
+# The tests every change must pass, on Linux: for each pull request, and again for `main` after a merge. The last job,
+# "Tests passed", is the one verdict: it succeeds only when every other job did (or when only documents changed), so it
+# is the check that the ruleset of `main` can require. The same tests run locally with: node tools/check.mjs --pr
 # The OS/CPU matrix lives in matrix.yml and runs only when started by hand.
 name: CI
 
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**', '**/*.png', '**/*.jpg', '**/*.svg']
   push:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**', '**/*.png', '**/*.jpg', '**/*.svg']
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_NOLOGO: 'true'
@@ -25,9 +26,57 @@ env:
   POCKETBASE_EXE: ${{ github.workspace }}/tools/bin/pocketbase
 
 jobs:
-  test:
+  # A pull request that changes the product must change a test too, or say why not (tools/test-guard.mjs). One that only
+  # changes documents or pictures skips the other jobs. On `main` everything runs, always: a release needs that run.
+  changes:
+    name: A test for every change
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ github.event_name != 'pull_request' || steps.guard.outputs.code == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # The text is read now, not taken from the event: a run started again after an edit sees the new text.
+      - name: What changed, and is it tested
+        id: guard
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.body // ""')
+          export PR_BODY
+          node tools/test-guard.mjs --base="$BASE"
+
+  unit:
+    name: Unit tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - name: Every C# project builds
+        run: dotnet build SmrutiBase.slnx -c Release
+      - name: Unit tests
+        run: dotnet test --project tests/unit -c Release --no-build
+
+  # The server under test, built once. The other jobs take it from this run's artifacts, kept 1 day.
+  build:
+    name: Build (Native AOT, zero trim/AOT warnings)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -59,77 +108,102 @@ jobs:
       - name: QuickJS-ng static library (pinned source, SHA-256 verified)
         run: node tools/build-quickjs.mjs --rid=linux-x64
 
-      - name: Publish Native AOT (zero trim/AOT warnings)
+      - name: Publish
         run: |
           dotnet publish src/SmrutiBase.Server -c Release -r linux-x64 -o artifacts/smrutibase-linux-x64 2>&1 | tee publish.log
           if grep -E "warning (IL|AOT)[0-9]+" publish.log; then echo "::error::trim/AOT warnings"; exit 1; fi
 
-      # Every test below runs once these are installed (so after a good publish), even when an earlier test failed:
-      # one run shows every failure instead of stopping at the first.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build
+          path: |
+            artifacts/smrutibase-linux-x64/smrutibase
+            artifacts/smrutibase-linux-x64/*.so
+            tools/bin/pocketbase
+            tools/bin/quickjs/
+            src/SmrutiBase/AdminUi/
+          retention-days: 1
+          if-no-files-found: error
+
+  suites:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: API, routes and migrations
+            run: |
+              node tests/compat/compat.mjs || failed=1
+              node tests/hooks/hooks.mjs || failed=1
+              node tests/migrations/migrations.mjs || failed=1
+          - name: JavaScript hooks and the user skill
+            run: |
+              node tests/jshooks/jshooks.mjs || failed=1
+              node tests/jsvm/jsvm.mjs || failed=1
+              node tests/skill/skill.mjs || failed=1
+          - name: Sample server from the package
+            run: |
+              node tools/get-sqlite.mjs
+              sh tools/sqlite/build-static.sh tools/bin/sqlite artifacts/static-sqlite/linux-x64/libe_sqlite3.a
+              node tests/sample/sample.mjs --static-sqlite=artifacts/static-sqlite || failed=1
+          - name: Frontends and admin UI
+            run: |
+              (cd tests/frontends && npm ci --no-audit --no-fund && node build.mjs && node run.mjs) || failed=1
+              node tests/admin/admin.mjs --runs=1 || failed=1
+          - name: Probes 1/3
+            run: node tests/probe/run.mjs --shard=1/3 || failed=1
+          - name: Probes 2/3
+            run: node tests/probe/run.mjs --shard=2/3 || failed=1
+          - name: Probes 3/3
+            run: node tests/probe/run.mjs --shard=3/3 || failed=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build
       - name: Test packages
-        id: packages
-        working-directory: tests
-        run: npm ci --no-audit --no-fund
-
-      - name: Crypto checks (OpenSSL-free SHA-256/HMAC vs RFC vectors and the platform)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: dotnet run -c Release --project tests/crypto
-
-      - name: Type detection checks (port of gabriel-vasile/mimetype vs its own test vectors)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: dotnet run -c Release --project tests/mimetype
-
-      - name: Hook system checks (port of PocketBase's tools/hook vs its own tests)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: dotnet run -c Release --project tests/hookcheck
-
-      - name: JavaScript engine binding checks, QuickJS-ng under Native AOT (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: node tests/jsvm/jsvm.mjs
-
-      - name: API compatibility with PocketBase
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: node tests/compat/compat.mjs
-
-      - name: Custom routes and request hooks vs PocketBase's pb_hooks (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: node tests/hooks/hooks.mjs
-
-      - name: JavaScript hooks, the same pb_hooks files on both servers (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: node tests/jshooks/jshooks.mjs
-
-      - name: Updates of one record at the same time, none lost (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: node tests/probe/concurrent-updates-probe.mjs sb
-
-      - name: Migrations and the migrate command vs PocketBase's pb_migrations (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: node tests/migrations/migrations.mjs
-
-      - name: Sample server from the NuGet package, SQLite linked in (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
         run: |
-          node tools/get-sqlite.mjs
-          sh tools/sqlite/build-static.sh tools/bin/sqlite artifacts/static-sqlite/linux-x64/libe_sqlite3.a
-          node tests/sample/sample.mjs --static-sqlite=artifacts/static-sqlite
-
-      - name: Frontends (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
-        working-directory: tests/frontends
+          chmod +x "$SMRUTIBASE_EXE" "$POCKETBASE_EXE"
+          cd tests && npm ci --no-audit --no-fund
+      # Every suite of the job runs, even when an earlier one failed: one run shows every failure.
+      - name: ${{ matrix.name }}
         run: |
-          npm ci --no-audit --no-fund
-          node build.mjs
-          node run.mjs
-
-      - name: Admin UI in the browser (pull requests only)
-        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
-        run: node tests/admin/admin.mjs --runs=1
-
-      - name: Logs (only on failure, kept 3 days)
-        if: failure()
+          failed=0
+          ${{ matrix.run }}
+          exit $failed
+      # What both servers printed for each probe, and the known differences this run would write (tests/probe/run.mjs).
+      - name: Probe outputs (only on failure, kept 3 days)
+        if: failure() && startsWith(matrix.name, 'Probes')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-logs
-          path: publish.log
+          name: probes-${{ strategy.job-index }}
+          path: artifacts/probes/
           retention-days: 3
+
+  passed:
+    name: Tests passed
+    needs: [changes, unit, build, suites]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          OTHERS: ${{ needs.unit.result }} ${{ needs.build.result }} ${{ needs.suites.result }}
+        run: |
+          echo "changes: $CHANGES; code changed: $CODE; unit, build, suites: $OTHERS"
+          if [ "$CHANGES" != success ]; then echo "::error::the change has no test: see the job \"A test for every change\""; exit 1; fi
+          if [ "$CODE" = false ]; then echo "Only documents changed: nothing to test."; exit 0; fi
+          if [ "$OTHERS" != "success success success" ]; then echo "::error::a test job failed or didn't run"; exit 1; fi
+          echo "Every test passed."

@@ -132,9 +132,15 @@ jobs:
         working-directory: tests
         run: npm ci --no-audit --no-fund
 
-      - name: Crypto checks (OpenSSL-free SHA-256/HMAC vs RFC vectors and the platform)
+      - name: Unit tests
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
-        run: dotnet run -c Release --project tests/crypto
+        run: dotnet test --project tests/unit -c Release
+
+      # Every feature's own checks, line by line against PocketBase; each system has known differences of its own
+      # (tests/probe/known/). Their outputs go into the logs below when one fails.
+      - name: Probes (every feature, compared with PocketBase)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/probe/run.mjs | tee artifacts/probes.txt
 
       # The binding layer's checks under Native AOT (QuickJS-ng was built before the publish).
       - name: JavaScript engine binding checks, QuickJS-ng under Native AOT (${{ matrix.rid }})
@@ -157,6 +163,10 @@ jobs:
       - name: JavaScript hooks (same pb_hooks files on PocketBase and .NET)
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: node tests/jshooks/jshooks.mjs --json=artifacts/jshooks.json | tee artifacts/jshooks.txt
+
+      - name: The skill for people who use SmrutiBase (its examples run)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/skill/skill.mjs
 
       - name: Frontends (HTML, Angular, React, Vue, Svelte; same-origin and CORS)
         if: ${{ !cancelled() && steps.packages.outcome == 'success' && matrix.browser != '' }}
@@ -239,9 +249,10 @@ jobs:
             done
             # The JavaScript hooks suite has a row per step; its totals and known differences are enough here.
             if [ -f artifacts/jshooks.txt ]; then echo; echo "### jshooks"; echo; grep -E '^(Identical|Known):' artifacts/jshooks.txt || true; fi
+            if [ -f artifacts/probes.txt ]; then echo; echo "### probes"; echo; grep -E '^(Probes:|FAIL)' artifacts/probes.txt || true; fi
           } >> "$GITHUB_STEP_SUMMARY"
           # Also in the log, so the tables can be read with `gh run view --log`.
-          grep -hE '^\||Identical:|^jsvm:' artifacts/*.txt 2>/dev/null || true
+          grep -hE '^\||Identical:|^jsvm:|^Probes:|^FAIL' artifacts/*.txt 2>/dev/null || true
 
       - name: Logs (only on failure, kept 3 days)
         if: failure()
@@ -251,6 +262,7 @@ jobs:
           path: |
             artifacts/*.txt
             artifacts/*.json
+            artifacts/probes/
             artifacts-publish.log
           retention-days: 3
 

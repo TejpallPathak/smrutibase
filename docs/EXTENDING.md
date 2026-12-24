@@ -1,5 +1,7 @@
 # Building your own server on SmrutiBase
 
+> **SmrutiBase is not production ready yet.** It is a young 0.x version that no real app has run in production so far. Use it for development and prototypes, test it with your own app, and keep backups. Until 1.0, the C# API can change in any release.
+
 SmrutiBase is an open-source alternative to PocketBase, built with .NET. It comes two ways:
 - **The `smrutibase` program**: download it and run it. No code.
 - **The `SmrutiBase` .NET library**: a NuGet package in each release. Use it when your app needs code on the server: hooks that check or change data, your own routes, migrations that define your collections, and scheduled jobs.

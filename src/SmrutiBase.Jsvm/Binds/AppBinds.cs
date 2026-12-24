@@ -59,7 +59,14 @@ internal static class AppBinds
         public SmrutiApp App { get; } = app;
     }
 
-    static JsClass<T> RefClass<T>(string name) where T : RecordProxy => new JsClass<T>(name, ModelBinds.RecordClass)
+    internal static JsClass<T> RefClass<T>(string name, string table) where T : RecordProxy => new JsClass<T>(name, ModelBinds.RecordClass)
+        .Value("record", a => a.Proxied)
+        .Method("proxyRecord", 0, (c, a) => c.Return(a.Proxied))
+        .Action("setProxyRecord", 1, (c, a) => a.Proxied = c.Host<Rec>(0))
+        .Action("preValidate", 1, (_, a) =>
+        {
+            if (a.Proxied?.Collection.Name != table) throw new GoError("missing or invalid " + (name.Length == 3 ? name.ToLowerInvariant() : name) + " ProxyRecord");
+        })
         .Method("collectionRef", 0, (c, a) => c.Vm.NewString(a.Record.GetString("collectionRef")))
         .Action("setCollectionRef", 1, (c, a) => a.Record.Set("collectionRef", c.String(0)))
         .Method("recordRef", 0, (c, a) => c.Vm.NewString(a.Record.GetString("recordRef")))
@@ -68,25 +75,19 @@ internal static class AppBinds
         .Method("updated", 0, (c, a) => c.Return(GoDate.ParseDateTime(a.Record.GoGet("updated"))))
         .Json(a => GoJsonWriter.TryMarshal(a.Record));
 
-    static readonly JsClass<Mfa> MfaClass = RefClass<Mfa>("MFA")
+    static readonly JsClass<Mfa> MfaClass = RefClass<Mfa>("MFA", "_mfas")
         .Method("method", 0, (c, m) => c.Vm.NewString(m.Record.GetString("method")))
         .Action("setMethod", 1, (c, m) => m.Record.Set("method", c.String(0)))
         .Method("hasExpired", 1, (c, m) => JSValue.Bool(HasExpired(m.Record, c.Int(0))));
 
-    static readonly JsClass<Otp> OtpClass = RefClass<Otp>("OTP")
+    static readonly JsClass<Otp> OtpClass = RefClass<Otp>("OTP", "_otps")
         .Method("sentTo", 0, (c, o) => c.Vm.NewString(o.Record.GetString("sentTo")))
         .Action("setSentTo", 1, (c, o) => o.Record.Set("sentTo", c.String(0)))
         .Method("hasExpired", 1, (c, o) => JSValue.Bool(HasExpired(o.Record, c.Int(0))));
 
-    static readonly JsClass<AuthOrigin> AuthOriginClass = RefClass<AuthOrigin>("AuthOrigin")
+    static readonly JsClass<AuthOrigin> AuthOriginClass = RefClass<AuthOrigin>("AuthOrigin", "_authOrigins")
         .Method("fingerprint", 0, (c, o) => c.Vm.NewString(o.Record.GetString("fingerprint")))
-        .Action("setFingerprint", 1, (c, o) => o.Record.Set("fingerprint", c.String(0)))
-        .Action("preValidate", 1, (_, o) =>
-        {
-            if (o.Proxied?.Collection.Name != "_authOrigins") throw new GoError("missing or invalid AuthOrigin ProxyRecord");
-        })
-        .Method("proxyRecord", 0, (c, o) => c.Return(o.Proxied))
-        .Action("setProxyRecord", 1, (c, o) => o.Proxied = c.Host<Rec>(0));
+        .Action("setFingerprint", 1, (c, o) => o.Record.Set("fingerprint", c.String(0)));
 
     // time.Since(created) > maxElapsed, a time.Duration in nanoseconds
     static bool HasExpired(Rec record, long nanos)
@@ -118,22 +119,9 @@ internal static class AppBinds
 
     static LogEntry L(object s) => (LogEntry)s;
 
-    static readonly JsClass<LogEntry> LogClass = Struct<LogEntry>(new("Log",
-    [
-        // the embedded core.BaseModel, whose one exported field is the id
-        ReadOnly("baseModel", (vm, s) => vm.ToJs(new Dictionary<string, object?> { ["id"] = L(s).Id })),
-        new("id", (vm, s) => vm.NewString(L(s).Id), (vm, s, v) => L(s).Id = JsConvert.String(vm, v)),
-        new("created", (vm, s) => vm.ToJs(L(s).Created), (vm, s, v) => L(s).Created = GoDate.ParseDateTime(JsConvert.Export(vm, v))),
-        new("data", (vm, s) => vm.ToJs(L(s).Data), (vm, s, v) => L(s).Data = DbxBinds.Norm(JsConvert.Export(vm, v)) switch
-        {
-            GoJsonMap m => m,
-            Dictionary<string, object?> d => new GoJsonMap(d),
-            null => new GoJsonMap(null),
-            var other => throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + GoTypes.NameOf(other, deref: false) + " to types.JSONMap[interface {}]"),
-        }),
-        new("message", (vm, s) => vm.NewString(L(s).Message), (vm, s, v) => L(s).Message = JsConvert.String(vm, v)),
-        new("level", (vm, s) => vm.ToJs(L(s).Level), (vm, s, v) => L(s).Level = SecurityBinds.GoInt64(vm, v)),
-    ],
+    static readonly GoField LogId = new("id", (vm, s) => vm.NewString(L(s).Id), (vm, s, v) => L(s).Id = JsConvert.String(vm, v));
+
+    static readonly GoMethod[] LogModelMethods =
     [
         new("isNew", 0, (_, s, _) => JSValue.Bool(L(s).IsNew)),
         new("lastSavedPK", 0, (vm, s, _) => vm.NewString(L(s).LastSavedPK)),
@@ -148,13 +136,38 @@ internal static class AppBinds
             return JSValue.Undefined;
         }),
         new("pk", 0, (vm, s, _) => vm.NewString(L(s).PK)),
-        new("tableName", 0, (vm, s, _) => vm.NewString(L(s).TableName)),
         new("postScan", 0, (_, s, _) =>
         {
             L(s).MarkAsNotNew();
             return JSValue.Undefined;
         }),
+    ];
+
+    // the embedded core.BaseModel of a log
+    sealed record LogModel(LogEntry Log);
+
+    static readonly JsClass<LogModel> LogModelClass = Struct<LogModel>(new("BaseModel", [LogId with { Get = (vm, s) => LogId.Get(vm, ((LogModel)s).Log), Set = (vm, s, v) => LogId.Set(vm, ((LogModel)s).Log, v) }],
+        [.. LogModelMethods.Select(m => m with { Body = (vm, s, a) => m.Body(vm, ((LogModel)s).Log, a) })]));
+
+    static readonly JsClass<LogEntry> LogClass = Struct<LogEntry>(new("Log",
+    [
+        ReadOnly("baseModel", (vm, s) => vm.ToJs(new LogModel(L(s)))),
+        LogId,
+        new("created", (vm, s) => vm.ToJs(L(s).Created), (vm, s, v) => L(s).Created = GoDate.ParseDateTime(JsConvert.Export(vm, v))),
+        new("data", (vm, s) => vm.ToJs(L(s).Data), (vm, s, v) => L(s).Data = DbxBinds.Norm(JsConvert.Export(vm, v)) switch
+        {
+            GoJsonMap m => m,
+            Dictionary<string, object?> d => new GoJsonMap(d),
+            null => new GoJsonMap(null),
+            var other => throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + GoTypes.NameOf(other, deref: false) + " to types.JSONMap[interface {}]"),
+        }),
+        new("message", (vm, s) => vm.NewString(L(s).Message), (vm, s, v) => L(s).Message = JsConvert.String(vm, v)),
+        new("level", (vm, s) => vm.ToJs(L(s).Level), (vm, s, v) => L(s).Level = SecurityBinds.GoInt64(vm, v)),
+    ],
+    [
         new("dbExport", 1, (vm, s, a) => vm.ToJs(L(s).DbExport(((vm.GetHost(JsVm.Arg(a, 0)) as SmrutiApp) ?? throw new GoPanicException(NilPanic)).Settings().Logs.MaxDataSize))),
+        .. LogModelMethods,
+        new("tableName", 0, (vm, s, _) => vm.NewString(L(s).TableName)),
     ]));
 
     static GoField ReadOnly(string name, GoGet get) => new(name, get, (vm, _, _) =>
@@ -166,6 +179,7 @@ internal static class AppBinds
 
     // Go's context.Context. Err is a Go error result, so goja throws it once the context is over.
     static readonly JsClass<GoContext> ContextClass = new JsClass<GoContext>("Context")
+        .Method("string", 0, (c, x) => c.Vm.NewString(x.ToString()))
         .Method("value", 1, (c, x) => c.Return(x.Value(c.Any(0))))
         .Method("err", 0, (_, x) => x.Err() is { } error ? throw new GoError(error) : JSValue.Null)
         .Method("deadline", 0, (c, x) =>
@@ -175,6 +189,10 @@ internal static class AppBinds
         })
         .Method("done", 0, (c, _) => c.Vm.NewObject()) // a Go channel: an empty object, which a script can't wait on
         .Json(_ => "{}");
+
+    // context.valueCtx, which embeds its parent
+    static readonly JsClass<GoContext> ValueContextClass = new JsClass<GoContext>("ValueContext", ContextClass, register: false)
+        .Value("context", x => x.Parent);
 
     static readonly JsClass<TimeoutContext> TimeoutContextClass = new JsClass<TimeoutContext>("TimeoutContext", ContextClass)
         .Value("context", t => t.Context)
@@ -866,6 +884,7 @@ internal static class AppBinds
         GC.KeepAlive(LogsStatsClass);
         GC.KeepAlive(LogClass);
         GC.KeepAlive(TimeoutContextClass);
+        ContextClass.Variant = x => ((GoContext)x).HasValue ? ValueContextClass : null;
         GC.KeepAlive(TxInfoClass);
         GC.KeepAlive(CronClass);
         GC.KeepAlive(CronJobClass);
@@ -879,7 +898,7 @@ internal static class AppBinds
         RequestInfoView.Bind(rt);
 
         // new Context(parent, key, value): context.WithValue, or the parent itself without a key
-        CoreBinds.Constructor(rt, "Context", 3, ContextClass, (vm, args) =>
+        CoreBinds.Constructor(rt, "Context", 3, ValueContextClass, (vm, args) =>
         {
             var parent = ContextOf(JsConvert.Export(vm, JsVm.Arg(args, 0))) ?? GoContext.Background;
             return JsConvert.Export(vm, JsVm.Arg(args, 1)) is { } key ? parent.WithValue(key, JsConvert.Export(vm, JsVm.Arg(args, 2))) : parent;

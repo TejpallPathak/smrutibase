@@ -450,7 +450,7 @@ public static partial class Apis
         // PocketBase's ToApiError: an error that is fs.ErrNotExist is a 404 (a missing local file served through the
         // filesystem, for example)
         if (Blob.GoErrors.IsNotExist(ex) || IsNoRows(ex)) return new ApiException(404, "The requested resource wasn't found.") { Details = ex.Message };
-        if (logUnexpected && ex is not BodyLoadException && !ScriptException.CameFromScript(ex)) Console.Error.WriteLine($"[error] {ex}");
+        if (logUnexpected && ex is not (BodyLoadException or PickerException) && !ScriptException.CameFromScript(ex)) Console.Error.WriteLine($"[error] {ex}");
         return new ApiException(400, ApiException.Generic) { Details = ex is ScriptException script ? script.GoText : ex.Message };
     }
 

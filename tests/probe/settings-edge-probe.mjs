@@ -120,7 +120,9 @@ try {
   const lastLog = async (marker) => {
     await new Promise((r) => setTimeout(r, 3500));
     const list = await pb.logs.getList(1, 5, { filter: `data.url ~ '${marker}'`, sort: '-created' });
-    return list.items.map((i) => ({ level: i.level, message: i.message, data: i.data }));
+    // requests of the same moment are logged in any order
+    list.items.sort((a, b) => (a.data.url < b.data.url ? -1 : 1));
+    return list.items.map((i) => ({ level: i.level, message: i.message, data: i.data.authId ? { ...i.data, authId: '<id>' } : i.data }));
   };
   await patch({ logs: { maxDays: 5, logIP: true, logAuthId: true }, trustedProxy: { headers: ['X-Real-IP'], useLeftmostIP: false } });
   await fetch(srv.url + '/api/health?m=one', { headers: { 'X-Real-IP': '203.0.113.7' } });

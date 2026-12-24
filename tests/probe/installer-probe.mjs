@@ -168,6 +168,6 @@ try {
   line('cli: delete the last superuser', cli(data2, ['superuser', 'delete', 'other@example.test']));
 } finally {
   for (let i = 0; i < 20; i++) {
-    try { rmSync(work, { recursive: true, force: true }); break; } catch { await sleep(100); }
+    try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; } catch { await sleep(100); }
   }
 }

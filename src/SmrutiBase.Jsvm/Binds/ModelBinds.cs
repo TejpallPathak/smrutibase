@@ -122,6 +122,7 @@ internal static class ModelBinds
     // ---- core.Record ----------------------------------------------------------------------------------------------
 
     internal static readonly JsClass<Rec> RecordClass = new JsClass<Rec>("Record")
+        .Embedded("baseModel", () => RecordModelClass!)
         .Property("id", (vm, r) => vm.NewString(r.Id), (vm, r, v) => r.Set("id", JsConvert.String(vm, v)))
         .Method("collection", 0, (c, r) => c.Return(r.Collection))
         .Method("tableName", 0, (c, r) => c.Vm.NewString(r.Collection.Name))
@@ -184,7 +185,7 @@ internal static class ModelBinds
         .Method("withCustomData", 1, (c, r) => c.Return(r.WithCustomData(c.Bool(0))))
         .Method("ignoreEmailVisibility", 1, (c, r) => c.Return(r.IgnoreEmailVisibility(c.Bool(0))))
         .Method("customData", 0, (c, r) => c.Return(r.CustomData()))
-        .Method("publicExport", 0, (c, r) => c.Vm.ParseJson(GoJsonWriter.TryMarshal(r) ?? "{}"))
+        .Method("publicExport", 0, (c, r) => c.Return(PublicExport(r)))
         .Method("expand", 0, (c, r) => c.Return(r.GoGet("expand")))
         .Action("setExpand", 1, (c, r) => r.Set("expand", Arg(c, 0)))
         .Action("mergeExpand", 1, (c, r) =>
@@ -229,38 +230,66 @@ internal static class ModelBinds
         .Method("lastSavedPK", 0, (c, r) => c.Vm.NewString(r.LastSavedPK))
         .Json(r => GoJsonWriter.TryMarshal(r));
 
+    static readonly JsClass<Rec> RecordModelClass = RecordClass.View("BaseModel");
+
     /// <summary>PocketBase's core.ExternalAuth: a record of <c>_externalAuths</c> with its own getters.</summary>
     internal sealed class ExternalAuth(Rec record) : AppBinds.RecordProxy(record);
 
-    internal static readonly JsClass<ExternalAuth> ExternalAuthClass = new JsClass<ExternalAuth>("ExternalAuth", RecordClass)
+    internal static readonly JsClass<ExternalAuth> ExternalAuthClass = AppBinds.RefClass<ExternalAuth>("ExternalAuth", "_externalAuths")
         .Method("provider", 0, (c, a) => c.Vm.NewString(a.Record.GetString("provider")))
         .Action("setProvider", 1, (c, a) => a.Record.Set("provider", c.String(0)))
         .Method("providerId", 0, (c, a) => c.Vm.NewString(a.Record.GetString("providerId")))
-        .Action("setProviderId", 1, (c, a) => a.Record.Set("providerId", c.String(0)))
-        .Method("collectionRef", 0, (c, a) => c.Vm.NewString(a.Record.GetString("collectionRef")))
-        .Action("setCollectionRef", 1, (c, a) => a.Record.Set("collectionRef", c.String(0)))
-        .Method("recordRef", 0, (c, a) => c.Vm.NewString(a.Record.GetString("recordRef")))
-        .Action("setRecordRef", 1, (c, a) => a.Record.Set("recordRef", c.String(0)))
-        .Method("created", 0, (c, a) => c.Return(GoDate.ParseDateTime(a.Record.GoGet("created"))))
-        .Method("updated", 0, (c, a) => c.Return(GoDate.ParseDateTime(a.Record.GoGet("updated"))))
-        .Json(a => GoJsonWriter.TryMarshal(a.Record));
+        .Action("setProviderId", 1, (c, a) => a.Record.Set("providerId", c.String(0)));
 
     /// <summary>ozzo-validation's Errors (a failed save's error value): JSON of each field's own text, nested as objects.</summary>
     internal static readonly JsClass<ValidationException> ValidationErrorsClass = new JsClass<ValidationException>("Errors")
         .Method("error", 0, (c, e) => c.Vm.NewString(e.Message))
-        .Json(e => GoJsonWriter.Text(w =>
-        {
-            w.WriteStartObject();
-            if (e.Tree is { } tree) tree.WriteMessages(w);
-            else
-                foreach (var (key, error) in e.Errors.OrderBy(p => p.Key, StringComparer.Ordinal))
-                    w.WriteString(key, GoErrorText.Raw(error));
-            w.WriteEndObject();
-        }));
+        // Go returns the errors that aren't nil as the method's error, which goja throws
+        .Action("filter", 0, (_, e) => throw e)
+        .MarshalJson(ErrorsJson)
+        .Json(ErrorsJson);
+
+    static string? ErrorsJson(ValidationException e) => GoJsonWriter.Text(w =>
+    {
+        w.WriteStartObject();
+        if (e.Tree is { } tree) tree.WriteMessages(w);
+        else
+            foreach (var (key, error) in e.Errors.OrderBy(p => p.Key, StringComparer.Ordinal))
+                w.WriteString(key, GoErrorText.Raw(error));
+        w.WriteEndObject();
+    });
+
+    /// <summary>Any other Go error (a GoError's <c>value</c>): its text.</summary>
+    static readonly JsClass<Exception> GoErrorClass = new JsClass<Exception>("error")
+        .Method("error", 0, (c, e) => c.Vm.NewString(e.Message));
+
+    // Record.PublicExport: the values of what the record's JSON shows
+    static Dictionary<string, object?> PublicExport(Rec r)
+    {
+        var export = new Dictionary<string, object?>(StringComparer.Ordinal);
+        using var json = global::SmrutiBase.Json.Parse(GoJsonWriter.TryMarshal(r) ?? "{}");
+        var custom = r.CustomData();
+        foreach (var p in json.RootElement.EnumerateObject())
+            export[p.Name] = p.Name is "collectionId" ? r.Collection.Id
+                : p.Name is "collectionName" ? r.Collection.Name
+                : p.Name is not "expand" && !r.Collection.Fields.Exists(f => f.Name == p.Name) && custom.TryGetValue(p.Name, out var value) ? value
+                : r.GoGet(p.Name);
+        return export;
+    }
 
     // ---- the app ----------------------------------------------------------------------------------------------------
 
+    // *core.BaseApp: the app a transaction gives, and the embedded field of the program's own (pocketbase.PocketBase)
+    internal static readonly JsClass<SmrutiApp> BaseAppClass;
+
+    static ModelBinds()
+    {
+        BaseAppClass = new JsClass<SmrutiApp>("BaseApp", AppClass, register: false);
+        AppClass.Variant = app => ((SmrutiApp)app).IsTransactional ? BaseAppClass : null;
+    }
+
     internal static readonly JsClass<SmrutiApp> AppClass = AppBinds.AddTo(new JsClass<SmrutiApp>("App")
+        .Embedded("app", () => BaseAppClass!)
         .Method("store", 0, (c, app) => c.Return(app.Store()))
         .Method("dataDir", 0, (c, app) => c.Vm.NewString(app.DataDir))
         .Method("isBootstrapped", 0, (c, app) => JSValue.Bool(app.IsBootstrapped()))

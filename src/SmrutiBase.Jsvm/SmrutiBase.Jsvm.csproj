@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="jsvm-check" />
+    <InternalsVisibleTo Include="SmrutiBase.Tests" />
   </ItemGroup>
 
   <!-- The TypeScript declarations the plugin writes into the data folder, made by tools/gen-types.mjs. MSBuild would take

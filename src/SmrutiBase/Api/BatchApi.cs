@@ -297,22 +297,22 @@ internal static partial class BatchApi
         else
         {
             var list = tree.Child("requests");
-            for (var i = 0; i < items.Count; i++)
-            {
-                var item = list.Child(i.ToString(CultureInfo.InvariantCulture));
-                var m = items[i].Method;
-                if (m.Length == 0) item.Add("method", ("validation_required", "Cannot be blank."));
-                else if (!Methods.Contains(m, StringComparer.Ordinal)) item.Add("method", ("validation_in_invalid", "Must be a valid value."));
-                var url = items[i].Url;
-                if (url.Length == 0) item.Add("url", ("validation_required", "Cannot be blank."));
-                else if (Validators.RuneLength(url) > MaxUrlLength) item.Add("url", TooLong(MaxUrlLength));
-            }
+            for (var i = 0; i < items.Count; i++) CheckItem(list.Child(i.ToString(CultureInfo.InvariantCulture)), items[i].Method, items[i].Url);
         }
         if (!tree.IsEmpty) throw new ApiException(400, "Invalid batch request data.", tree: tree);
-
-        static FieldError TooLong(long max) =>
-            new("validation_length_too_long", $"The length must be no more than {max}.", [new("max", max), new("min", 0L)]);
     }
+
+    /// <summary>PocketBase's InternalRequest.Validate.</summary>
+    internal static void CheckItem(ErrorTree item, string method, string url)
+    {
+        if (method.Length == 0) item.Add("method", ("validation_required", "Cannot be blank."));
+        else if (!Methods.Contains(method, StringComparer.Ordinal)) item.Add("method", ("validation_in_invalid", "Must be a valid value."));
+        if (url.Length == 0) item.Add("url", ("validation_required", "Cannot be blank."));
+        else if (Validators.RuneLength(url) > MaxUrlLength) item.Add("url", TooLong(MaxUrlLength));
+    }
+
+    private static FieldError TooLong(long max) =>
+        new("validation_length_too_long", $"The length must be no more than {max}.", [new("max", max), new("min", 0L)]);
 
     private static async Task<List<(int Status, byte[] Body)>> RunAllAsync(HttpContext ctx, AppState s, List<Item> items, TimeSpan timeout)
     {

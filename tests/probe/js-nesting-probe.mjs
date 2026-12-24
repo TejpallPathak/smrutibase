@@ -129,5 +129,5 @@ try {
   for (const l of logs) console.log(`  ${l.level} ${l.data.status} error ${JSON.stringify(short(l.data.error))} details ${JSON.stringify(short(l.data.details))}`);
 } finally {
   await server.stop();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

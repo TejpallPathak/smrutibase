@@ -106,6 +106,9 @@ internal static partial class GoOs
     /// <summary>ENOTEMPTY: 39 on Linux, 66 on macOS.</summary>
     internal static int ENotEmpty => OperatingSystem.IsMacOS() ? 66 : 39;
 
+    /// <summary>What stat gives as a folder's size: nothing on Windows, one block elsewhere (.NET doesn't say; ext4's usual value).</summary>
+    internal static long FolderSize => s_windows ? 0 : 4096;
+
     /// <summary>The not-exist error number: ERROR_FILE_NOT_FOUND on Windows, ENOENT elsewhere.</summary>
     public static GoErrno NotExist() => GoErrno.Of(2);
 
@@ -237,7 +240,7 @@ internal static partial class GoOs
             if (info.Exists) return new GoFileInfo(GoFilepath.Base(name), info.Length, info.LastWriteTimeUtc, false);
             var attrs = File.GetAttributes(name);
             if ((attrs & FileAttributes.Directory) != 0)
-                return new GoFileInfo(GoFilepath.Base(name), 0, Directory.GetLastWriteTimeUtc(name), true);
+                return new GoFileInfo(GoFilepath.Base(name), FolderSize, Directory.GetLastWriteTimeUtc(name), true);
             info.Refresh();
             return new GoFileInfo(GoFilepath.Base(name), info.Length, info.LastWriteTimeUtc, false);
         }

@@ -15,71 +15,11 @@ internal sealed class ViewException(string message) : Exception(message);
 /// </summary>
 internal static partial class Views
 {
-    // ---- tools/tokenizer ----
-
-    private sealed class Tokenizer(string text, char[] separators, bool keepSeparator = false)
-    {
-        private static readonly char[] Whitespace = ['\t', '\n', '\v', '\f', '\r', ' ', '\u0085', ' '];
-        private readonly char[] _trimCutset = [.. Whitespace.Where(w => !separators.Contains(w))];
-        private int _pos;
-
-        private char Read() => _pos < text.Length ? text[_pos++] : '\0';
-
-        /// <summary>The next token, or null at the end. Throws <see cref="ViewException"/> on unbalanced parentheses or quotes.</summary>
-        public string? Scan()
-        {
-            while (true)
-            {
-                if (_pos >= text.Length || text[_pos] == '\0') return null;
-                var token = ReadToken();
-                if (token.Length > 0) return token;
-            }
-        }
-
-        public List<string> ScanAll()
-        {
-            var list = new List<string>();
-            while (Scan() is { } t) list.Add(t);
-            return list;
-        }
-
-        private string ReadToken()
-        {
-            var buf = new StringBuilder();
-            var parenthesis = 0;
-            var quote = '\0';
-            var prev = '\0';
-            while (true)
-            {
-                var ch = Read();
-                if (ch == '\0') break;
-                if (prev != '\\')
-                {
-                    if (ch == '(' && quote == '\0') parenthesis++;
-                    else if (ch == ')' && parenthesis > 0 && quote == '\0') parenthesis--;
-                    else if (ch is '\'' or '"' or '`')
-                    {
-                        if (quote == ch) quote = '\0';
-                        else if (quote == '\0') quote = ch;
-                    }
-                }
-                if (separators.Contains(ch) && parenthesis == 0 && quote == '\0')
-                {
-                    if (keepSeparator) buf.Append(ch);
-                    break;
-                }
-                prev = ch;
-                buf.Append(ch);
-            }
-            if (parenthesis > 0 || quote != '\0')
-                throw new ViewException("unbalanced parenthesis or quoted expression: " + Go.Quote(buf.ToString()));
-            return buf.ToString().Trim(_trimCutset);
-        }
-    }
-
     // ---- the identifiers parser ----
 
     internal readonly record struct Ident(string Original, string Alias);
+
+    private static ViewException Error(string message) => new(message);
 
     // Go's \s is [\t\n\f\r ] and \w is [0-9A-Za-z_]; the patterns spell them out.
     [GeneratedRegex(@"(/\*[\s\S]*?\*/)|(--.+$)", RegexOptions.Multiline)]
@@ -108,7 +48,7 @@ internal static partial class Views
         str = JoinRegex().Replace(str, " __pb_join__ ");
         str = DiscardRegex().Replace(str, " __pb_discard__ ");
 
-        var tk = new Tokenizer(str, [',', ' ', '\n', '\t'], keepSeparator: true);
+        var tk = new Tokenizer(str, [',', ' ', '\n', '\t'], Error, keepSeparator: true);
         var skip = false;
         var partType = "";
         StringBuilder? active = null;
@@ -154,9 +94,9 @@ internal static partial class Views
     private static List<Ident> ExtractIdentifiers(string raw)
     {
         var result = new List<Ident>();
-        foreach (var rawIdentifier in new Tokenizer(raw, [',']).ScanAll())
+        foreach (var rawIdentifier in new Tokenizer(raw, [','], Error).ScanAll())
         {
-            var parts = new Tokenizer(rawIdentifier, [' ', '\n', '\t']).ScanAll();
+            var parts = new Tokenizer(rawIdentifier, [' ', '\n', '\t'], Error).ScanAll();
             string original, alias;
             switch (parts.Count)
             {
@@ -271,7 +211,7 @@ internal static partial class Views
         query = query.Trim().Trim(';');
         // PocketBase ignores the tokenizer's error here (an unbalanced query fails later, in the identifiers parser).
         List<string> parts;
-        try { parts = new Tokenizer(query, [';']).ScanAll(); }
+        try { parts = new Tokenizer(query, [';'], Error).ScanAll(); }
         catch (ViewException) { parts = []; }
         if (parts.Count > 1) throw new ViewException("multiple statements are not supported");
         return query;

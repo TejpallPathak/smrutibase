@@ -329,7 +329,7 @@ try {
   cli('delete the last superuser', 'superuser', 'delete', 'cli@example.test');
 } finally {
   for (let i = 0; i < 20; i++) {
-    try { rmSync(dir, { recursive: true, force: true }); break; }
+    try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; }
     catch { await new Promise((r) => setTimeout(r, 100)); }
   }
 }

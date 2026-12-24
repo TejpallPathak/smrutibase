@@ -21,7 +21,7 @@ updates:
     open-pull-requests-limit: 3
     # TypeScript follows Angular, not the newest release (CLAUDE.md section 2): Angular pins a TypeScript range, and a
     # newer TypeScript fails `npm ci`. Patch updates still come. When an Angular update needs a newer TypeScript, its
-    # pull request fails the same way: then raise TypeScript by hand in src/admin-ui and tests/frontends.
+    # pull request fails the same way: then raise TypeScript by hand in src/admin-ui, tests/frontends and tests.
     ignore:
       - dependency-name: typescript
         update-types: ['version-update:semver-major', 'version-update:semver-minor']

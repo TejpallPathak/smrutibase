@@ -142,6 +142,7 @@ internal sealed class GoFile : Stream
     /// <summary>os.OpenFile elsewhere: .NET's open with Go's flags; a folder opens without a stream.</summary>
     internal static GoFile OpenUnix(string name, int flag, uint perm)
     {
+        if (name.Length == 0) throw new GoPathError("open", name, GoErrno.Of(2));
         if (name.Contains('\0')) throw new GoPathError("open", name, GoErrno.Of(22));
         var accessFlags = flag & 3;
         var create = (flag & GoOs.OCreate) != 0;
@@ -154,7 +155,7 @@ internal sealed class GoFile : Stream
             return new GoFile(name, null, null, name, false);
         }
         if ((flag & GoOs.ODirectory) != 0)
-            throw new GoPathError("open", name, GoErrno.Of(File.Exists(name) ? 20 : 2));
+            throw new GoPathError("open", name, GoErrno.Of(File.Exists(name) ? 20 : GoOs.MissingErrno(name)));
         var mode = create switch
         {
             true when excl => FileMode.CreateNew,

@@ -287,6 +287,7 @@ async function scenario(kind) {
     await step('api: Buffer, hooks bound on $app, field and collection methods, a dry submit, query contexts', () => get('/js/api/extras', { method: 'POST' }));
     await step('api: store functions, ignoreUnchangedFields, URLs, settings checks, durations', () => get('/js/api/members', { method: 'POST' }));
     await step('api: lists changed in place, settings sections as JSON, store objects, a file time in a record, error classes after a transaction', () => get('/js/api/live', { method: 'POST' }));
+    await step('api: the own keys of Go values, spread, destructured and detached methods', () => get('/js/api/keys', { method: 'POST' }));
     await step('api: a query hook, scan and unmarshalJSON, hooks bound and unbound, a file system hook', () => get('/js/api/rare', { method: 'POST' }));
     await step('api: e.bindBody of an XML body, and one that is cut off', async () => {
       const xml = (body) => get('/js/api/xml', { method: 'POST', headers: { 'content-type': 'application/xml' }, body });
@@ -446,7 +447,7 @@ function loadCase(kind, files, watch, { lowerCase = false, shortName = false, ra
     const stdout = randomOrder && !watch ? '<depends on the load order>' : sorted ? out.sort() : out;
     return { status: res.status, body: { stdout, stderr: stderr.split('\n').filter((l) => l !== '') } };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
@@ -471,7 +472,7 @@ async function watchCase(kind) {
     return { status: 200, body: { before, after, printed } };
   } finally {
     await server.stop();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

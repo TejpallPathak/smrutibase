@@ -1,0 +1,12 @@
+- null -> info null | struct {"f":0,"list":[],"map":{},"n":0,"ok":false,"title":""}
+- 9998 arrays: create 200 depth 9998; hook depth 9998; view 200 depth 9998; list 200 ; fields 200 depth 9998; record in a hook depth 9998; update 200 depth 9998
+- 9998 objects: create 200 depth 9998; hook depth 9998; view 200 depth 9998; list 200 ; fields 200 depth 9998; record in a hook depth 9998; update 200 depth 9998
+- 9999 arrays: create 200 depth 9999; hook depth 9999; view 200 depth 9999; list 200 ; fields 200 depth 9999; record in a hook depth 9999; update 200 depth 9999
+- 9999 objects: create 200 depth 9999; hook depth 9999; view 200 depth 9999; list 200 ; fields 200 depth 9999; record in a hook depth 9999; update 200 depth 9999
+- realtime events: 103, creates 51
++ null -> info {} | struct {"f":0,"list":[],"map":{},"n":0,"ok":false,"title":""}
++ 9998 arrays: create 200 depth 9998; hook depth 9998; view 200 depth 9998; list 200 depth 9998; fields 200 depth 9998; record in a hook depth 9998; update 200 depth 9998
++ 9998 objects: create 200 depth 9998; hook depth 9998; view 200 depth 9998; list 200 depth 9998; fields 200 depth 9998; record in a hook depth 9998; update 200 depth 9998
++ 9999 arrays: create 200 depth 9999; hook depth 9999; view 200 depth 9999; list 200 depth 9999; fields 200 depth 9999; record in a hook depth 9999; update 200 depth 9999
++ 9999 objects: create 200 depth 9999; hook depth 9999; view 200 depth 9999; list 200 depth 9999; fields 200 depth 9999; record in a hook depth 9999; update 200 depth 9999
++ realtime events: 110, creates 54

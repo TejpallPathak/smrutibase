@@ -135,9 +135,18 @@ const now = () => Math.floor(Date.now() / 1000);
 // fixed times for the tokens made here, so their lines don't change from run to run
 const FUTURE = 4102444800; // 2100-01-01
 const PAST = 1000000000; // 2001-09-09
-// an exp the server set from the current time, as an offset from now, so the line doesn't change from run to run
+// The second in which the server made a token: it is asked again when the clock went on to the next one meanwhile.
+let second = now();
+const inOneSecond = async (ask) => {
+  for (;;) {
+    second = now();
+    const answer = await ask();
+    if (now() === second) return answer;
+  }
+};
+// an exp the server set from the current time, as an offset from that second, so the line doesn't change from run to run
 // (values far from now, such as an exp given in the payload, are printed as they are)
-const maskExp = (text) => text.replace(/"exp":(-?\d+)/g, (m, v) => (Math.abs(Number(v) - now()) > 1e8 ? m : `"exp":now${Number(v) - now() >= 0 ? '+' : ''}${Number(v) - now()}`));
+const maskExp = (text) => text.replace(/"exp":(-?\d+)/g, (m, v) => (Math.abs(Number(v) - second) > 1e8 ? m : `"exp":now${Number(v) - second >= 0 ? '+' : ''}${Number(v) - second}`));
 
 try {
   await p('keys', []);
@@ -227,7 +236,7 @@ try {
     [[1, 2], 'secret', 60], [{ z: 1, a: 2, M: 3, é: 4, _: 5 }, 'secret', 60], [{ html: '<a href="x">&</a>', ls: '  ', ctl: '\u0001\b\f\n\r\t', q: '"\\' }, 'secret', 60],
     [{ big: 12345678901, e21: 1e21, small: 1e-7, f: 0.1, neg: -2.5, max: Number.MAX_SAFE_INTEGER, huge: 1.7976931348623157e308 }, 'secret', 60], [{ n: null, nested: { b: [{ y: 1, x: 2 }] } }, 'secret', 60],
   ]) {
-    const r = await call('createJWT', args);
+    const r = await inOneSecond(() => call('createJWT', args));
     const t = valueOf(r);
     let info = JSON.stringify(r.out);
     if (t !== null) {
@@ -238,7 +247,7 @@ try {
     console.log(`createJWT(${args.map((x) => JSON.stringify(x)).join(', ')}) -> ${r.status} ${info}`);
   }
   for (let i = 5; i < 13; i++) {
-    const r = await call('custom', [], { index: i });
+    const r = await inOneSecond(() => call('custom', [], { index: i }));
     const t = valueOf(r);
     console.log(`custom ${i} -> ${r.status} ${t !== null ? `payload ${maskExp(Buffer.from(t.split('.')[1], 'base64url').toString())}` : JSON.stringify(r.out)}`);
   }
@@ -384,5 +393,5 @@ try {
   }
 } finally {
   await server.stop();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

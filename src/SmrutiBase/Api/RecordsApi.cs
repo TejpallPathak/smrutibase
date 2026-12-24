@@ -50,32 +50,35 @@ internal static class Respond
         return ctx.Response.Body.WriteAsync(buffer.WrittenMemory).AsTask();
     }
 
+    /// <summary>An answer that picks its own fields; when a modifier fails on a value, it is written again whole, as PocketBase sends it.</summary>
+    internal static Task WithPicker(HttpContext ctx, int status, Picker? picker, Action<Utf8JsonWriter, Picker?> write)
+    {
+        if (picker is not null)
+        {
+            try { return Unpicked(ctx, status, w => write(w, picker)); }
+            catch (PickerDataException) { }
+        }
+        return Unpicked(ctx, status, w => write(w, null));
+    }
+
     private static Task Picked(HttpContext ctx, int status, Action<Utf8JsonWriter> write, bool searchResult)
     {
         var picker = status is >= 200 and <= 299 ? Picker.FromQuery(ctx.Request.Query) : null;
         if (picker is null) return Unpicked(ctx, status, write);
         var full = global::SmrutiBase.Json.WriteBytes(write);
-        return Unpicked(ctx, status, w =>
+        return WithPicker(ctx, status, picker, (w, picker) =>
         {
-            using var doc = global::SmrutiBase.Json.Parse(full);
-            if (!searchResult || doc.RootElement.ValueKind != JsonValueKind.Object)
+            if (picker is null)
             {
-                picker.Write(w, doc.RootElement);
+                w.WriteRawValue(full, skipInputValidation: true);
                 return;
             }
-            w.WriteStartObject();
-            foreach (var p in doc.RootElement.EnumerateObject())
-            {
-                w.WritePropertyName(p.Name);
-                if (p.Name == "items") picker.Write(w, p.Value);
-                else p.Value.WriteTo(w);
-            }
-            w.WriteEndObject();
+            picker.Write(w, full, searchResult);
         });
     }
 
     public static Task Record(HttpContext ctx, Rec rec) =>
-        Unpicked(ctx, 200, w => RecordJson.Write(w, rec, Req.Auth(ctx), Picker.FromQuery(ctx.Request.Query)));
+        WithPicker(ctx, 200, Picker.FromQuery(ctx.Request.Query), (w, picker) => RecordJson.Write(w, rec, Req.Auth(ctx), picker));
 
     /// <summary>
     /// recordAuthResponse's body: the record and its token, plus "meta" for OAuth2 (keys in Go's map order).
@@ -179,8 +182,7 @@ internal static partial class RecordsApi
             }
             var res = le.Result;
             var viewer = Req.Auth(le.HttpContext);
-            var picker = Picker.FromQuery(q);
-            await WriteAfterSuccessTx(true, s, () => Respond.Unpicked(ctx, 200, w =>
+            await WriteAfterSuccessTx(true, s, () => Respond.WithPicker(ctx, 200, Picker.FromQuery(q), (w, picker) =>
             {
                 w.WriteStartObject();
                 w.WriteStartArray("items");

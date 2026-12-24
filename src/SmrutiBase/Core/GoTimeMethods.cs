@@ -20,7 +20,8 @@ internal sealed class GoLocation
 
     public static readonly GoLocation Utc = new("UTC", 0, 0);
 
-    public static readonly GoLocation Local = new("Local", 0, 1);
+    /// <summary>time.Local. Its name is "Local", but on Unix a TZ variable gives it another (<see cref="GoZoneInfo.LocalName()"/>).</summary>
+    public static readonly GoLocation Local = new(GoZoneInfo.LocalName(), 0, 1);
 
     /// <summary>time.FixedZone(name, offset).</summary>
     public static GoLocation Fixed(string name, int offset) => new(name, offset, 2);

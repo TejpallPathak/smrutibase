@@ -326,6 +326,70 @@ using (var vm = new JsVm())
     vm.Free(proto);
 }
 
+// ---- Go objects: the members of a shared prototype as the object's own, in the order of its key list -----------------
+using (var vm = new JsVm())
+{
+    int bound = 0, reads = 0;
+    var parent = vm.NewGoPrototype(vm.ObjectPrototype, []);
+    vm.Define(parent, "name", vm.NewFunction("name", 0, (v, t, _) =>
+    {
+        if (v.GetHost(t) is not Counter c) return v.ThrowError(JsErrorKind.TypeError, "not a Counter");
+        return v.NewString("counter " + c.N);
+    }), enumerable: false, writable: false, configurable: false);
+    var proto = vm.NewGoPrototype(parent, ["n", "add", "name"]);
+    vm.DefineAccessor(proto, "n", (v, t, _) =>
+    {
+        reads++;
+        return JSValue.Int32(((Counter)v.GetHost(t)!).N);
+    }, (v, t, a) =>
+    {
+        ((Counter)v.GetHost(t)!).N = (int)v.ToNumber(JsVm.Arg(a, 0));
+        return JSValue.Undefined;
+    }, configurable: false);
+    vm.Define(proto, "add", vm.NewFunction("add", 1, (v, t, a) =>
+    {
+        bound++;
+        return JSValue.Int32(((Counter)v.GetHost(t)!).N += (int)v.ToNumber(JsVm.Arg(a, 0)));
+    }), enumerable: false, writable: false, configurable: false);
+    vm.Define(proto, "toJSON", vm.NewFunction("toJSON", 0, (v, t, _) => v.NewString("json")), enumerable: false);
+    var counter = new Counter { N = 1 };
+    vm.Set(vm.Global, "o", vm.NewGoObject(counter, proto));
+    vm.Set(vm.Global, "other", vm.NewGoObject(new Counter { N = 100 }, proto));
+    string Strict(string code) => Run(vm, "(() => { 'use strict'; try { return String((() => { " + code + " })()) } catch (e) { return String(e) } })()") as string ?? "";
+    Equal("go object: its keys, in order, without running a getter", "n,add,name 0", Run(vm, "Object.keys(o).join()") + " " + reads);
+    Equal("go object: for...in gives the same", "n,add,name", Run(vm, "(() => { const k = []; for (const x in o) k.push(x); return k.join() })()"));
+    Equal("go object: own properties, inherited members and none", "true,true,false,false,false", Strict("return [o.hasOwnProperty('n'), 'name' in o, 'nope' in o, o.hasOwnProperty('toJSON'), o.hasOwnProperty('toString')]"));
+    Equal("go object: a method call", 3L, Run(vm, "o.add(2)"));
+    Equal("go object: a method call by a computed name", 4L, Run(vm, "o['a' + 'dd'](1)"));
+    Equal("go object: an optional call", "5,5,undefined", Strict("return [o.add?.(1), o?.add(0), String(o.nope?.(1))]"));
+    Equal("go object: a detached method keeps its object", 6L, Run(vm, "(() => { const f = o.add; return f(1) })()"));
+    Equal("go object: a destructured method", "7,7,counter 7", Strict("const { add, n, name } = o; return [add(1), o.n, name()]"));
+    Equal("go object: destructured with a default, a new name, a computed key and into an object",
+        "8,9,10,11", Strict("const { add = null } = o, { add: b } = o, { ['add']: c } = o, t = {}; ({ add: t.d } = o); return [add(1), b(1), c(1), t.d(1)]"));
+    Equal("go object: a destructured parameter and the rest", "12,add,name", Strict("return (({ n, ...rest }) => [rest.add(1), Object.keys(rest)])(o)"));
+    Equal("go object: a spread's methods work on the object", "13,13", Strict("const s = { ...o }; return [s.add(1), o.n]"));
+    Equal("go object: a bound method ignores another this", "14,100", Strict("return [o.add.call(other, 1), other.n]"));
+    Equal("go object: an argument that destructures", "15,14", Strict("return [o.add((({ add }) => typeof add === 'function' ? 1 : 0)(o)), o.n - 1]"));
+    Equal("go object: an object that inherits from it", "16,true,own,,own", Strict("const h = Object.create(o); const r = [h.add(1), 'n' in h]; h.x = 'own'; return [...r, h.x, String(o.x === undefined ? '' : o.x), Object.keys(h).map((k) => h[k])]"));
+    Equal("go object: an unknown property, strict code", "TypeError: Cannot assign to property nope of a host object", Strict("o.nope = 1"));
+    Equal("go object: a method can't be replaced", "TypeError: Cannot assign to property add of a host object", Strict("o.add = 1"));
+    Equal("go object: a member can't be deleted", "TypeError: Cannot delete property n from a Go type", Strict("delete o.n"));
+    Equal("go object: sloppy code ignores all three", "undefined,function,false,true", Run(vm, "o.nope = 1; o.add = 1; [typeof o.nope, typeof o.add, delete o.n, delete o.nope].join()"));
+    Equal("go object: defineProperty", "TypeError: Cannot define property 'nope' on a host object", Strict("Object.defineProperty(o, 'nope', { value: 1 })"));
+    Equal("go object: defineProperty with a getter", "TypeError: Host objects do not support accessor properties", Strict("Object.defineProperty(o, 'n', { get: () => 1 })"));
+    Equal("go object: defineProperty gives a field a value", "16", Strict("Object.defineProperty(o, 'n', { value: 16, writable: true, enumerable: true }); return o.n"));
+    Equal("go object: Object.freeze", "TypeError: Host object field n cannot be made read-only", Strict("Object.freeze(o)"));
+    Equal("go object: a field's description", "{\"value\":16,\"writable\":true,\"enumerable\":true,\"configurable\":false}", Strict("return JSON.stringify(Object.getOwnPropertyDescriptor(o, 'n'))"));
+    Equal("go object: a method's description", "function,false,true,false", Strict("const d = Object.getOwnPropertyDescriptor(o, 'add'); return [typeof d.value, d.writable, d.enumerable, d.configurable]"));
+    Equal("go object: a symbol is an ordinary property", "1,1", Strict("const s = Symbol('s'); other[s] = 1; return [other[s], Object.getOwnPropertySymbols(other).length]"));
+    Equal("go object: the binding's toJSON", "\"json\"", Strict("return JSON.stringify(o)"));
+    Equal("go object: a method called in a loop is the shared function", true, Run(vm, "(() => { for (let i = 0; i < 1000; i++) o.add(0); return true })()"));
+    Check("go object: comes back as itself", ReferenceEquals(Run(vm, "o"), counter));
+    Check("go object: every call reached the method", bound > 1000, bound.ToString());
+    vm.Free(parent);
+    vm.Free(proto);
+}
+
 // ---- Deep recursion on every kind of thread ------------------------------------------------------------------------
 const string deep = "(() => { let d = 0; function g() { d++; g() } try { g() } catch (e) { return (e instanceof RangeError) + ' ' + d } return 'no error' })()";
 void Recursion(string where, JsVmOptions? options = null)

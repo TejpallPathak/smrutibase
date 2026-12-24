@@ -115,8 +115,9 @@ try {
   // the request log's details for the refused cases (the log is written in batches)
   await new Promise((r) => setTimeout(r, 3500));
   const logs = await api('GET', '/api/logs?perPage=100&sort=-created,-id&filter=' + encodeURIComponent("data.url = '/api/realtime' && data.method = 'POST' && data.status >= 400"), undefined, su);
-  for (const item of [...(logs.json?.items ?? [])].reverse())
-    line('log', `${item.data.status} ${item.message} ${JSON.stringify(item.data.error ?? '')} ${JSON.stringify(item.data.details ?? '')}`);
+  // requests of the same moment are logged in any order
+  const refused = (logs.json?.items ?? []).map((item) => `${item.data.status} ${item.message} ${JSON.stringify(item.data.error ?? '')} ${JSON.stringify(item.data.details ?? '')}`);
+  for (const entry of refused.sort()) line('log', entry);
   const ips = await api('GET', '/api/logs?perPage=6&sort=-created,-id&filter=' + encodeURIComponent("data.url = '/api/realtime' && data.method = 'POST'"), undefined, su);
   // (sorted: entries written in the same millisecond come back in either order)
   line('log ips', (ips.json?.items ?? []).map((item) => `${item.data.status} ${item.data.userIP}`).sort().join(', '));

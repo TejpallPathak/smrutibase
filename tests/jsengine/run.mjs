@@ -27,8 +27,8 @@ function run(cmd, args, opts = {}) {
 /** Publishes a project from scratch (so every warning is printed again); returns the exe and the distinct IL/AOT warnings. */
 function publish(project, name, exeName, extra = []) {
   const out = join(here, 'out', name);
-  for (const d of ['bin', 'obj']) rmSync(join(dirname(project), d), { recursive: true, force: true });
-  rmSync(out, { recursive: true, force: true });
+  for (const d of ['bin', 'obj']) rmSync(join(dirname(project), d), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   const log = run('dotnet', ['publish', project, '-c', 'Release', '-r', rid, '-o', out, '--nologo', ...extra]);
   const warnings = new Set(log.split('\n').filter((l) => /warning (IL|AOT)\d+/.test(l)).map((l) => l.replace(/\s*\[[^\]]*\]\s*$/, '').trim()));
   return { exe: join(out, `${exeName}${exe}`), warnings: [...warnings] };
@@ -120,6 +120,6 @@ if (process.argv.includes('--server-size')) {
     for (const w of withJint.warnings.filter((w) => !plain.warnings.includes(w))) console.log(`  ${w.replace(/^.*warning /, 'warning ')}`);
     console.log(`jsprobe: ${run(withJint.exe, ['jsprobe']).trim()}`);
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }

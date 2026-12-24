@@ -3,7 +3,8 @@
 // SmrutiBase runs at most max(4, CPUs) quick reads at the same time (Core/ReaderPool.cs); a read longer than 50 ms no
 // longer counts. Without that rule 8 slow queries keep every place, and each view waits (113 ms when this was written).
 //
-//   node tests/probe/slow-reads-probe.mjs [pb|sb] [--slow=8] [--rows=400]
+//   node tests/probe/slow-reads-probe.mjs [pb|sb] [--slow=8] [--rows=400] [--most=50]
+// --most: exit code 1 when the median view beside the slow lists takes longer than that many milliseconds.
 //
 // SMRUTIBASE_EXE measures another build. It prints timings, so the two servers' output isn't compared line by line.
 import { startServer } from '../lib/servers.mjs';
@@ -40,9 +41,10 @@ try {
     }
     return list.sort((a, b) => a - b);
   };
-  const show = (name, list) => {
+  const show = (name, list, most = 0) => {
     const at = (p) => list[Math.min(list.length - 1, Math.floor(list.length * p))].toFixed(1);
     console.log(`${name}: ${list.length} views, p50 ${at(0.5)} ms, p90 ${at(0.9)} ms, p99 ${at(0.99)} ms, longest ${list.at(-1).toFixed(1)} ms`);
+    if (most && Number(at(0.5)) > most) { console.log(`FAIL the median view took ${at(0.5)} ms beside slow lists, at most ${most} ms is expected`); process.exitCode = 1; }
   };
 
   show('alone', await times(100));
@@ -55,7 +57,7 @@ try {
   const statuses = await slow;
   state.done = true;
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  show(`beside ${slowCount} slow lists (${seconds} s, answered ${[...new Set(statuses)].join(', ')})`, await watch);
+  show(`beside ${slowCount} slow lists (${seconds} s, answered ${[...new Set(statuses)].join(', ')})`, await watch, option('most', 0));
 } finally {
   await srv.stop();
 }
