@@ -43,7 +43,7 @@ To test a different SmrutiBase binary, set `SMRUTIBASE_EXE=<path to smrutibase>`
 3. **The same tests run again on GitHub** for the pull request (`.github/workflows/ci.yml`), and once more on `main` after the merge. The job "Tests passed" is the one verdict. Nothing is merged while it is red.
 4. **What passes here reaches GitHub:** `tools/test-guard.mjs` also refuses a source file that git ignores, and `check.mjs --pr` builds every C# project and runs the unit tests once more in a copy with only the files git would send. What is only on your machine fails there, before CI does.
 5. **A failing test is never skipped, loosened or listed as a known difference to make it pass.** A known difference is one somebody decided on, with its reason written beside it.
-6. **A flaky test is a bug.** Fix what is random in it (sort it, mask it, wait for it); don't run it again until it passes. Wait for the event itself, not for a fixed time: `logsStored` (`tests/lib/logs.mjs`) for the request log, `sent` (`tests/lib/smtp.mjs`) for an email.
+6. **A flaky test is a bug.** Fix what is random in it (sort it, mask it, wait for it); don't run it again until it passes. Wait for the event itself, not for a fixed time: `logsStored` (`tests/lib/logs.mjs`) for the request log, `sent` (`tests/lib/smtp.mjs`) for an email, the server's answer to this click in the browser (`saveSettings` in `tests/admin/admin.mjs`), not a text that an earlier click may have left there.
 
 This holds for the maintainer, for agents, and for every contributor.
 

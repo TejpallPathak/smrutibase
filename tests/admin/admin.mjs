@@ -103,6 +103,17 @@ try {
   };
   const count = async (collection, filter = '') =>
     (await (await s.api(`/api/collections/${collection}/records?perPage=1${filter ? `&filter=${encodeURIComponent(filter)}` : ''}`)).json()).totalItems;
+  // Saves the settings page and waits for the server's answer to this click. The text "Saved." isn't enough: it stays
+  // from an earlier save until the page is drawn again.
+  const saveSettings = async (status = 200) => {
+    const [answer] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'PATCH' && new URL(r.url()).pathname === '/api/settings'),
+      page.click('button:has-text("Save settings")'),
+    ]);
+    const got = answer.status();
+    if (got !== status) throw new Error(`saving the settings answered ${got}, expected ${status}`);
+    if (status === 200) await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+  };
 
   await step('sign in', async () => {
     await page.goto(`${s.url}/_/`);
@@ -410,15 +421,14 @@ try {
     await page.locator('input[name=appName]').waitFor();
     await page.fill('input[name=appURL]', 'not a url');
     const errorsBefore = consoleErrors.length;
-    await page.click('button:has-text("Save settings")');
+    await saveSettings(400);
     await page.locator('p.error', { hasText: 'Must be a valid URL.' }).first().waitFor({ timeout: 5000 });
     // Chrome logs the expected 400 as a console error; keep any other error.
     consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
     await page.fill('input[name=appURL]', 'https://admin-test.example.com');
     await page.fill('input[name=appName]', 'Admin UI test');
     await page.fill('input[name=maxDays]', '9');
-    await page.click('button:has-text("Save settings")');
-    await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+    await saveSettings();
     const saved = await (await s.api('/api/settings')).json();
     const got = `${saved.meta.appName} | ${saved.meta.appURL} | maxDays ${saved.logs.maxDays}`;
     if (got !== 'Admin UI test | https://admin-test.example.com | maxDays 9') throw new Error(`API shows ${got}`);
@@ -431,8 +441,7 @@ try {
     if (off !== 403) throw new Error(`batch before enabling answered ${off}, expected 403`);
     await page.check('input[name=batchEnabled]');
     await page.fill('input[name=batchMaxRequests]', '10');
-    await page.click('button:has-text("Save settings")');
-    await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+    await saveSettings();
     const saved = (await (await s.api('/api/settings')).json()).batch;
     if (!saved.enabled || saved.maxRequests !== 10) throw new Error(`API shows batch ${JSON.stringify(saved)}`);
     const on = await batch();
@@ -443,11 +452,6 @@ try {
   });
   await step('settings: a rate limit rule limits guests, then off again', async () => {
     const section = page.locator('[data-rate-limits]');
-    const save = async (expected) => {
-      await page.click('button:has-text("Save settings")');
-      await expected.waitFor({ timeout: 5000 });
-    };
-    const saved = page.locator('[role=status]', { hasText: 'Saved.' });
     const health = async (n) => { const out = []; for (let i = 0; i < n; i++) out.push((await fetch(`${s.url}/api/health`)).status); return out.join(' '); };
     await section.locator('input[name=rateEnabled]').check();
     await section.locator('.rule').first().waitFor(); // the default rules, drawn after the check
@@ -456,13 +460,14 @@ try {
     const rule = section.locator('.rule').nth(before);
     await rule.waitFor();
     const errorsBefore = consoleErrors.length;
-    await save(section.locator('p.error', { hasText: 'Cannot be blank.' }));
+    await saveSettings(400);
+    await section.locator('p.error', { hasText: 'Cannot be blank.' }).waitFor({ timeout: 5000 });
     consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
     await rule.locator('input[name=ruleLabel]').fill('GET /api/health');
     await rule.locator('input[name=ruleMax]').fill('2');
     await rule.locator('input[name=ruleDuration]').fill('60');
     await rule.locator('select[name=ruleAudience]').selectOption('@guest');
-    await save(saved);
+    await saveSettings();
     const stored = (await (await s.api('/api/settings')).json()).rateLimits;
     const last = JSON.stringify(stored.rules.at(-1));
     if (!stored.enabled || stored.rules.length !== before + 1 || !/"label":"GET \/api\/health"/.test(last) || !/"audience":"@guest"/.test(last)) throw new Error(`API shows ${JSON.stringify(stored)}`);
@@ -470,25 +475,23 @@ try {
     if (limited !== '200 200 429') throw new Error(`three guest requests answered ${limited}`);
     await rule.locator('button:has-text("Remove")').click();
     await section.locator('input[name=rateEnabled]').uncheck();
-    await save(saved);
-    for (let i = 0; i < 50 && (await (await s.api('/api/settings')).json()).rateLimits.enabled; i++) await page.waitForTimeout(100);
+    await saveSettings();
     const after = (await (await s.api('/api/settings')).json()).rateLimits;
     if (after.enabled || after.rules.length !== before || (await health(3)) !== '200 200 200') throw new Error(`after switching off: ${JSON.stringify(after)}`);
     return 'an empty rule refused; 2 a minute for guests: 200 200 429; removed and off again: no limit';
   });
   await step('settings: automatic backups scheduled, shown on the Backups page, then off again', async () => {
     const section = page.locator('[data-backup-schedule]');
-    const save = async () => { await page.click('button:has-text("Save settings")'); await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 }); };
     const stored = async () => { const b = (await (await s.api('/api/settings')).json()).backups; return `${b.cron}|${b.cronMaxKeep}`; };
-    const until = async (want) => { let got; for (let i = 0; i < 50; i++) { got = await stored(); if (got === want) return; await page.waitForTimeout(100); } throw new Error(`API shows ${got}, expected ${want}`); };
+    const expectStored = async (want) => { const got = await stored(); if (got !== want) throw new Error(`API shows ${got}, expected ${want}`); };
     await section.locator('select[name=backupPreset]').selectOption('0 0 * * 0');
     await section.locator('input[name=backupKeep]').fill('4');
-    await save();
-    await until('0 0 * * 0|4');
+    await saveSettings();
+    await expectStored('0 0 * * 0|4');
     await section.locator('select[name=backupPreset]').selectOption('custom');
     await section.locator('input[name=backupCron]').fill('30 2 * * *');
-    await save();
-    await until('30 2 * * *|4');
+    await saveSettings();
+    await expectStored('30 2 * * *|4');
     const jobs = await (await s.api('/api/crons')).json();
     if (!jobs.some((j) => j.id === '__pbAutoBackup__' && j.expression === '30 2 * * *')) throw new Error(`cron jobs: ${JSON.stringify(jobs)}`);
     await page.click('nav[aria-label=System] a:has-text("Backups")');
@@ -497,8 +500,8 @@ try {
     await section.locator('select[name=backupPreset]').waitFor();
     if ((await section.locator('select[name=backupPreset]').inputValue()) !== 'custom') throw new Error('the page does not show the custom schedule');
     await section.locator('select[name=backupPreset]').selectOption('');
-    await save();
-    await until('|4');
+    await saveSettings();
+    await expectStored('|4');
     return 'weekly, then a custom time, each in the API and as a cron job; the Backups page shows it; off again';
   });
   await step('settings: S3 for files and backups, test buttons, then off again', async () => {
@@ -517,8 +520,7 @@ try {
       };
       const files = await fill('storage', 's3', 'files');
       const backups = await fill('backups', 'backupsS3', 'backups');
-      await page.click('button:has-text("Save settings")');
-      await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+      await saveSettings();
       for (const section of [files, backups]) {
         await section.locator('button:has-text("Test the saved settings")').click();
         await section.locator('[role=status]', { hasText: 'Connection works' }).waitFor({ timeout: 10_000 });
@@ -537,14 +539,8 @@ try {
       // Off again, so the restore step below uses the local backups.
       await files.locator('input[name=s3Enabled]').uncheck();
       await backups.locator('input[name=backupsS3Enabled]').uncheck();
-      await page.click('button:has-text("Save settings")');
-      await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
-      let saved; // "Saved." is still shown from the first save, so ask the API until the change is there
-      for (let i = 0; i < 50; i++) {
-        saved = await (await s.api('/api/settings')).json();
-        if (!saved.s3.enabled && !saved.backups.s3.enabled) break;
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      await saveSettings();
+      const saved = await (await s.api('/api/settings')).json();
       if (saved.s3.enabled || saved.backups.s3.enabled) throw new Error('API still shows S3 enabled');
       return 'saved in the UI, both tests passed, a record file and a backup reached the buckets, switched off';
     } finally {
@@ -577,13 +573,8 @@ try {
       await mail.locator('input[name=smtpPort]').fill(String(smtp.port));
       await mail.locator('input[name=smtpUsername]').fill('mailer');
       await mail.locator('input[name=smtpPassword]').fill('mail-pass');
-      await page.click('button:has-text("Save settings")');
-      let saved; // "Saved." may still show from an earlier save, so ask the API until the change is there
-      for (let i = 0; i < 50; i++) {
-        saved = await (await s.api('/api/settings')).json();
-        if (saved.smtp.enabled) break;
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      await saveSettings();
+      const saved = await (await s.api('/api/settings')).json();
       if (!saved.smtp.enabled || saved.smtp.port !== smtp.port || saved.meta.senderAddress !== 'noreply@example.test')
         throw new Error(`API shows smtp ${JSON.stringify(saved.smtp)}, sender ${saved.meta.senderAddress}`);
       if ('password' in saved.smtp) throw new Error('the API returned the SMTP password');
