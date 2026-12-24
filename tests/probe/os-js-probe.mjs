@@ -14,9 +14,6 @@
 // Masked: the work folder (<W>), node's path (<node>) and a file's creation and access times (Windows Filetime
 // numbers). sub/c.md gets a fixed modification time, so the time format case gives the same date every day.
 // The expected output is for Windows; os.FileInfo's fields, errno texts and paths differ by OS.
-//
-// Known difference: "go value identity" (goja's === compares the Go values two wrappers hold, so m.perm() ===
-// m.perm() is true; QuickJS-ng compares the objects, so two calls give two different objects; TASKS B31).
 import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

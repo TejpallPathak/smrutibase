@@ -390,6 +390,68 @@ using (var vm = new JsVm())
     vm.Free(proto);
 }
 
+// ---- Two objects for one Go value are equal, as goja compares what they hold ------------------------------------------
+using (var vm = new JsVm())
+{
+    Counter one = new() { N = 1 }, two = new() { N = 1 };
+    List<object?> list = [1, 2];
+    var goProto = vm.NewGoPrototype(vm.ObjectPrototype, []);
+    vm.Set(vm.Global, "make", vm.NewFunction("make", 1, (v, _, a) => v.ToNetString(JsVm.Arg(a, 0)) switch
+    {
+        "one" => v.NewHostObject(one),
+        "struct" => v.NewHostObject(one, v.ObjectPrototype, goStruct: true),
+        "go" => v.NewGoObject(one, goProto),
+        "two" => v.NewHostObject(two),
+        "list" => Marked(v, list),
+        "other list" => Marked(v, new List<object?> { 1, 2 }),
+        "bytes" => v.NewByteSlice([1, 2]),
+        _ => v.NewObject(),
+    }));
+    static JSValue Marked(JsVm v, List<object?> list)
+    {
+        var array = v.NewArray();
+        v.SetGoValue(array, list, configurable: true);
+        return array;
+    }
+    string Same(string x, string y) => Run(vm, $"(() => {{ const a = {x}, b = {y}; let s = false; switch (a) {{ case b: s = true }}"
+        + " return [a === b, a == b, !(a !== b), !(a != b), Object.is(a, b), s, [a].includes(b), [0, a].indexOf(b) === 1, [a, 0].lastIndexOf(b) === 0].join() })()") as string ?? "";
+    string All(bool same) => string.Join(',', Enumerable.Repeat(same ? "true" : "false", 9));
+    Equal("equal: two objects for one value, every way to compare", All(true), Same("make('one')", "make('one')"));
+    Equal("equal: the three kinds of host object", All(true) + " " + All(true), Same("make('one')", "make('struct')") + " " + Same("make('go')", "make('go')"));
+    Equal("equal: another value", All(false), Same("make('one')", "make('two')"));
+    Equal("equal: a host object and an ordinary one", All(false) + " " + All(false), Same("make('one')", "{}") + " " + Same("[]", "make('one')"));
+    Equal("equal: ordinary objects", All(false) + " " + All(false), Same("{}", "{}") + " " + Same("[]", "[]"));
+    Equal("equal: a list and a Proxy over it", All(true) + " " + All(true) + " " + All(false),
+        Same("make('list')", "make('list')") + " " + Same("make('list')", "new Proxy(make('list'), {})") + " " + Same("make('list')", "make('other list')"));
+    Equal("equal: two byte slices", All(false), Same("make('bytes')", "make('bytes')"));
+    Equal("equal: a revoked Proxy", All(false), Same("make('list')", "(() => { const r = Proxy.revocable(make('list'), {}); r.revoke(); return r.proxy })()"));
+    Equal("equal: a Map and a Set find the object itself", "undefined,1,false,3,false", Run(vm,
+        "(() => { const k = make('one'), m = new Map([[k, 1]]), s = new Set([make('one'), make('one'), make('one')]); return [String(m.get(make('one'))), m.get(k), m.has(make('one')), s.size, s.has(make('one'))].join() })()"));
+    Equal("equal: 200 keys for one value", 200L, Run(vm, "(() => { const s = new Set(); for (let i = 0; i < 200; i++) s.add(make('one')); return s.size })()"));
+    Equal("equal: numbers and strings as before", "false,true,true,false,true,true", Run(vm, "[NaN === NaN, Object.is(NaN, NaN), [NaN].includes(NaN), Object.is(0, -0), [0].includes(-0), 'a' + 'b' === 'ab'].join()"));
+    // what a comparison costs: the median of 15 runs of 100,000, less an empty loop's
+    double Loop(string setup, string body)
+    {
+        var runs = new List<double>();
+        for (var i = 0; i < 15; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            Run(vm, $"(() => {{ {setup}; let n = 0; for (let i = 0; i < 100000; i++) {body}; return n }})()");
+            runs.Add(sw.Elapsed.TotalNanoseconds / 100_000);
+        }
+        return Median(runs);
+    }
+    var empty = Loop("", "n = i");
+    foreach (var (name, x, y) in new[] { ("two numbers", "1", "2"), ("two strings", "'abcd'", "'abce'"), ("two ordinary objects", "{}", "{}"),
+        ("two objects for one Go value", "make('one')", "make('one')"), ("two objects for different Go values", "make('one')", "make('two')") })
+        timings.Add($"| === of {name} | {Loop($"const a = {x}, b = {y}", "if (a === b) n++") - empty:0.0} ns |");
+    var saved = JsVm.SameHost;
+    JsVm.SameHost = (x, y) => throw new InvalidOperationException("never crosses into C");
+    Equal("equal: a comparison that fails is false", false, Run(vm, "make('one') === make('two')"));
+    JsVm.SameHost = saved;
+    vm.Free(goProto);
+}
+
 // ---- Deep recursion on every kind of thread ------------------------------------------------------------------------
 const string deep = "(() => { let d = 0; function g() { d++; g() } try { g() } catch (e) { return (e instanceof RangeError) + ' ' + d } return 'no error' })()";
 void Recursion(string where, JsVmOptions? options = null)

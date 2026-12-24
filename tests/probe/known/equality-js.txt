@@ -1,0 +1,96 @@
+- core.Settings: again true, itself true =backups batch logs meta rateLimits s3 smtp superuserIPs trustedProxy two objects =backups batch logs meta rateLimits s3 smtp trustedProxy
+- core.TrustedProxyConfig: again true, itself true =headers
+- core.RateLimitsConfig: again true, itself true =excludedIPs rules
+- core.Collection: again true, itself true =authAlert authToken baseModel confirmEmailChangeTemplate createRule created deleteRule emailChangeToken fields fileToken indexes listRule mfa oauth2 otp passwordAuth passwordResetToken rawOptions resetPasswordTemplate updateRule updated verificationTemplate verificationToken viewRule two objects =authAlert authToken baseModel confirmEmailChangeTemplate createRule created deleteRule emailChangeToken fileToken listRule mfa oauth2 otp passwordAuth passwordResetToken resetPasswordTemplate updateRule updated verificationTemplate verificationToken viewRule
+- core.Collection: again true, itself true =authAlert authRule authToken baseModel confirmEmailChangeTemplate createRule created deleteRule emailChangeToken fields fileToken indexes listRule mfa oauth2 otp passwordAuth passwordResetToken rawOptions resetPasswordTemplate updateRule updated verificationTemplate verificationToken viewRule two objects =authAlert authRule authToken baseModel confirmEmailChangeTemplate createRule created deleteRule emailChangeToken fields fileToken indexes listRule mfa oauth2 otp passwordAuth passwordResetToken rawOptions resetPasswordTemplate updateRule updated verificationTemplate verificationToken viewRule
+- core.DateField: again false, itself true =max min
+- http.Request: again true, itself true =body cancel transferEncoding url ~form header postForm trailer two objects =body cancel url
+- http.Header answers 500
+- url.Values answers 500
+- http.Cookie: again false, itself true =expires sameSite unparsed two objects =sameSite
+- core.Log: again false, itself true =baseModel created ~data
+- core.LogsStatsItem: again false, itself true =date
+- core.TableInfoRow: again false, itself true =defaultValue
+- subscriptions.Message: again false, itself true =data
+- dbx.QueryBuilder: again true, itself true =baseQueryBuilder two objects =baseQueryBuilder
+- dbx.QueryInfo: again false, itself true =builder context from groupBy join orderBy selects union /params two objects =builder context
+- blob.Attributes: again false, itself true =createTime md5 modTime /metadata
+- blob.ListObject: again false, itself true =md5 modTime
+- cobra.Command: again true, itself true =aliases argAliases completionOptions fParseErrWhitelist suggestFor validArgs /annotations two objects =completionOptions fParseErrWhitelist
+- dbx.DB: again true, itself true =builder two objects =builder
+- hook.Hook: again true, itself true
+- hook.TaggedHook: again false, itself true =hook two objects =hook
+- exec.Cmd: again false, itself true =args env err extraFiles waitDelay two objects =waitDelay
+- FormData answers 500
+- sql.Result: again false, itself true =locker two objects =locker
+- dbx.HashExp answers 500
+- nullString: again true, itself true
+- reflect.Type: again true, itself true
+- hidden: again false, itself true /data point
+- fieldsData: again false, itself true /data point
+- GoError: again false, itself true =value two objects =value
+- GoError value: again true, itself true
+- validation errors answers 500
+- Collection: again false, itself true =authAlert authToken baseModel confirmEmailChangeTemplate created emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken rawOptions resetPasswordTemplate updated verificationTemplate verificationToken
+- Collection view: again false, itself true =authAlert authToken baseModel confirmEmailChangeTemplate created emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken rawOptions resetPasswordTemplate updated verificationTemplate verificationToken
+- autodate value: again true, itself true
+- collection of a record: ["true","false","true"]
+- fields of a collection: ["true","true","true",true,"false","true"]
+- settings: ["true","true","false","false","true"]
+- transaction: ["true","false","true"]
+- command: ["true","true","true","true"]
+- model answers 500
+- expressions answers 500
+- folder: ["true","false","true","true"]
+- onBatchRequest: itself true =app batch event requestEvent
+- onServe: itself true =app certManager event router server uiExtensions
+- onCollectionsImportRequest: itself true =app auth collectionsData event requestEvent
+- onRealtimeConnectRequest: itself true =app client event idleTimeout maxTimeout requestEvent
++ core.Settings: again true, itself true =backups batch logs meta rateLimits s3 smtp superuserIPs trustedProxy two objects =backups batch logs meta rateLimits s3 smtp superuserIPs trustedProxy
++ core.TrustedProxyConfig: again true, itself true =headers two objects =headers
++ core.RateLimitsConfig: again true, itself true =excludedIPs rules two objects =excludedIPs rules
++ core.Collection: again true, itself true =authAlert authToken baseModel confirmEmailChangeTemplate emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken resetPasswordTemplate verificationTemplate verificationToken /created rawOptions updated two objects =authAlert authToken baseModel confirmEmailChangeTemplate emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken resetPasswordTemplate verificationTemplate verificationToken
++ core.Collection: again true, itself true =authAlert authToken baseModel confirmEmailChangeTemplate emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken resetPasswordTemplate verificationTemplate verificationToken /created rawOptions updated two objects =authAlert authToken baseModel confirmEmailChangeTemplate emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken resetPasswordTemplate verificationTemplate verificationToken
++ core.DateField: again false, itself true /max min
++ http.Request: again true, itself true =body url /cancel transferEncoding ~form header postForm trailer two objects =body url
++ http.Header: again false, itself true
++ url.Values: again false, itself true
++ http.Cookie: again false, itself true =expires unparsed
++ core.Log: again false, itself true /baseModel created ~data
++ core.LogsStatsItem: again false, itself true /date
++ core.TableInfoRow: again false, itself true /defaultValue
++ subscriptions.Message: again false, itself true /data
++ dbx.QueryBuilder: again false, itself true =baseQueryBuilder
++ dbx.QueryInfo: again false, itself true =builder context from groupBy join orderBy params selects union two objects =context
++ blob.Attributes: again false, itself true /createTime md5 metadata modTime
++ blob.ListObject: again false, itself true /md5 modTime
++ cobra.Command: again true, itself true =aliases argAliases completionOptions fParseErrWhitelist suggestFor validArgs /annotations two objects =aliases argAliases completionOptions fParseErrWhitelist suggestFor validArgs
++ dbx.DB: again false, itself true =builder
++ hook.Hook: again false, itself true
++ hook.TaggedHook: again false, itself true =hook
++ exec.Cmd: again false, itself true =err waitDelay /args env extraFiles two objects =waitDelay
++ FormData: again false, itself true
++ sql.Result: again false, itself true
++ dbx.HashExp: again false, itself true
++ nullString: again false, itself true
++ reflect.Type: again false, itself true
++ hidden: again false, itself true =data point
++ fieldsData: again false, itself true =data point
++ GoError: again false, itself true =value
++ GoError value: again false, itself true
++ validation errors: again false, itself true
++ Collection: again false, itself true =authAlert authToken baseModel confirmEmailChangeTemplate emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken resetPasswordTemplate verificationTemplate verificationToken /created rawOptions updated
++ Collection view: again false, itself true =authAlert authToken baseModel confirmEmailChangeTemplate emailChangeToken fields fileToken indexes mfa oauth2 otp passwordAuth passwordResetToken resetPasswordTemplate verificationTemplate verificationToken /created rawOptions updated
++ autodate value: again false, itself true
++ collection of a record: ["true","false","false"]
++ fields of a collection: ["true","true","true",true,"true","true"]
++ settings: ["true","true","false","true","true"]
++ transaction: ["true","false","false"]
++ command: ["true","false","true","true"]
++ model: ["true","true","true"]
++ expressions: ["true","false","false"]
++ folder: ["true","false","true","false"]
++ onBatchRequest: itself true =app event requestEvent /batch
++ onServe: itself true =app event router
++ onCollectionsImportRequest: itself true =app auth event requestEvent /collectionsData
++ onRealtimeConnectRequest: itself true =app client event requestEvent

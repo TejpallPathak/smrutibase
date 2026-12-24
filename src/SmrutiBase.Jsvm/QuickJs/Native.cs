@@ -128,6 +128,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial nint JS_NewContext(nint rt);
     [LibraryImport(Lib)] public static partial void JS_FreeContext(nint ctx);
     [LibraryImport(Lib)] public static partial void JS_SetContextOpaque(nint ctx, nint opaque);
+    [LibraryImport(Lib)] public static partial void JS_SetRuntimeOpaque(nint rt, nint opaque);
     [LibraryImport(Lib)] public static partial nint JS_GetContextOpaque(nint ctx);
 
     [LibraryImport(Lib)] public static partial JSValue JS_Eval(nint ctx, byte* input, nuint inputLen, byte* filename, int flags);
@@ -215,6 +216,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial JSValue sb_js_throw(nint ctx, int kind, byte* message);
     // tools/quickjs/engine.c: the helpers that need the engine's internals.
     [LibraryImport(Lib)] public static partial int sb_js_caller_throws(nint ctx);
+    [LibraryImport(Lib)] public static partial void sb_js_set_host_equal(delegate* unmanaged[Cdecl]<nint, JSValue, void> finalizer, delegate* unmanaged[Cdecl]<nint, nint, int> equal);
     [LibraryImport(Lib)] public static partial void* sb_js_go_struct_exotic();
     [LibraryImport(Lib)] public static partial void* sb_js_go_object_exotic();
     [LibraryImport(Lib)] public static partial void* sb_js_go_prototype_finalizer();

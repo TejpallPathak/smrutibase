@@ -11,51 +11,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ordinaryRequests, values } from '../lib/js-values.mjs';
+import { hookNames, moreValues, ordinaryRequests, values } from '../lib/js-values.mjs';
 import { startOAuth2 } from '../lib/oauth2.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
 const GO_MAPS = /^(hidden|fieldsData|.*\.(headers|meta|clients)) /;
-
-const hookNames = `onBackupCreate onBatchRequest onBootstrap onServe onSettingsListRequest onSettingsReload onSettingsUpdateRequest
-  onCollectionAfterCreateError onCollectionAfterCreateSuccess onCollectionAfterDeleteError onCollectionAfterDeleteSuccess
-  onCollectionAfterUpdateError onCollectionAfterUpdateSuccess onCollectionCreate onCollectionCreateExecute onCollectionCreateRequest
-  onCollectionDelete onCollectionDeleteExecute onCollectionDeleteRequest onCollectionUpdate onCollectionUpdateExecute
-  onCollectionUpdateRequest onCollectionValidate onCollectionViewRequest onCollectionsImportRequest onCollectionsListRequest
-  onFileDownloadRequest onFileTokenRequest onMailerRecordAuthAlertSend onMailerRecordEmailChangeSend onMailerRecordOTPSend
-  onMailerRecordPasswordResetSend onMailerRecordVerificationSend onMailerSend onModelAfterCreateError onModelAfterCreateSuccess
-  onModelAfterDeleteError onModelAfterDeleteSuccess onModelAfterUpdateError onModelAfterUpdateSuccess onModelCreate
-  onModelCreateExecute onModelDelete onModelDeleteExecute onModelUpdate onModelUpdateExecute onModelValidate onRealtimeConnectRequest
-  onRealtimeMessageSend onRealtimeSubscribeRequest onRecordAfterCreateError onRecordAfterCreateSuccess onRecordAfterDeleteError
-  onRecordAfterDeleteSuccess onRecordAfterUpdateError onRecordAfterUpdateSuccess onRecordAuthRefreshRequest onRecordAuthRequest
-  onRecordAuthWithOAuth2Request onRecordAuthWithOTPRequest onRecordAuthWithPasswordRequest onRecordConfirmEmailChangeRequest
-  onRecordConfirmPasswordResetRequest onRecordConfirmVerificationRequest onRecordCreate onRecordCreateExecute onRecordCreateRequest
-  onRecordDelete onRecordDeleteExecute onRecordDeleteRequest onRecordEnrich onRecordRequestEmailChangeRequest onRecordRequestOTPRequest
-  onRecordRequestPasswordResetRequest onRecordRequestVerificationRequest onRecordUpdate onRecordUpdateExecute onRecordUpdateRequest
-  onRecordValidate onRecordViewRequest onRecordsListRequest`.split(/\s+/);
-
-// Values beyond the shared list.
-const more = String.raw`
-  ["core.BaseApp in a transaction", () => { let keys; $app.runInTransaction((tx) => { keys = Object.fromEntries(Object.keys(tx).map((k) => [k, () => 0])) }); return keys }],
-  ["url.Userinfo", () => e.request.url.parse("http://a:b@example.test/").user], ["sql.Result", () => $app.db().newQuery("UPDATE posts SET title = title").execute()],
-  ["dbx.HashExp", () => $dbx.hashExp({ a: 1 })], ["dbx.Exp", () => $dbx.exp("a = {:a}", { a: 1 })], ["dbx.In", () => $dbx.in("a", 1, 2)], ["dbx.NotExp", () => $dbx.not($dbx.exp("1=1"))],
-  ["dbx.AndOrExp", () => $dbx.and($dbx.exp("1=1"))], ["dbx.ExistsExp", () => $dbx.exists($dbx.exp("1=1"))], ["dbx.BetweenExp", () => $dbx.between("a", 1, 2)], ["dbx.OrLike", () => $dbx.orLike("a", "b")],
-  ["DynamicModel", () => new DynamicModel({ b: "", a: 0 })], ["arrayOf", () => arrayOf(new DynamicModel({ a: 0 }))], ["nullString", () => nullString()],
-  ["reflect.Type", () => { const r = $app.db().newQuery("SELECT 1 AS a").rows(), t = r.columnTypes()[0].scanType(); r.close(); return t }],
-  ["context.timeout", () => { const c = new TimeoutContext(60); c.cancel(); return c }],
-  ["core.OAuth2ProviderConfig", () => users.oauth2.providers[0]], ["core.ExternalAuth", () => $app.findAllExternalAuthsByCollection(users)[0]],
-  ["core.MFA", () => { const m = new Record($app.findCollectionByNameOrId("_mfas")); m.set("collectionRef", users.id); m.set("recordRef", e.auth.id); m.set("method", "x"); $app.save(m); return $app.findMFAById(m.id) }],
-  ["types.JSONMap", () => rec.expand()], ["raw options", () => rec.collection().rawOptions], ["uploaded file", () => e.findUploadedFiles("doc")[0]],
-  ["hidden", () => { const r = $app.findFirstRecordByFilter("posts", "title = 'one'"); r.hide("title"); return r.publicExport() }], ["fieldsData", () => rec.fieldsData()],
-  ["GoError", () => { try { $app.findRecordById("posts", "none") } catch (err) { return err } }], ["GoError value", () => { try { $app.findRecordById("posts", "none") } catch (err) { return err.value } }],
-  ["validation errors", () => { const r = new Record(users); r.set("email", "bad"); try { $app.save(r) } catch (err) { return err.value } }],
-  ["validation error of a field", () => { const r = new Record(users); r.set("email", "bad"); try { $app.save(r) } catch (err) { return err.value.email } }],
-  ["ApiError thrown", () => { try { throw new BadRequestError("x", { a: new ValidationError("c", "m") }) } catch (err) { return err } }],
-  ["ForbiddenError", () => new ForbiddenError("x")], ["e.error", () => e.error(400, "x", null)], ["Record of a new collection", () => new Record(new Collection({ name: "x" }))],
-  ["Collection", () => new Collection({ name: "x" })], ["Collection view", () => new Collection({ name: "x", type: "view" })], ["Record", () => new Record()], ["empty DateTime", () => new DateTime()], ["RequestInfo", () => new RequestInfo({ query: { a: "b" } })],
-  ["RequestInfo of a request", () => e.requestInfo()], ["GeoPoint field value", () => rec.get("point")], ["autodate value", () => users.created], ["cookie of the request", () => e.request.cookies()],
-`;
 
 // t(label, fn): one line, what fn gives or throws.
 const behaviour = String.raw`
@@ -144,7 +105,7 @@ const hooks = `
 routerAdd("POST", "/values", (e) => {
   const users = $app.findCollectionByNameOrId("users"), rec = $app.findFirstRecordByFilter("posts", "title = 'one'")
   const fsys = () => $app.newFilesystem(), { collect } = require(__hooks + "/keys.js")
-  const all = [${values}, ${more}, ...Object.entries({ $apis, $dbx, $filesystem, $filepath, $http, $mails, $os, $security }).map(([k, v]) => [k, () => v])]
+  const all = [${values}, ${moreValues}, ...Object.entries({ $apis, $dbx, $filesystem, $filepath, $http, $mails, $os, $security }).map(([k, v]) => [k, () => v])]
   const item = all[Number(e.request.url.query().get("i"))]
   if (!item) return e.json(200, null)
   if (e.request.url.query().get("name")) return e.json(200, item[0])

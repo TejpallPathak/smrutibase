@@ -21,6 +21,17 @@ export function exePath(kind) {
   throw new Error(`unknown server kind ${kind}`);
 }
 
+/**
+ * The program of a C# project on the library (tests/hooks/host, for example), built first. TEST_HOSTS names a folder that
+ * holds ready ones, as <name>/<name>.exe: tools/coverage.mjs runs the suites on builds that count what they reach.
+ */
+export function hostProgram(project, name) {
+  if (process.env.TEST_HOSTS) return join(process.env.TEST_HOSTS, name, name + ext);
+  const build = spawnSync('dotnet', ['build', join(root, project), '-c', 'Release', '-v', 'q', '-nologo'], { encoding: 'utf8' });
+  if (build.status !== 0) throw new Error(`building ${project} failed:\n${build.stdout}${build.stderr}`);
+  return join(root, project, 'bin', 'Release', 'net11.0', name + ext);
+}
+
 export const label = (kind) => (kind === 'pb' ? 'PocketBase' : '.NET (SmrutiBase)');
 
 /**

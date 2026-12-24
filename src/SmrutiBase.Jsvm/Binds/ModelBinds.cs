@@ -381,9 +381,10 @@ internal static class ModelBinds
     static int Level(JsCall c) => (int)Math.Clamp(c.Int(1), int.MinValue, int.MaxValue);
 
     /// <summary>The logger's slog.Handler (PocketBase's logger.BatchHandler).</summary>
-    internal sealed class LogHandlerView(AppLogger logger)
+    internal sealed class LogHandlerView(AppLogger logger) : IGoPart
     {
         public AppLogger Logger { get; } = logger;
+        object IGoPart.Whole => Logger;
     }
 
     static readonly JsClass<LogHandlerView> LogHandlerClass = new JsClass<LogHandlerView>("BatchHandler")

@@ -17,13 +17,16 @@ namespace SmrutiBase.Jsvm.Binds;
 internal static class HttpBinds
 {
     /// <summary>The request of a route or middleware; a copy made by withContext or clone has its own context and headers.</summary>
-    internal sealed class HttpRequestView(RequestEvent e)
+    internal sealed class HttpRequestView(RequestEvent e) : IGoPart
     {
         public RequestEvent Event { get; } = e;
         public HttpRequest Request => Event.Request;
         public GoContext Context { get; init; } = GoContext.Background;
         public HeaderView? Headers { get; init; }
         public GoHttp.NetUrl? Url { get; init; }
+
+        // the event's own request, or a copy with a context or headers of its own
+        object IGoPart.Whole => Headers is null && Url is null && ReferenceEquals(Context, GoContext.Background) ? Event : this;
     }
 
     static readonly object UrlKey = new();
@@ -57,9 +60,10 @@ internal static class HttpBinds
         public bool Hidden(string key) => request && string.Equals(key, "Host", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal sealed class ResponseView(RequestEvent e)
+    internal sealed class ResponseView(RequestEvent e) : IGoPart
     {
         public RequestEvent Event { get; } = e;
+        object IGoPart.Whole => Event;
     }
 
     internal static readonly JsClass<HttpRequestView> RequestClass = new JsClass<HttpRequestView>("Request")

@@ -45,6 +45,7 @@ internal static class GoStructs
     {
         var c = Struct<T>(type);
         c.BaseProto = "Number";
+        c.Same = (a, b) => number((T)a) == number((T)b);
         c.Method("valueOf", 0, (call, self) => JSValue.Number(number(self)));
         c.Method("toJSON", 1, (call, self) => JSValue.Number(number(self)));
         c.Method("toString", 0, (call, self) => call.Vm.NewString(stringer is null ? GoFloatText(number(self)) : stringer(self)));
@@ -56,6 +57,7 @@ internal static class GoStructs
     {
         var c = Struct<T>(type);
         c.BaseProto = "String";
+        c.Same = (a, b) => text((T)a) == text((T)b);
         c.Method("valueOf", 0, (call, self) => call.Vm.NewString(text(self)));
         c.Method("toJSON", 1, (call, self) => call.Vm.NewString(text(self)));
         c.Method("toString", 0, (call, self) => call.Vm.NewString(text(self)));

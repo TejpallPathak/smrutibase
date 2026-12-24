@@ -24,6 +24,8 @@ internal sealed class JsRuntime : IDisposable
     readonly Dictionary<string, object> _items = new(StringComparer.Ordinal);
     bool _disposed;
 
+    static JsRuntime() => JsVm.SameHost = JsClass.SameValue;
+
     public JsRuntime(JsVmOptions? options = null)
     {
         Vm = new JsVm(options) { Tag = this };

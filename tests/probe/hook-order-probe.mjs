@@ -5,12 +5,11 @@
 // Prints one block per API call with the hooks it fired, so `pb` and `sb` outputs can be diffed.
 // Request logs (`_logs`) are left out: PocketBase saves them as models too, in the background.
 // Usage: node tests/probe/hook-order-probe.mjs [pb|sb]
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
-import { root, startServer } from '../lib/servers.mjs';
+import { hostProgram, startServer } from '../lib/servers.mjs';
 import { startSmtp } from '../lib/smtp.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -39,9 +38,7 @@ if (kind === 'pb') {
   writeFileSync(join(hooksDir, 'order.pb.js'), lines.join('\n') + '\n');
   extraArgs.push(`--hooksDir=${hooksDir}`);
 } else {
-  const build = spawnSync('dotnet', ['build', join(root, 'tests', 'hookorder'), '-c', 'Release', '-v', 'q', '-nologo'], { encoding: 'utf8' });
-  if (build.status !== 0) throw new Error(`building tests/hookorder failed:\n${build.stdout}${build.stderr}`);
-  process.env.SMRUTIBASE_EXE = join(root, 'tests', 'hookorder', 'bin', 'Release', 'net11.0', 'hookorder' + (process.platform === 'win32' ? '.exe' : ''));
+  process.env.SMRUTIBASE_EXE = hostProgram('tests/hookorder', 'hookorder');
 }
 
 const srv = await startServer(kind, { extraArgs });

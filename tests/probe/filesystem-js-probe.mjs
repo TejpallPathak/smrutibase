@@ -11,8 +11,7 @@
 // paths stay in it. Masked: the work folder (<W>), the random parts of file names, a writer's temporary name and the
 // eTag's time.
 //
-// Known differences: "formdata identity" (goja gives back the same object for a file read from a FormData; SmrutiBase
-// makes a new one) and "bytes field element" (a Go []byte is an array that goes back to Go as the []byte, but a struct's
+// Known difference: "bytes field element" (a Go []byte is an array that goes back to Go as the []byte, but a struct's
 // []byte field read by a script is a copy, so changing one element doesn't change the field; assigning it does). Left
 // out for later (TASKS): a time value's methods, onDelete()/onNewWriter() hook objects, and the descriptors of a Go
 // struct object's fields (accessors here, data properties in goja).

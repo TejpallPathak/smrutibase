@@ -174,10 +174,11 @@ internal static class LiveViews
 }
 
 /// <summary>A list a script changes in place; exported, it is a copy of its items, as a JavaScript array is.</summary>
-internal sealed class SliceField(IList items) : IGoValueView
+internal sealed class SliceField(IList items) : IGoValueView, IGoPart
 {
     public IList Items { get; } = items;
     public object GoValue => Items.Cast<object?>().ToList();
+    object IGoPart.Whole => Items;
 }
 
 /// <summary>

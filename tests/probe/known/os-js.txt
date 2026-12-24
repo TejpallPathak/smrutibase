@@ -1,2 +1,0 @@
-- go value identity: object array [true,true,true,true]
-+ go value identity: object array [true,false,false,true]

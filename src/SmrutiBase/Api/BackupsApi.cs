@@ -103,6 +103,7 @@ internal static class BackupsApi
             var rawName = HeaderUtilities.RemoveQuotes(cd.FileNameStar.HasValue ? cd.FileNameStar : cd.FileName).Value ?? "";
             var fileName = rawName.Length == 0 ? "" : GoFilepath.Base(rawName);
             if (fileName.Length == 0) continue;
+            GoQuotedPrintable.Decode(section);
             await s.Backups.SaveUploadAsync(section.Body, fileName, ctx.RequestAborted);
             RequestEvent.WriteStatus(ctx, 204);
             return;

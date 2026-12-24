@@ -11,7 +11,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { exePath, freePort, root } from '../lib/servers.mjs';
+import { exePath, freePort, hostProgram, root } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
 const win = process.platform === 'win32';
@@ -19,11 +19,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const line = (label, value) => console.log(`${label}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
 
 let exe = exePath(kind);
-if (kind === 'sb') {
-  const build = spawnSync('dotnet', ['build', join(root, 'tests', 'hooks', 'host'), '-c', 'Release', '-v', 'q', '-nologo'], { encoding: 'utf8' });
-  if (build.status !== 0) throw new Error(`building tests/hooks/host failed:\n${build.stdout}${build.stderr}`);
-  exe = join(root, 'tests', 'hooks', 'host', 'bin', 'Release', 'net11.0', 'hookshost' + (win ? '.exe' : ''));
-}
+if (kind === 'sb') exe = hostProgram('tests/hooks/host', 'hookshost');
 const hooksArgs = kind === 'pb' ? [`--hooksDir=${join(root, 'tests', 'hooks', 'pb_hooks')}`] : [];
 const dataDir = mkdtempSync(join(tmpdir(), `${kind}-terminate-`));
 const file = join(tmpdir(), `terminate-probe-${kind}-${process.pid}.txt`);
