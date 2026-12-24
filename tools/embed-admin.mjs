@@ -10,7 +10,7 @@ const src = join(root, 'src', 'admin-ui', 'dist');
 const out = join(root, 'src', 'SmrutiBase', 'AdminUi');
 const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
 
-rmSync(out, { recursive: true, force: true });
+rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 let raw = 0, packed = 0, count = 0;
 for (const file of walk(src)) {
   const rel = relative(src, file);

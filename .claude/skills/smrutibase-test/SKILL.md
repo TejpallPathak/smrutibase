@@ -43,6 +43,8 @@ If a feature adds compat steps, the expected counts change. Update them in `CLAU
 - Run the probe by hand to see the whole output: `node tests/probe/<name>-probe.mjs pb` and `... sb`.
 - PocketBase itself is random in places (Go's map order, goroutines that log). Sort or mask that in the probe, on both sides the same. Don't run the suite again and hope.
 - `known/<name>.txt` holds the exact lines of the known differences. `--accept` rewrites it: use it only for a difference somebody decided on, read its diff, and write the reason in `expected.mjs`. A known difference that is gone fails too, so the file never holds old lines.
+- A probe that passes on Windows has not passed on Linux: paths, error texts, folders without permissions, a server that answers before it has restarted. Pull request CI is the first place where it runs there. Read each line with Go's source for that system (`file_unix.go`, not `file_windows.go`) and correct the product; only then think of a known difference.
+- A value that depends on the clock: ask again when the second changed meanwhile (`security-probe.mjs`), or wait for the thing itself instead of a fixed time (`backups-probe.mjs`).
 - A difference that exists on one system only: take `artifacts/probes/known/` from the failed CI job and add the file as `known/<name>.<windows|linux|macos>.txt`, after the same reading.
 
 ## Reading a compat failure

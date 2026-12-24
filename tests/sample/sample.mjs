@@ -54,9 +54,9 @@ if (!noBuild) {
   console.log(`packed ${nupkg}${staticSqlite ? ` with the static SQLite libraries in ${staticSqlite}` : ''}`);
 
   // A package version is cached once per folder; this folder's copy of SmrutiBase goes, so the new one is used.
-  rmSync(join(cacheDir, 'smrutibase'), { recursive: true, force: true });
+  rmSync(join(cacheDir, 'smrutibase'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   mkdirSync(cacheDir, { recursive: true });
-  rmSync(outDir, { recursive: true, force: true });
+  rmSync(outDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   const started = performance.now();
   const publishArgs = ['publish', '-c', 'Release', '-r', rid, '--packages', cacheDir, '-o', outDir, '-nologo'];
   if (jit) publishArgs.push('-p:PublishAot=false', '--self-contained');

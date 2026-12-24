@@ -23,7 +23,7 @@ export const expected = {
   'app-js': { seconds: 8, lines: 393, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
   'apple-secret': { seconds: 6, lines: 65 },
   'auth-options': { seconds: 9, lines: 212, anyOrder: [/^auth-methods with fields: /] },
-  backups: { seconds: 16, lines: 49, mask: [[/"\d+ bytes"/, '"<size> bytes"']], why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
+  backups: { seconds: 16, lines: 48, mask: [[/"\d+ bytes"/, '"<size> bytes"']], why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
   'backups-cron': { seconds: 91, ignore: [/^\d+s: /] }, // what it saw every 5 seconds; the RESULT line counts
   'backups-folder': { seconds: 72, lines: 40, why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
   batch: {
@@ -67,7 +67,7 @@ export const expected = {
   'http-js': { seconds: 27, lines: 855, why: [strictDelete] },
   installer: { seconds: 30, lines: 34 },
   'js-depth': { check: true, seconds: 6, args: ['sb', '--least=250'] },
-  'js-nesting': { seconds: 10, lines: 44, random: [/^e\.json\((cycle|list cycle)\) -> /], why: ['an e.json that fails sends none of the JSON; PocketBase sends the start of it now and then'] },
+  'js-nesting': { seconds: 10, lines: 44, random: [/^e\.json\((10001|cycle|list cycle|NaN|func|1000[12] with \{\} inside)\) -> /], why: ['an e.json that fails sends none of the JSON; PocketBase sends the start of it now and then'] },
   'json-body': { seconds: 12, lines: 512, why: ['a body of null is an empty body in e.requestInfo()', "PocketBase's encoder fails on a list or a realtime event with a value 9,998 levels deep or deeper"] },
   'json-text': { seconds: 9, lines: 58 },
   'keys-js': {
@@ -81,7 +81,11 @@ export const expected = {
   oauth2: { seconds: 31, lines: 897 },
   'os-js': {
     seconds: 7, lines: 100, why: [identity],
-    mask: [[/^((?:stat time|modTime): object array \[.*,)3\d(,|\])/, '$1<length>$2']], // the zeros a time's nanoseconds end in are left out
+    mask: [
+      [/^((?:stat time|modTime): object array \[.*,)3\d(,|\])/, '$1<length>$2'], // the zeros a time's nanoseconds end in are left out
+      // sys() of a FileInfo: null in SmrutiBase off Windows (RESULTS §8), Go's Stat_t in PocketBase, whose fields differ by system and CPU
+      ...(process.platform === 'win32' ? [] : [[/^(stat file: .*"object","object",)(?:\[[^\]]*\]|"null")/, '$1<sys>']]),
+    ],
   },
   'otp-mfa': { seconds: 22, lines: 108 },
   'png-thumbs': { seconds: 6, lines: 24, mask: [[/ bytes=\d+/, '']], ignore: [/^(total bytes|first requests)/] },

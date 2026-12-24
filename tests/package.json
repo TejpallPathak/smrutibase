@@ -9,6 +9,7 @@
   "dependencies": {
     "eventsource": "5.1.7",
     "playwright-core": "1.66.1",
-    "pocketbase": "0.29.0"
+    "pocketbase": "0.29.0",
+    "typescript": "6.0.3"
   }
 }

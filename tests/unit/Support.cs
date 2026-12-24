@@ -13,7 +13,22 @@ sealed class TempDir : IDisposable
 {
     public string Path { get; } = Directory.CreateTempSubdirectory("sb-unit-").FullName;
     public string File(string name) => System.IO.Path.Combine(Path, name);
-    public void Dispose() => Directory.Delete(Path, recursive: true);
+
+    public void Dispose()
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                Directory.Delete(Path, recursive: true);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < 20)
+            {
+                Thread.Sleep(50); // Windows: a virus scanner or the indexer has a file open for a moment
+            }
+        }
+    }
 }
 
 /// <summary>The tests that measure time: they run one after another, with nothing beside them.</summary>

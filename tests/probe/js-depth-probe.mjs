@@ -46,6 +46,6 @@ for (const kind of kinds.length ? kinds : ['pb', 'sb']) {
     if (kind === 'sb' && !(lowest >= least)) { console.log(`FAIL a hook recurses ${lowest} levels, at least ${least} are expected`); process.exitCode = 1; }
   } finally {
     await server.stop();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }

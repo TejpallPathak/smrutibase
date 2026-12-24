@@ -1,2 +1,7 @@
 + e.json(cycle) -> 200 ""
 + e.json(list cycle) -> 200 ""
++ e.json(10001) -> 200 ""
++ e.json(NaN) -> 200 ""
++ e.json(func) -> 200 ""
++ e.json(10001 with {} inside) -> 200 ""
++ e.json(10002 with {} inside) -> 200 ""

@@ -77,18 +77,19 @@ try {
   await show('restore missing', () => su.backups.restore('nope.zip'));
   await su.collection('users').create({ email: 'after-backup@example.com', password: 'probe12345', passwordConfirm: 'probe12345' });
   await show('restore ok', async () => { await su.backups.restore('zz_backup-1.zip'); return 'accepted'; });
-  const t0 = Date.now();
+  // PocketBase restores and restarts after it has answered, so wait for the record made after the backup to go (up to 8 s:
+  // PocketBase on Windows never gets there).
+  const afterBackup = async () => (await su.collection('users').getList(1, 10, { filter: "email = 'after-backup@example.com'" })).totalItems;
   let healthy = false;
-  for (let i = 0; i < 100; i++) {
+  for (const t0 = Date.now(); Date.now() - t0 < 8000;) {
     await sleep(200);
-    try { const r = await fetch(srv.url + '/api/health'); if (r.ok) { healthy = true; if (Date.now() - t0 > 400) break; } } catch { healthy = false; }
+    try { healthy = (await fetch(srv.url + '/api/health')).ok; if (await afterBackup() === 0) break; } catch { healthy = false; }
   }
   console.log(`after restore: healthy=${healthy}`);
   await show('after restore: old token still works', async () => (await su.backups.getFullList()).map((b) => b.key));
-  await show('after restore: user created after the backup is gone', async () => (await su.collection('users').getList(1, 10, { filter: "email = 'after-backup@example.com'" })).totalItems);
+  await show('after restore: users created after the backup', afterBackup);
   console.log(`process exited: ${srv.proc.exitCode}`);
-  await sleep(8000);
-  await show('8 s later: user created after the backup is gone', async () => (await su.collection('users').getList(1, 10, { filter: "email = 'after-backup@example.com'" })).totalItems);
+  await sleep(4000); // the logs are stored within 3 s
   await show('error logs after restore', async () => (await su.logs.getList(1, 5, { filter: 'level > 0 && data.type != "request"', sort: '-created' })).items.map((i) => i.message + ' ' + JSON.stringify(i.data)));
   console.log(`server output after restore: ${JSON.stringify(srv.log().split(/\r?\n/).filter((l) => /restor|restart|error/i.test(l)).slice(-6))}`);
 } finally {

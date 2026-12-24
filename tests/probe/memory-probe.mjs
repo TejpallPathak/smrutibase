@@ -160,7 +160,7 @@ try {
     console.log(`${bad ? 'FAIL' : 'ok  '} ${name}: ${client.requests} requests, ${m.map((x) => x.toFixed(0)).join(', ')} MB after each round, ${grew.toFixed(1)} MB more at the end than at the start`);
   }
 } finally {
-  for (const one of all) { await one.srv.stop(); rmSync(one.dir, { recursive: true, force: true }); }
+  for (const one of all) { await one.srv.stop(); rmSync(one.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 }
 console.log(failed ? `memory: ${failed} of ${all.length} servers still grow (at most ${most} MB is expected)` : `memory: levels off for all ${all.length} kinds of work`);
 process.exit(failed ? 1 : 0);

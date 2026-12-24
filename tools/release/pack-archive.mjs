@@ -58,7 +58,7 @@ if (!rid.startsWith('osx-') && libraries.length) throw new Error(`pack-archive: 
 
 const folder = `smrutibase-${version}-${rid}`;
 const stage = join(out, '.stage', folder);
-rmSync(join(out, '.stage'), { recursive: true, force: true });
+rmSync(join(out, '.stage'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 mkdirSync(stage, { recursive: true });
 for (const f of [program, ...libraries]) copyFileSync(join(from, f), join(stage, f));
 if (!windows) chmodSync(join(stage, program), 0o755);
@@ -119,7 +119,7 @@ const tar = (args) => {
 if (windows) tar(['-a', '-c', '-f', archive, folder]);
 else if (process.platform === 'darwin') tar(['--uid', '0', '--gid', '0', '-czf', archive, folder]);
 else tar(['--owner=0', '--group=0', '--numeric-owner', '-czf', archive, folder]);
-rmSync(join(out, '.stage'), { recursive: true, force: true });
+rmSync(join(out, '.stage'), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 
 const sha = createHash('sha256').update(readFileSync(archive)).digest('hex');
 console.log(`${archive}  ${statSync(archive).size} bytes  sha256 ${sha}`);

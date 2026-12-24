@@ -257,6 +257,35 @@ internal sealed class GoZoneInfo
         return null;
     }
 
+    /// <summary>The name Go gives the machine's zone (initLocal): "Local" on Windows; elsewhere TZ decides.</summary>
+    internal static string LocalName()
+    {
+        if (OperatingSystem.IsWindows()) return "Local";
+        return LocalName(Environment.GetEnvironmentVariable("TZ"), IsZoneFile, static name => Load(name) is not null);
+
+        static bool IsZoneFile(string path)
+        {
+            try
+            {
+                return FromFolder("", path[1..]) is { } data && Parse(data) is not null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>initLocal's choice: no TZ is /etc/localtime ("Local"), a path or a zone's name gives its own, and anything that can't be read is UTC.</summary>
+    internal static string LocalName(string? tz, Func<string, bool> isZoneFile, Func<string, bool> isZone)
+    {
+        const string system = "/etc/localtime";
+        if (tz is null) return isZoneFile(system) ? "Local" : "UTC";
+        if (tz.StartsWith(':')) tz = tz[1..];
+        if (tz.StartsWith('/')) return !isZoneFile(tz) ? "UTC" : tz == system ? "Local" : tz;
+        return tz.Length > 0 && tz != "UTC" && isZone(tz) ? tz : "UTC";
+    }
+
     static byte[]? FromFolder(string dir, string name)
     {
         var file = new FileInfo(dir + "/" + name);

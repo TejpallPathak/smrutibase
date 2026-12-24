@@ -23,6 +23,7 @@ public class DocumentTests
     public void Scripts_and_tests_it_names_exist(string document)
     {
         var missing = Regex.Matches(Read(document), @"(?<![\w./-])(?:tests|tools|samples)/[\w./-]+\.(?:mjs|sh|cmd|csproj)\b").Select(m => m.Value)
+            .Where(f => !f.Contains("/node_modules/")) // installed by npm, not part of the repository
             .Distinct().Where(f => !File.Exists(Path.Combine(VersionTests.Root, f)));
         Assert.Empty(missing);
     }

@@ -189,5 +189,5 @@ try {
   for (const line of tree().filter((l) => l.startsWith('custom/') || l.startsWith('extra'))) console.log(`  ${line}`);
 } finally {
   await srv.stop();
-  rmSync(hooksDir, { recursive: true, force: true });
+  rmSync(hooksDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

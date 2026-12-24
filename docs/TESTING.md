@@ -41,8 +41,9 @@ To test a different SmrutiBase binary, set `SMRUTIBASE_EXE=<path to smrutibase>`
 1. **A change comes with a test** that fails without it. `tools/test-guard.mjs` refuses a change of the server, the admin UI or the engine's glue when nothing in `tests/` changed. When no test is possible, the pull request says why, on a line of its own: `No test needed: <reason>`.
 2. **Every test passes before the push:** `node tools/check.mjs --pr` ends with "Ready for a pull request".
 3. **The same tests run again on GitHub** for the pull request (`.github/workflows/ci.yml`), and once more on `main` after the merge. The job "Tests passed" is the one verdict. Nothing is merged while it is red.
-4. **A failing test is never skipped, loosened or listed as a known difference to make it pass.** A known difference is one somebody decided on, with its reason written beside it.
-5. **A flaky test is a bug.** Fix what is random in it (sort it, mask it, wait for it); don't run it again until it passes.
+4. **What passes here reaches GitHub:** `tools/test-guard.mjs` also refuses a source file that git ignores, and `check.mjs --pr` builds every C# project and runs the unit tests once more in a copy with only the files git would send. What is only on your machine fails there, before CI does.
+5. **A failing test is never skipped, loosened or listed as a known difference to make it pass.** A known difference is one somebody decided on, with its reason written beside it.
+6. **A flaky test is a bug.** Fix what is random in it (sort it, mask it, wait for it); don't run it again until it passes.
 
 This holds for the maintainer, for agents, and for every contributor.
 
@@ -174,11 +175,12 @@ To see that a new test catches the change, run it once against a build without i
   - **File types** (`MimeTypes/`): the 278 cases of the Go library's own test table.
   - **JSON** (`Json/`): values nested 10,000 levels deep, as Go allows, read and written on a thread with a very small stack; how Go sorts, merges and formats values; what parsing one text may cost.
   - **Rate limits** (`Api/`): the window of each client, the clean-up, addresses and subnets.
+  - **Files, name lookups and time zones** (`Files/`): Go's `os.Rename`, `RemoveAll`, `Truncate` and `OpenRoot` with the error texts of each system, what Go's resolver reads from `/etc/resolv.conf`, and what `TZ` makes of the local zone.
   - **The database layer** (`Database/`): writes that share a transaction, also with a full disk; the read connections and their limit; the request log's queue.
   - **The repository** (`Repository/`): one version number everywhere; the scripts that documents and skills name exist, their links work, and the test skill expects the same results as `CLAUDE.md`.
 - **Run:** `dotnet test --project tests/unit -c Release` (one class: add `--filter-class "*PickerTests"`)
 - **Pass:** `failed: 0`.
-- **Last result:** 209 tests on Windows x64 (2026-12-24).
+- **Last result:** 254 tests on Windows x64 (2026-12-24).
 - On macOS the curve constants are checked against their published values only: Apple's crypto can't export a named curve ("Only named curves are supported on this platform").
 
 ### 4b. Custom routes and request hooks: `tests/hooks/`

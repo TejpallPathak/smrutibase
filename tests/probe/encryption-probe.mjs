@@ -148,5 +148,5 @@ try {
     }));
   }
 } finally {
-  for (let i = 0; i < 20; i++) { try { rmSync(work, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  for (let i = 0; i < 20; i++) { try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 }

@@ -43,7 +43,7 @@ try {
   }
 } finally {
   await srv.stop();
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 if (most && last - first > most) {
   console.log(`FAIL the memory grew by ${last - first} MB after the first round, at most ${most} MB is expected`);

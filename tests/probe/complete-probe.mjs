@@ -79,5 +79,5 @@ try {
   const r = spawnSync(exe, ['__complete', 'serve', '', `--dir=${join(work, 'data')}`], { encoding: 'utf8', cwd: work, timeout: 30_000 });
   console.log(`with --dir: exit ${r.status}, data folder made: ${(await import('node:fs')).existsSync(join(work, 'data'))}`);
 } finally {
-  rmSync(work, { recursive: true, force: true });
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

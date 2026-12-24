@@ -41,7 +41,7 @@ async function scenario(kind, { exe = exePath(kind), js = kind === 'pb' } = {}) 
 
   // The migrations folder holds the .js files of this step's cases; the C# host gets them in MIG_CASES.
   const setCases = (cases) => {
-    rmSync(migs, { recursive: true, force: true });
+    rmSync(migs, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     mkdirSync(migs);
     if (js) for (const c of cases) copyFileSync(join(root, 'tests', 'migrations', 'pb_migrations', `${CASES[c]}.js`), join(migs, `${CASES[c]}.js`));
   };
@@ -164,7 +164,7 @@ async function scenario(kind, { exe = exePath(kind), js = kind === 'pb' } = {}) 
     });
   } finally {
     for (let i = 0; i < 20; i++) {
-      try { rmSync(work, { recursive: true, force: true }); break; } catch { await sleep(100); }
+      try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; } catch { await sleep(100); }
     }
   }
   return results;
@@ -293,7 +293,7 @@ async function automigrate(kind) {
   } finally {
     await stop();
     for (let i = 0; i < 20; i++) {
-      try { rmSync(work, { recursive: true, force: true }); break; } catch { await sleep(100); }
+      try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; } catch { await sleep(100); }
     }
   }
   return results;

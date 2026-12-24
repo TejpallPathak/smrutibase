@@ -53,5 +53,5 @@ try {
   }
 } finally {
   await srv.stop();
-  rmSync(pub, { recursive: true, force: true });
+  rmSync(pub, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

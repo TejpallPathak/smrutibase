@@ -173,6 +173,6 @@ try {
   }
 } finally {
   await server.stop();
-  rmSync(hooks, { recursive: true, force: true });
+  rmSync(hooks, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 process.exit();

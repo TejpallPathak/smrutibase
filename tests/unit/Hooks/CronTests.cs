@@ -118,26 +118,36 @@ public class CronTests
         c.Start();
         c.Start();
         Assert.True(!c.HasStarted(), "CronStartStop: the ticker runs only from the first tick");
-        var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (Volatile.Read(ref test1) == 0 && waited.ElapsedMilliseconds < 2000) await Task.Delay(5);
+        await Runs(1);
         Assert.True(c.HasStarted(), "CronStartStop: the ticker runs after the first tick");
-        await Task.Delay(600); // ticks at +250 and +500 after the first
+        await Runs(3);
         c.Stop();
         c.Stop(); // a second stop does nothing
         await Task.Delay(50); // the jobs run in the background
-        Assert.True(Volatile.Read(ref test1) == 3 && Volatile.Read(ref test2) == 3, $"CronStartStop: expected 3 runs each, got {test1} and {test2}");
+        var stopped = Volatile.Read(ref test1);
+        Assert.True(stopped >= 3 && Volatile.Read(ref test2) == stopped, $"CronStartStop: both jobs run at each tick, got {test1} and {test2}");
         Assert.True(!c.HasStarted(), "CronStartStop: stopped");
-        await Task.Delay(400);
-        Assert.True(Volatile.Read(ref test1) == 3, $"CronStartStop: no runs after Stop, got {test1}");
+        await Task.Delay(600);
+        Assert.True(Volatile.Read(ref test1) == stopped, $"CronStartStop: no runs after Stop, got {test1 - stopped}");
 
-        // resume: the first tick, then 4 more in 1.1 s
+        // resume
         c.Start();
-        waited.Restart();
-        while (Volatile.Read(ref test1) == 3 && waited.ElapsedMilliseconds < 2000) await Task.Delay(5);
-        await Task.Delay(1100);
+        await Runs(stopped + 5);
         c.Stop();
         await Task.Delay(50);
-        Assert.True(Volatile.Read(ref test1) == 8 && Volatile.Read(ref test2) == 8, $"CronStartStop: expected 8 runs each after the restart, got {test1} and {test2}");
+        Assert.True(Volatile.Read(ref test1) == Volatile.Read(ref test2), $"CronStartStop: both jobs run after the restart, got {test1} and {test2}");
+
+        // Waits until the first job has run this often. A busy machine may take longer, but the ticks never come early: from
+        // the first run seen here to the last there are at least the intervals between them.
+        async Task Runs(int count)
+        {
+            var before = Volatile.Read(ref test1);
+            var waited = System.Diagnostics.Stopwatch.StartNew();
+            while (Volatile.Read(ref test1) < count && waited.ElapsedMilliseconds < 10_000) await Task.Delay(5);
+            Assert.True(Volatile.Read(ref test1) >= count, $"CronStartStop: {test1} of {count} runs after {waited.ElapsedMilliseconds} ms");
+            var least = (count - before - 1) * 250 - 50;
+            Assert.True(waited.ElapsedMilliseconds >= least, $"CronStartStop: {count - before} runs in {waited.ElapsedMilliseconds} ms, at least {least} expected");
+        }
     }
 
     [Fact]

@@ -17,7 +17,7 @@
 //
 // Known difference: "go value identity" (goja's === compares the Go values two wrappers hold, so m.perm() ===
 // m.perm() is true; QuickJS-ng compares the objects, so two calls give two different objects; TASKS B31).
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
@@ -214,6 +214,13 @@ try {
   }
 } finally {
   process.chdir(cwd);
-  rmSync(dir, { recursive: true, force: true });
-  rmSync(work, { recursive: true, force: true });
+  // the chmod cases leave a folder that can't be entered or emptied off Windows
+  const unlock = (path) => {
+    if (!lstatSync(path).isDirectory()) return;
+    chmodSync(path, 0o700);
+    for (const name of readdirSync(path)) unlock(join(path, name));
+  };
+  unlock(work);
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

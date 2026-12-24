@@ -241,7 +241,7 @@ try {
   await stop();
   rmSync(join(project, 'node_modules'), { force: true, recursive: false });
   for (let i = 0; i < 20 && existsSync(project); i++) {
-    try { rmSync(project, { recursive: true, force: true }); } catch { await new Promise((r) => setTimeout(r, 100)); }
+    try { rmSync(project, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { await new Promise((r) => setTimeout(r, 100)); }
   }
 }
 

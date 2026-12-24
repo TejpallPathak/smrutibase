@@ -55,5 +55,5 @@ try {
 } finally {
   agent.destroy();
   await server.stop();
-  rmSync(hooksDir, { recursive: true, force: true });
+  rmSync(hooksDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

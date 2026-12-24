@@ -447,7 +447,7 @@ function loadCase(kind, files, watch, { lowerCase = false, shortName = false, ra
     const stdout = randomOrder && !watch ? '<depends on the load order>' : sorted ? out.sort() : out;
     return { status: res.status, body: { stdout, stderr: stderr.split('\n').filter((l) => l !== '') } };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
@@ -472,7 +472,7 @@ async function watchCase(kind) {
     return { status: 200, body: { before, after, printed } };
   } finally {
     await server.stop();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

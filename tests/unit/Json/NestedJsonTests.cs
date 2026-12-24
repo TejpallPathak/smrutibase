@@ -4,7 +4,7 @@ using SmrutiBase.OAuth2;
 
 namespace SmrutiBase.Tests.JsonText;
 
-/// <summary>JSON may be nested 10,000 levels deep, as in Go. Each walk over it runs here on a thread with a 128 KB stack
+/// <summary>JSON may be nested 10,000 levels deep, as in Go. Each walk over it runs here on a thread with a 256 KB stack
 /// (a server's threads have 1.5 MB or more): one that called itself for each level would end the test run.</summary>
 public class NestedJsonTests
 {
@@ -17,9 +17,9 @@ public class NestedJsonTests
 
     static T OnSmallStack<T>(Func<T> work)
     {
-        T result = default!;
+        var result = work(); // once on an ordinary stack, so that little is left to compile on the small one
         Exception? error = null;
-        var thread = new Thread(() => { try { result = work(); } catch (Exception ex) { error = ex; } }, 128 * 1024);
+        var thread = new Thread(() => { try { result = work(); } catch (Exception ex) { error = ex; } }, 256 * 1024);
         thread.Start();
         thread.Join();
         return error is null ? result : throw new InvalidOperationException(error.Message, error);

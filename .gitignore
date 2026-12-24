@@ -45,8 +45,9 @@ pb_data/
 
 # ---- Downloaded third-party binaries (CI downloads and verifies them) ----
 tools/bin/
-pocketbase
-pocketbase.exe
+# at the root only: Windows ignores letter case, and tests/unit/PocketBase/ is source
+/pocketbase
+/pocketbase.exe
 *.zip
 *.tar.gz
 *.tar.xz

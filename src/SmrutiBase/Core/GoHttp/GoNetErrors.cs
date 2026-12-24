@@ -202,11 +202,16 @@ internal sealed class GoSyscallError(string syscall, string errnoText) : GoNetEr
     }
 }
 
-/// <summary>net.DNSError.</summary>
-internal sealed class GoDnsError(string err, string name, bool isTimeout, bool isTemporary, bool isNotFound)
-    : GoNetError("lookup " + name + ": " + err)
+/// <summary>net.DNSError. <paramref name="server"/> is the name server asked, which only Go's own resolver (Linux) knows.</summary>
+internal sealed class GoDnsError(string err, string name, string server, bool isTimeout, bool isTemporary, bool isNotFound)
+    : GoNetError("lookup " + name + (server.Length > 0 ? " on " + server : "") + ": " + err)
 {
-    public static GoDnsError NotFound(string name) => new("no such host", name, false, false, true);
+    /// <summary>errNoSuchHost for <paramref name="name"/>. A name that can't be one isn't asked anywhere, so it has no server.</summary>
+    public static GoDnsError NotFound(string name) => new("no such host", name, GoResolver.IsDomainName(name) ? GoResolver.Server() : "", false, false, true);
+
+    /// <summary>A server that couldn't answer: Go's resolver says "server misbehaving", the system's gives <paramref name="text"/>.</summary>
+    public static GoDnsError Temporary(string text, string name) =>
+        GoResolver.Server() is { Length: > 0 } server ? new("server misbehaving", name, server, false, true, false) : new(text, name, "", false, true, false);
 
     public override void WriteShape(StringBuilder sb)
     {
@@ -214,9 +219,79 @@ internal sealed class GoDnsError(string err, string name, bool isTimeout, bool i
         Quote(sb, err);
         sb.Append(",\"name\":");
         Quote(sb, name);
-        sb.Append(",\"server\":\"\",\"isTimeout\":").Append(isTimeout ? "true" : "false")
+        sb.Append(",\"server\":");
+        Quote(sb, server);
+        sb.Append(",\"isTimeout\":").Append(isTimeout ? "true" : "false")
             .Append(",\"isTemporary\":").Append(isTemporary ? "true" : "false")
             .Append(",\"isNotFound\":").Append(isNotFound ? "true" : "false").Append('}');
+    }
+}
+
+/// <summary>
+/// What Go's own resolver tells about itself in an error. PocketBase's Linux program has it built in and reads
+/// /etc/resolv.conf; on Windows and macOS Go asks the system, as .NET does everywhere.
+/// </summary>
+internal static class GoResolver
+{
+    /// <summary>The name server Go asks first ("127.0.0.53:53"), or "" where the system looks names up.</summary>
+    public static string Server()
+    {
+        if (!OperatingSystem.IsLinux()) return "";
+        try
+        {
+            return FirstServer(File.ReadAllText("/etc/resolv.conf"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return DefaultServer;
+        }
+    }
+
+    const string DefaultServer = "127.0.0.1:53";
+
+    /// <summary>dnsReadConfig's first server: the first nameserver line whose address is an IP address.</summary>
+    internal static string FirstServer(string resolvConf)
+    {
+        foreach (var line in resolvConf.Split('\n'))
+        {
+            if (line.StartsWith(';') || line.StartsWith('#')) continue;
+            var fields = line.Split([' ', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (fields is ["nameserver", var address, ..] && NetIp.TryParse(address, out _)) return GoHttpText.JoinHostPort(address, "53");
+        }
+        return DefaultServer;
+    }
+
+    /// <summary>isDomainName (dnsclient.go): labels of letters, digits, "-" and "_", not only digits.</summary>
+    internal static bool IsDomainName(string s)
+    {
+        if (s == ".") return true;
+        if (s.Length is 0 or > 254 || (s.Length == 254 && s[^1] != '.')) return false;
+        var last = '.';
+        var nonNumeric = false;
+        var part = 0;
+        foreach (var c in s)
+        {
+            if (char.IsAsciiLetter(c) || c == '_')
+            {
+                nonNumeric = true;
+                part++;
+            }
+            else if (char.IsAsciiDigit(c)) part++;
+            else if (c == '-')
+            {
+                if (last == '.') return false;
+                nonNumeric = true;
+                part++;
+            }
+            else if (c == '.')
+            {
+                if (last is '.' or '-' || part is 0 or > 63) return false;
+                part = 0;
+            }
+            else return false;
+            last = c;
+        }
+        return last != '-' && part <= 63 && nonNumeric;
     }
 }
 

@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { ordinaryRequests, values } from '../lib/js-values.mjs';
 import { exePath, root, startServer } from '../lib/servers.mjs';
 
-const ts = createRequire(join(root, 'src', 'admin-ui', 'package.json'))('typescript');
+const ts = createRequire(import.meta.url)('typescript');
 const own = process.argv.includes('--own');
 const writeTo = process.argv.find((a) => a.startsWith('--write='))?.slice(8);
 const work = mkdtempSync(join(tmpdir(), 'types-probe-'));
@@ -164,6 +164,6 @@ try {
   }
 } finally {
   for (let i = 0; i < 20; i++) {
-    try { rmSync(work, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
+    try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
   }
 }

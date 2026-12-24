@@ -1667,7 +1667,7 @@ async function scenario(kind) {
     return { kind, results: r, ms: Math.round(performance.now() - t0) };
   } finally {
     await server.stop();
-    rmSync(publicDir, { recursive: true, force: true });
+    rmSync(publicDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

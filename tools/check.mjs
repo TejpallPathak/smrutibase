@@ -9,7 +9,8 @@
 // with --no-build).
 // Each test starts its own throwaway servers on free 127.0.0.1 ports and stops them when it ends.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,7 +46,7 @@ const steps = [
   ['sqlite', `SQLite static library (${rid}), from the Windows pin`, () => (win ? run('node', ['tools/build-sqlite.mjs', `--rid=${rid}`]).code : 0)],
   ['publish', `Native AOT publish (${rid}), zero IL/AOT warnings`, () => {
     // Emptied first: a publish leaves files it no longer writes (an e_sqlite3.dll from a build without SQLite linked in).
-    rmSync(join(root, publishDir), { recursive: true, force: true });
+    rmSync(join(root, publishDir), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     const r = run('dotnet', ['publish', 'src/SmrutiBase.Server', '-c', 'Release', '-r', rid, '-o', publishDir], { capture: true });
     const warnings = r.out.match(/warning (IL|AOT)\d+/g) ?? [];
     if (warnings.length) console.error(`${warnings.length} trim/AOT warnings`);
@@ -72,7 +73,8 @@ const steps = [
 // (tools/test-guard.mjs; --reason="No test needed: ..." when none is possible), then every test. After the publish, every
 // C# project is built once, and the probes run beside the other suites. The two that publish with Native AOT (one by one:
 // they restore the same projects) and the browser tests come after the suites that build on the library, and last,
-// alone, the probes that measure time or memory.
+// alone, the probes that measure time or memory. The step clean-copy builds every C# project and runs the unit tests in a
+// folder with only the files git would send, as CI does: a file that is only on this machine fails there.
 // Each step's output is in artifacts/check/<step>.log.
 if ('pr' in args) {
   const logs = join(root, 'artifacts', 'check');
@@ -95,6 +97,18 @@ if ('pr' in args) {
     });
   });
   const node = (name, ...rest) => step(name, 'node', rest);
+  const cleanCopy = async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sb-clean-'));
+    const files = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 }).stdout.split('\0');
+    for (const f of files.filter((f) => f && existsSync(join(root, f)))) { // a deleted file is still listed until the commit
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      copyFileSync(join(root, f), join(dir, f));
+    }
+    const quiet = ['-c', 'Release', '-nodeReuse:false', '-p:UseSharedCompilation=false']; // no compiler stays and holds the folder
+    if (await step('clean-copy-build', 'dotnet', ['build', 'SmrutiBase.slnx', '-nologo', '-v', 'q', ...quiet], dir))
+      await step('clean-copy', 'dotnet', ['test', '--project', 'tests/unit', '-c', 'Release', '--no-build'], dir);
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  };
   await node('test-guard', 'tools/test-guard.mjs', `--reason=${args.reason ?? ''}`);
   if (!('no-build' in args)) {
     for (const name of ['pocketbase', 'admin-ui', 'quickjs', 'sqlite', 'publish']) {
@@ -116,7 +130,7 @@ if ('pr' in args) {
         step('frontends-build', 'node', ['build.mjs'], join(root, 'tests/frontends')).then((ready) => ready && step('frontends', 'node', ['run.mjs'], join(root, 'tests/frontends'))),
       ]);
     };
-    await Promise.all([suites(), node('probes', 'tests/probe/run.mjs', '--alone=no')]);
+    await Promise.all([suites(), node('probes', 'tests/probe/run.mjs', '--alone=no').then(cleanCopy)]);
     await node('probes-alone', 'tests/probe/run.mjs', '--alone=only');
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.name);

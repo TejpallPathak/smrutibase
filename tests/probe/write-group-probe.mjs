@@ -99,5 +99,5 @@ try {
 } finally {
   agent.destroy();
   await server.stop();
-  if (killedDir) for (let i = 0; i < 20; i++) { try { rmSync(killedDir, { recursive: true, force: true }); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  if (killedDir) for (let i = 0; i < 20; i++) { try { rmSync(killedDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 }
