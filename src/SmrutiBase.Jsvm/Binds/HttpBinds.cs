@@ -1,0 +1,282 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using SmrutiBase.Jsvm.QuickJs;
+using SmrutiBase.Jsvm.Runtime;
+
+namespace SmrutiBase.Jsvm.Binds;
+
+/// <summary>
+/// Go's <c>*http.Request</c>, <c>*url.URL</c>, <c>url.Values</c>, <c>http.Header</c> and <c>http.ResponseWriter</c> as a
+/// PocketBase route sees them through <c>e.request</c> and <c>e.response</c>, and PocketBase's <c>RequestInfo</c> (B9 phase
+/// 2 step 3). A server request's URL has only its path and query (Go fills no scheme or host for one), and its headers
+/// have no Host (Go moves it to <c>request.host</c>).
+/// </summary>
+internal static class HttpBinds
+{
+    /// <summary>The request of a route or middleware; a copy made by withContext or clone has its own context and headers.</summary>
+    internal sealed class HttpRequestView(RequestEvent e)
+    {
+        public RequestEvent Event { get; } = e;
+        public HttpRequest Request => Event.Request;
+        public GoContext Context { get; init; } = GoContext.Background;
+        public HeaderView? Headers { get; init; }
+        public GoHttp.NetUrl? Url { get; init; }
+    }
+
+    static readonly object UrlKey = new();
+
+    /// <summary>Go's Request.URL: parsed from the request line once, and the same (changeable) URL for every handler.</summary>
+    static GoHttp.NetUrl UrlOf(HttpRequestView r)
+    {
+        if (r.Url is not null) return r.Url;
+        var items = r.Request.HttpContext.Items;
+        if (items.TryGetValue(UrlKey, out var known) && known is GoHttp.NetUrl url) return url;
+        var target = GoHttp.GoStr.FromText(RawTarget(r.Request));
+        try
+        {
+            url = GoHttp.NetUrl.ParseRequestUri(target);
+        }
+        catch (GoHttp.GoNetError)
+        {
+            // Go's server refuses such a request line; Kestrel let it through
+            url = new GoHttp.NetUrl { Path = target };
+        }
+        items[UrlKey] = url;
+        return url;
+    }
+
+    /// <summary>Go's http.Header over a request's or response's headers.</summary>
+    internal sealed class HeaderView(IHeaderDictionary headers, bool request)
+    {
+        public IHeaderDictionary Headers { get; } = headers;
+
+        // Go moves a request's Host header to Request.Host.
+        public bool Hidden(string key) => request && string.Equals(key, "Host", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal sealed class ResponseView(RequestEvent e)
+    {
+        public RequestEvent Event { get; } = e;
+    }
+
+    internal static readonly JsClass<HttpRequestView> RequestClass = new JsClass<HttpRequestView>("Request")
+        .Value("method", r => r.Request.Method)
+        .Value("url", UrlOf)
+        .Value("proto", r => r.Request.Protocol)
+        .Value("protoMajor", r => (long)(r.Request.Protocol.StartsWith("HTTP/2", StringComparison.Ordinal) ? 2 : r.Request.Protocol.StartsWith("HTTP/3", StringComparison.Ordinal) ? 3 : 1))
+        .Value("protoMinor", r => (long)(r.Request.Protocol == "HTTP/1.1" ? 1 : 0))
+        .Value("header", r => r.Headers ?? new HeaderView(r.Request.Headers, request: true))
+        .Value("contentLength", r => r.Request.ContentLength ?? (r.Request.Headers.TransferEncoding.Count > 0 ? -1L : 0L))
+        .Value("host", r => r.Request.Host.Value ?? "")
+        .Value("remoteAddr", r => RemoteAddr(r.Request.HttpContext))
+        .Value("requestURI", r => RawTarget(r.Request))
+        .Value("pattern", r => "")
+        .Method("pathValue", 1, (c, r) => c.Vm.NewString(r.Event.PathValue(c.String(0))))
+        .Action("setPathValue", 2, (c, r) => r.Request.RouteValues[c.String(0)] = c.String(1))
+        .Method("userAgent", 0, (c, r) => c.Vm.NewString(First(r.Request.Headers.UserAgent)))
+        .Method("referer", 0, (c, r) => c.Vm.NewString(First(r.Request.Headers.Referer)))
+        .Property("body", (vm, r) => vm.ToJs(r.Event.GoBody()))
+        .Value("form", r => RequestBinds.FormOf(r.Event, post: false))
+        .Value("postForm", r => RequestBinds.FormOf(r.Event, post: true))
+        .Value("multipartForm", r => RequestBinds.MultipartOf(r.Event))
+        .Method("cookie", 1, (c, r) => RequestBinds.Cookie(c, r.Event))
+        .Method("cookies", 0, (c, r) => RequestBinds.Cookies(c, r.Event, named: false))
+        .Method("cookiesNamed", 1, (c, r) => RequestBinds.Cookies(c, r.Event, named: true))
+        .Action("addCookie", 1, (c, r) => RequestBinds.AddCookie(c, r.Event))
+        .Method("formValue", 1, (c, r) => RequestBinds.FormValue(c, r.Event, post: false))
+        .Method("postFormValue", 1, (c, r) => RequestBinds.FormValue(c, r.Event, post: true))
+        .Method("formFile", 1, (c, r) => RequestBinds.FormFile(c, r.Event))
+        .Action("parseForm", 0, (c, r) => RequestBinds.ParseFormOrThrow(r.Event))
+        .Action("parseMultipartForm", 1, (c, r) => RequestBinds.ParseMultipartFormOrThrow(r.Event))
+        .Method("basicAuth", 0, (c, r) => RequestBinds.BasicAuth(c, r.Event))
+        .Action("setBasicAuth", 2, (c, r) => RequestBinds.SetBasicAuth(c, r.Event))
+        .Method("protoAtLeast", 2, (c, r) => RequestBinds.ProtoAtLeast(c, r.Event))
+        // what net/http leaves empty on a server's request over plain HTTP
+        .Value("close", r => r.Request.Headers.Connection.Any(v => string.Equals(v, "close", StringComparison.OrdinalIgnoreCase)))
+        .Value("transferEncoding", r => r.Request.Headers.TransferEncoding.Select(x => (object?)x).ToList())
+        .Value("trailer", _ => new Dictionary<string, object?>())
+        .Value("tls", _ => null)
+        .Value("response", _ => null)
+        .Value("cancel", _ => null)
+        .Value("getBody", _ => null)
+        .Method("context", 0, (c, r) => c.Return(r.Context))
+        .Method("withContext", 1, (c, r) => c.Return(new HttpRequestView(r.Event) { Context = ContextArg(c), Headers = r.Headers, Url = r.Url }))
+        .Method("clone", 1, (c, r) => c.Return(new HttpRequestView(r.Event)
+        {
+            Context = ContextArg(c), Url = UrlOf(r).Clone(), Headers = Copy(r.Headers ?? new HeaderView(r.Request.Headers, request: true)),
+        }))
+        .UnsupportedMethods("multipartReader", "write", "writeProxy");
+
+    static GoContext ContextArg(JsCall c) => AppBinds.ContextOf(c.Any(0)) ?? throw new GoPanicException("nil context");
+
+    static HeaderView Copy(HeaderView h)
+    {
+        var copy = new HeaderDictionary();
+        foreach (var (key, value) in h.Headers)
+            if (!h.Hidden(key)) copy[key] = value;
+        return new HeaderView(copy, request: false);
+    }
+
+    static string Text(string goString) => GoHttp.GoStr.ToText(goString);
+
+    static string GoText(object? v) => GoHttp.GoStr.FromText(GoCast.ToString(v));
+
+    internal static readonly JsClass<GoHttp.NetUserinfo> UserinfoClass = new JsClass<GoHttp.NetUserinfo>("Userinfo")
+        .Method("username", 0, (c, u) => c.Vm.NewString(Text(u.Username)))
+        .Method("password", 0, (c, u) => c.Return(new List<object?> { Text(u.Password), u.PasswordSet }))
+        .Method("string", 0, (c, u) => c.Vm.NewString(u.ToString()))
+        .Stringer(u => u.ToString());
+
+    internal static readonly JsClass<GoHttp.NetUrl> UrlClass = new JsClass<GoHttp.NetUrl>("URL")
+        .Value("scheme", u => Text(u.Scheme), (u, v) => u.Scheme = GoText(v))
+        .Value("opaque", u => Text(u.Opaque), (u, v) => u.Opaque = GoText(v))
+        .Value("user", u => u.User, (u, v) => u.User = v as GoHttp.NetUserinfo)
+        .Value("host", u => Text(u.Host), (u, v) => u.Host = GoText(v))
+        .Value("path", u => Text(u.Path), (u, v) => u.Path = GoText(v))
+        .Value("rawPath", u => Text(u.RawPath), (u, v) => u.RawPath = GoText(v))
+        .Value("omitHost", u => u.OmitHost, (u, v) => u.OmitHost = GoCast.ToBool(v))
+        .Value("forceQuery", u => u.ForceQuery, (u, v) => u.ForceQuery = GoCast.ToBool(v))
+        .Value("rawQuery", u => Text(u.RawQuery), (u, v) => u.RawQuery = GoText(v))
+        .Value("fragment", u => Text(u.Fragment), (u, v) => u.Fragment = GoText(v))
+        .Value("rawFragment", u => Text(u.RawFragment), (u, v) => u.RawFragment = GoText(v))
+        .Method("query", 0, (c, u) => c.Return(GoUrlValues.ParseQuery(u.RawQuery, out _)))
+        .Method("string", 0, (c, u) => c.Vm.NewString(Text(u.ToString())))
+        .Method("escapedPath", 0, (c, u) => c.Vm.NewString(Text(u.EscapedPath())))
+        .Method("escapedFragment", 0, (c, u) => c.Vm.NewString(Text(u.EscapedFragment())))
+        .Method("hostname", 0, (c, u) => c.Vm.NewString(Text(u.Hostname())))
+        .Method("port", 0, (c, u) => c.Vm.NewString(Text(u.Port())))
+        .Method("isAbs", 0, (_, u) => JSValue.Bool(u.Scheme.Length > 0))
+        .Method("requestURI", 0, (c, u) => c.Vm.NewString(Text(u.RequestUri())))
+        // Go's Redacted: a password shown as xxxxx
+        .Method("redacted", 0, (c, u) =>
+        {
+            var shown = u.Clone();
+            if (u.User is { PasswordSet: true } user) shown.User = new GoHttp.NetUserinfo(user.Username, "xxxxx", true);
+            return c.Vm.NewString(Text(shown.ToString()));
+        })
+        .Method("clone", 0, (c, u) => c.Return(u.Clone()))
+        .Method("joinPath", 0, (c, u) => c.Return(u.JoinPath(c.Strings(0).Select(GoHttp.GoStr.FromText))))
+        .Method("parse", 1, (c, u) => c.Return(u.ParseRef(GoHttp.GoStr.FromText(c.String(0)))))
+        .Method("resolveReference", 1, (c, u) => c.Return(u.ResolveReference(c.Host<GoHttp.NetUrl>(0) ?? throw new GoPanicException(GoStructs.NilPanic))))
+        .Method("marshalBinary", 0, (c, u) => c.Vm.NewByteSlice(GoHttp.GoStr.Bytes(u.ToString())))
+        .Unsupported("unmarshalBinary", "appendBinary")
+        .Stringer(u => Text(u.ToString()));
+
+    internal static readonly JsClass<GoUrlValues> UrlValuesClass = new JsClass<GoUrlValues>("Values")
+        .Method("get", 1, (c, v) => c.Vm.NewString(v.Values.TryGetValue(c.String(0), out var list) && list.Count > 0 ? list[0] : ""))
+        .Action("set", 2, (c, v) => v.Values[c.String(0)] = [c.String(1)])
+        .Action("add", 2, (c, v) =>
+        {
+            var key = c.String(0);
+            if (!v.Values.TryGetValue(key, out var list)) v.Values[key] = list = [];
+            list.Add(c.String(1));
+        })
+        .Action("del", 1, (c, v) => v.Values.Remove(c.String(0)))
+        .Method("has", 1, (c, v) => JSValue.Bool(v.Values.ContainsKey(c.String(0))))
+        .Method("clone", 0, (c, v) =>
+        {
+            var copy = new GoUrlValues();
+            copy.Add(v);
+            return c.Return(copy);
+        })
+        .Method("encode", 0, (c, v) => c.Vm.NewString(Encode(v)));
+
+    internal static readonly JsClass<HeaderView> HeaderClass = new JsClass<HeaderView>("Header")
+        .Method("get", 1, (c, h) =>
+        {
+            var key = c.String(0);
+            return c.Vm.NewString(h.Hidden(key) ? "" : First(h.Headers[key]));
+        })
+        .Method("values", 1, (c, h) =>
+        {
+            var key = c.String(0);
+            return c.Return(h.Hidden(key) ? new List<string>() : h.Headers[key].Select(x => x ?? "").ToList());
+        })
+        // a response's headers can't change once it started (Go ignores the change after WriteHeader)
+        .Action("set", 2, (c, h) =>
+        {
+            if (!h.Headers.IsReadOnly) h.Headers[c.String(0)] = c.String(1);
+        })
+        .Action("add", 2, (c, h) =>
+        {
+            if (!h.Headers.IsReadOnly) h.Headers.Append(c.String(0), c.String(1));
+        })
+        .Action("del", 1, (c, h) =>
+        {
+            if (!h.Headers.IsReadOnly) h.Headers.Remove(c.String(0));
+        })
+        .Method("clone", 0, (c, h) => c.Return(Copy(h)))
+        .Unsupported("write", "writeSubset");
+
+    internal static readonly JsClass<ResponseView> ResponseClass = new JsClass<ResponseView>("ResponseWriter")
+        .Method("header", 0, (c, r) => c.Return(new HeaderView(r.Event.Response.Headers, request: false)))
+        .Action("writeHeader", 1, (c, r) => RequestEvent.WriteStatus(r.Event.HttpContext, (int)c.Int(0)))
+        .Method("write", 1, (c, r) =>
+        {
+            var bytes = c.Any(0) switch
+            {
+                byte[] b => b,
+                string s => Encoding.UTF8.GetBytes(s),
+                List<object?> l => l.Select(x => unchecked((byte)GoCast.ToInt64(x))).ToArray(),
+                _ => [],
+            };
+            CoreBinds.Wait(r.Event.WriteRaw(bytes));
+            return JSValue.Number(bytes.Length);
+        })
+        .Action("flush", 0, (c, r) => CoreBinds.Wait(r.Event.Flush()))
+        .Unsupported("unwrap", "readFrom", "hijack", "push");
+
+    /// <summary>Makes sure the classes above are registered.</summary>
+    public static void Init() => GC.KeepAlive(RequestClass);
+
+    // ---- helpers ------------------------------------------------------------------------------------------------------
+
+    static string First(Microsoft.Extensions.Primitives.StringValues values) => values.Count > 0 ? values[0] ?? "" : "";
+
+    static string RawTarget(HttpRequest request)
+    {
+        var raw = request.HttpContext.Features.Get<IHttpRequestFeature>()?.RawTarget;
+        return string.IsNullOrEmpty(raw) ? request.PathBase + request.Path + request.QueryString : raw;
+    }
+
+    // Go's RemoteAddr: "ip:port", with an IPv6 address in brackets.
+    static string RemoteAddr(HttpContext ctx)
+    {
+        var ip = ctx.Connection.RemoteIpAddress;
+        if (ip is null) return "";
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        var port = ctx.Connection.RemotePort.ToString(CultureInfo.InvariantCulture);
+        return ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? "[" + ip + "]:" + port : ip + ":" + port;
+    }
+
+    // Go's url.QueryEscape: letters, digits and -_.~ stay, a space becomes +, every other byte of the UTF-8 text %XX.
+    static string QueryEscape(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var b in Encoding.UTF8.GetBytes(s))
+        {
+            if (b is (>= (byte)'A' and <= (byte)'Z') or (>= (byte)'a' and <= (byte)'z') or (>= (byte)'0' and <= (byte)'9')
+                or (byte)'-' or (byte)'_' or (byte)'.' or (byte)'~')
+                sb.Append((char)b);
+            else if (b == (byte)' ') sb.Append('+');
+            else sb.Append('%').Append(b.ToString("X2", CultureInfo.InvariantCulture));
+        }
+        return sb.ToString();
+    }
+
+    // Go's Values.Encode: keys sorted, each value as key=value with QueryEscape.
+    static string Encode(GoUrlValues v)
+    {
+        var sb = new StringBuilder();
+        foreach (var key in v.Values.Keys.Order(StringComparer.Ordinal))
+            foreach (var value in v.Values[key])
+            {
+                if (sb.Length > 0) sb.Append('&');
+                sb.Append(QueryEscape(key)).Append('=').Append(QueryEscape(value));
+            }
+        return sb.ToString();
+    }
+}

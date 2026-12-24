@@ -1,0 +1,30 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    # The root's workflows, and the ready workflow in the sample (samples/custom-server/.github/workflows).
+    directories: [/, /samples/custom-server]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    groups:
+      actions: { patterns: ['*'] }
+
+  - package-ecosystem: nuget
+    directory: /src/SmrutiBase
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    groups:
+      nuget: { patterns: ['*'] }
+
+  - package-ecosystem: npm
+    directories: [/src/admin-ui, /tests, /tests/frontends]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 3
+    # TypeScript follows Angular, not the newest release (CLAUDE.md section 2): Angular pins a TypeScript range, and a
+    # newer TypeScript fails `npm ci`. Patch updates still come. When an Angular update needs a newer TypeScript, its
+    # pull request fails the same way: then raise TypeScript by hand in src/admin-ui and tests/frontends.
+    ignore:
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
+    groups:
+      angular: { patterns: ['@angular/*', 'typescript', 'rxjs', 'tslib', 'zone.js'] }
+      npm: { patterns: ['*'] }

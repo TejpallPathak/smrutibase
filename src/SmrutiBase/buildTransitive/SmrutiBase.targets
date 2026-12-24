@@ -1,0 +1,54 @@
+<Project>
+
+  <!-- Build settings for every server built on the SmrutiBase library. NuGet imports this file into a project that
+       references the SmrutiBase package (buildTransitive); src/SmrutiBase.Server imports it directly, so the prebuilt
+       `smrutibase` and a developer's own server are linked the same way. -->
+
+  <!-- SQLite linked into the binary instead of the NuGet package's shared library, so a Native AOT server is one file
+       and needs no libe_sqlite3.so (whose NuGet build needs glibc 2.33+) or e_sqlite3.dll. An explicit
+       -p:SqliteStaticLib=<path to the .a or .lib> wins; otherwise the static library this package carries for the
+       runtime identifier, if any (native/<rid>/libe_sqlite3.a, or e_sqlite3.lib on Windows, beside this file).
+       -p:SmrutiBaseStaticSqlite=false keeps the shared library. -->
+  <PropertyGroup Condition="'$(SqliteStaticLib)' == '' And '$(SmrutiBaseStaticSqlite)' != 'false' And '$(RuntimeIdentifier)' != '' And Exists('$(MSBuildThisFileDirectory)native/$(RuntimeIdentifier)/libe_sqlite3.a')">
+    <SqliteStaticLib>$(MSBuildThisFileDirectory)native/$(RuntimeIdentifier)/libe_sqlite3.a</SqliteStaticLib>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(SqliteStaticLib)' == '' And '$(SmrutiBaseStaticSqlite)' != 'false' And '$(RuntimeIdentifier)' != '' And Exists('$(MSBuildThisFileDirectory)native/$(RuntimeIdentifier)/e_sqlite3.lib')">
+    <SqliteStaticLib>$(MSBuildThisFileDirectory)native/$(RuntimeIdentifier)/e_sqlite3.lib</SqliteStaticLib>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SqliteStaticLib)' != '' And '$(PublishAot)' == 'true'">
+    <DirectPInvoke Include="e_sqlite3" />
+    <NativeLibrary Include="$(SqliteStaticLib)" />
+  </ItemGroup>
+  <Target Name="SmrutiBaseDropSharedSqlite" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SqliteStaticLib)' != '' And '$(PublishAot)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Filename)' == 'libe_sqlite3' Or '%(Filename)' == 'e_sqlite3'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The Native AOT link runs again only when an input is newer than the binary (LinkNative's Inputs are the object
+       file and @(NativeLibrary)). So switching to another static library that is older than the last link, or back to
+       the shared library, would keep the old SQLite (or QuickJS-ng) in the binary. Keep the list of native libraries
+       the last link used, and remove the binary when the list changes, so the link runs. -->
+  <Target Name="SmrutiBaseRelinkOnNativeLibraryChange" BeforeTargets="LinkNative" Condition="'$(PublishAot)' == 'true' And '$(NativeBinary)' != ''">
+    <PropertyGroup>
+      <_SmrutiBaseLinkStamp>$(IntermediateOutputPath)smrutibase.nativelibs</_SmrutiBaseLinkStamp>
+      <_SmrutiBaseLinkNow>@(NativeLibrary->'%(FullPath)')</_SmrutiBaseLinkNow>
+      <_SmrutiBaseLinkLast></_SmrutiBaseLinkLast>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(_SmrutiBaseLinkStamp)" Condition="Exists('$(_SmrutiBaseLinkStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_SmrutiBaseLinkLast" />
+    </ReadLinesFromFile>
+    <Delete Files="$(NativeBinary)" Condition="'$(_SmrutiBaseLinkLast)' != '$(_SmrutiBaseLinkNow)'" />
+    <WriteLinesToFile File="$(_SmrutiBaseLinkStamp)" Lines="$(_SmrutiBaseLinkNow)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <!-- macOS Intel: .NET's GSSAPI glue (libSystem.Net.Security.Native.a, linked in with HttpClient) holds a pointer at a
+       2-byte-aligned offset: Apple's GSS headers pack gss_OID_desc to 2 bytes on x86_64 (not on arm64). With Xcode 15/16
+       .NET links with ld_classic, which can't encode that pointer as a chained fixup and stops with "ld: unaligned
+       pointer(s) for architecture x86_64". Without chained fixups the linker writes the older
+       dyld relocation info, which takes any alignment. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'osx-x64'">
+    <LinkerArg Include="-Wl,-no_fixup_chains" />
+  </ItemGroup>
+
+</Project>

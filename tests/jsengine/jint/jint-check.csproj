@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- JS engine check for B9 (decision D11, docs/TASKS.md): Jint under Native AOT. Run through tests/jsengine/run.mjs.
+       -p:Baseline=true builds an empty program instead, for the size comparison. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot>true</PublishAot>
+    <!-- One warning line per problem, so the count shows how much of the library is affected. -->
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Baseline)' != 'true'">
+    <PackageReference Include="Jint" Version="4.18.2" />
+    <Compile Include="../Shared.cs" Link="Shared.cs" />
+    <None Include="../prelude.js;../hooks.js;../features.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Baseline)' == 'true'">
+    <Compile Remove="Program.cs" />
+    <Compile Include="../baseline.cs" Link="baseline.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,96 @@
+# ---- .NET build output ----
+bin/
+obj/
+out/
+publish/
+artifacts/
+*.user
+*.suo
+*.rsuser
+.vs/
+TestResults/
+BenchmarkDotNet.Artifacts/
+*.binlog
+
+# ---- Node / Angular / Vite ----
+node_modules/
+# a package the JavaScript hooks suite requires from node_modules (tests/jshooks)
+!tests/jshooks/hooks/lib/node_modules/
+.angular/
+dist/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+
+# ---- Generated: admin UI compressed for embedding (rebuilt by tools/embed-admin.mjs) ----
+src/SmrutiBase/AdminUi/
+
+# ---- Runtime data: databases, uploads, logs, backups; an app's own files when a server is tried here ----
+sb_data/
+pb_data/
+/sb_public/
+/sb_hooks/
+/sb_migrations/
+/pb_hooks/
+/pb_migrations/
+/pb_public/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.fdb
+*.duckdb
+*.log
+
+# ---- Downloaded third-party binaries (CI downloads and verifies them) ----
+tools/bin/
+pocketbase
+pocketbase.exe
+*.zip
+*.tar.gz
+*.tar.xz
+
+# ---- Test and benchmark scratch output (summaries in docs/ are kept) ----
+tests/**/results/
+tests/**/run/
+tests/**/playwright-report/
+tests/**/test-results/
+
+# ---- Secrets and local-only files ----
+.local/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.snk
+id_rsa*
+id_ed25519*
+secrets.json
+appsettings.*.local.json
+.npmrc
+
+# ---- Agents: instructions and settings for one person's machine ----
+CLAUDE.local.md
+**/CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+.claude/scheduled_tasks*
+.claude/agent-memory-local/
+.mcp.json
+
+# ---- Editors / OS ----
+*.swp
+*~
+desktop.ini
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# ---- NuGet packages (dotnet pack output, the sample's packages/ folder) ----
+*.nupkg

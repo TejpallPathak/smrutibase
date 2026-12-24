@@ -1,0 +1,95 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SmrutiBase: an open-source alternative to PocketBase on .NET 11 Native AOT. This is the library (NuGet package
+       `SmrutiBase`): the whole server, its CLI and the embedded admin UI. The `smrutibase` executable is built from it
+       by src/SmrutiBase.Server; a developer's own server is built the same way (docs/EXTENDING.md). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Not `SmrutiBase`: assembly names are compared ignoring case, and the executable is `smrutibase`. -->
+    <AssemblyName>SmrutiBase.Core</AssemblyName>
+    <PackageId>SmrutiBase</PackageId>
+    <RootNamespace>SmrutiBase</RootNamespace>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <!-- A public member added or removed without updating PublicAPI.Unshipped.txt (RS0016, RS0017) fails the build. -->
+    <WarningsAsErrors>$(WarningsAsErrors);RS0016;RS0017</WarningsAsErrors>
+    <!-- Trim and AOT analyzers run on the library itself, not only when an app publishes it. -->
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Function pointers into the C library for app.Restart()'s execve (SmrutiApp.Restart.cs). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Minimal API routes are compiled by the request delegate generator, as the Web SDK does for AOT apps. -->
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <InterceptorsNamespaces>$(InterceptorsNamespaces);Microsoft.AspNetCore.Http.Generated</InterceptorsNamespaces>
+  </PropertyGroup>
+
+  <!-- The NuGet package (dotnet pack src/SmrutiBase): the library with the admin UI embedded, its XML docs, the build
+       settings in buildTransitive/SmrutiBase.targets and, when packed with -p:SqliteStaticLibs=<dir holding
+       <rid>/libe_sqlite3.a, or <rid>/e_sqlite3.lib for Windows>, static SQLite libraries for those runtime
+       identifiers. 0.x until the public API is called stable. -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Authors>Tejpal Pathak</Authors>
+    <Copyright>Copyright (c) 2026 Tejpal Pathak</Copyright>
+    <Description>SmrutiBase as a library: an open-source alternative to PocketBase, built with .NET (REST API, realtime, auth, files, admin UI, embedded SQLite), ready for Native AOT. Build your own server with hooks, routes, migrations and cron jobs in C#.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>pocketbase;backend;sqlite;realtime;nativeaot</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Not every public member has a doc comment yet. -->
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="PACKAGE.md" Pack="true" PackagePath="README.md" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+    <None Include="buildTransitive\SmrutiBase.targets" Pack="true" PackagePath="buildTransitive" />
+    <None Include="$(SqliteStaticLibs)\**\libe_sqlite3.a" Condition="'$(SqliteStaticLibs)' != ''" Pack="true" PackagePath="buildTransitive\native\" />
+    <None Include="$(SqliteStaticLibs)\**\e_sqlite3.lib" Condition="'$(SqliteStaticLibs)' != ''" Pack="true" PackagePath="buildTransitive\native\" />
+  </ItemGroup>
+  <Target Name="SmrutiBaseCheckAdminUi" BeforeTargets="GenerateNuspec">
+    <Error Condition="!Exists('$(MSBuildThisFileDirectory)AdminUi\index.html.br')" Text="The admin UI isn't built: run the Angular build in src/admin-ui, then node tools/embed-admin.mjs, before packing." />
+  </Target>
+
+  <!-- The JavaScript plugin (src/SmrutiBase.Jsvm) binds the app's internals the way PocketBase's jsvm binds core. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="SmrutiBase.Jsvm" />
+    <InternalsVisibleTo Include="HookCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- The Web SDK's implicit usings, which the code was written with. -->
+    <Using Include="System.Net.Http.Json" />
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
+    <PackageReference Include="BCrypt.Net-Next" Version="4.2.1" />
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
+  </ItemGroup>
+
+  <!-- The public API a developer's program compiles against, recorded in PublicAPI.Shipped.txt (released) and
+       PublicAPI.Unshipped.txt (added since): a member added, removed or changed without updating them is a build error,
+       so every API change is deliberate. A build-time analyzer only; nothing of it ships. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
+    <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+    <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+  </ItemGroup>
+
+  <!-- Admin UI: brotli-compressed build output, embedded in the library (see tools/embed-admin.mjs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="AdminUi\**\*.br" LogicalName="admin/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

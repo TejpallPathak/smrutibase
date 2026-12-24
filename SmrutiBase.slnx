@@ -1,0 +1,29 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SmrutiBase/SmrutiBase.csproj" />
+    <Project Path="src/SmrutiBase.Jsvm/SmrutiBase.Jsvm.csproj" />
+    <Project Path="src/SmrutiBase.Server/SmrutiBase.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/crypto/">
+    <Project Path="tests/crypto/CryptoCheck.csproj" />
+  </Folder>
+  <Folder Name="/tests/hookcheck/">
+    <Project Path="tests/hookcheck/HookCheck.csproj" />
+  </Folder>
+  <Folder Name="/tests/hookorder/">
+    <Project Path="tests/hookorder/HookOrder.csproj" />
+  </Folder>
+  <Folder Name="/tests/hooks/">
+    <Project Path="tests/hooks/host/HooksHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/jsvm/">
+    <Project Path="tests/jsvm/JsvmCheck.csproj" />
+  </Folder>
+  <Folder Name="/tests/migrations/">
+    <Project Path="tests/migrations/host/MigrationsHost.csproj" />
+  </Folder>
+  <Folder Name="/tests/mimetype/">
+    <Project Path="tests/mimetype/MimeCheck.csproj" />
+  </Folder>
+</Solution>

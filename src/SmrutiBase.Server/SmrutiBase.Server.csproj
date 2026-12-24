@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- The `smrutibase` executable: the SmrutiBase library (src/SmrutiBase) published with Native AOT as one file.
+       A developer's own server is a project like this one, with their hooks and migrations in Program.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot>true</PublishAot>
+    <AssemblyName>smrutibase</AssemblyName>
+    <!-- NuGet names projects by package id, ignoring case; the library is `SmrutiBase`. -->
+    <PackageId>SmrutiBase.Server</PackageId>
+    <RootNamespace>SmrutiBase.Server</RootNamespace>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmrutiBase\SmrutiBase.csproj" />
+    <!-- JavaScript hooks (sb_hooks), PocketBase's jsvm plugin on QuickJS-ng. -->
+    <ProjectReference Include="..\SmrutiBase.Jsvm\SmrutiBase.Jsvm.csproj" />
+  </ItemGroup>
+
+  <!-- Windows: SQLite linked into smrutibase.exe, so it is one file (decision D1, docs/TASKS.md), from
+       tools/bin/sqlite/<rid>/e_sqlite3.lib: node tools/build-sqlite.mjs builds it with MSVC from the Windows pin,
+       tools/sqlite/VERSION.windows (SQLite 3.53.x, whose mutexes are faster on Windows; RESULTS section 7.2).
+       -p:SqliteStaticLib=<path> links another library; -p:SmrutiBaseStaticSqlite=false keeps the NuGet package's
+       e_sqlite3.dll beside the exe. Elsewhere SQLite is linked in only when given (Linux releases, built in AlmaLinux 8
+       and Alpine). Set before the import below, which links whatever SqliteStaticLib names. -->
+  <PropertyGroup Condition="'$(SqliteStaticLib)' == '' and '$(SmrutiBaseStaticSqlite)' != 'false' and '$(PublishAot)' == 'true' and $(RuntimeIdentifier.StartsWith('win-'))">
+    <SqliteStaticLib>$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', '..', '..', 'tools', 'bin', 'sqlite', '$(RuntimeIdentifier)', 'e_sqlite3.lib'))</SqliteStaticLib>
+    <_SmrutiBaseRepoSqlite>true</_SmrutiBaseRepoSqlite>
+  </PropertyGroup>
+  <Target Name="SmrutiBaseCheckRepoSqlite" BeforeTargets="IlcCompile" Condition="'$(_SmrutiBaseRepoSqlite)' == 'true' and !Exists('$(SqliteStaticLib)')">
+    <Error Text="SQLite isn't built for $(RuntimeIdentifier) ($(SqliteStaticLib)): run node tools/build-sqlite.mjs --rid=$(RuntimeIdentifier), pass -p:SqliteStaticLib=&lt;path&gt;, or -p:SmrutiBaseStaticSqlite=false to keep the NuGet e_sqlite3.dll." />
+  </Target>
+
+  <!-- The build settings every server on the library shares: the static SQLite link (-p:SqliteStaticLib=<path>) and
+       the osx-x64 linker flag. NuGet imports the same file into a developer's project from the SmrutiBase package. -->
+  <Import Project="..\SmrutiBase\buildTransitive\SmrutiBase.targets" />
+  <!-- QuickJS-ng, linked in from tools/bin/quickjs/<rid>/ (node tools/build-quickjs.mjs) or -p:QuickJsStaticLib=<path>. -->
+  <Import Project="..\SmrutiBase.Jsvm\build\SmrutiBase.Jsvm.targets" />
+
+</Project>

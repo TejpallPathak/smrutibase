@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- JS engine check for B9 (decision D11, docs/TASKS.md): QuickJS-ng linked statically into a Native AOT program.
+       Run through tests/jsengine/run.mjs, which builds the library first (tools/build-quickjs.mjs) and passes its path.
+       -p:Baseline=true builds an empty program instead, for the size comparison. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot>true</PublishAot>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <QuickJsLib Condition="'$(QuickJsLib)' == ''">$(MSBuildThisFileDirectory)../../../tools/bin/quickjs/win-x64/quickjs.lib</QuickJsLib>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(Baseline)' != 'true'">
+    <DirectPInvoke Include="quickjs" />
+    <NativeLibrary Include="$(QuickJsLib)" />
+    <Compile Include="../Shared.cs" Link="Shared.cs" />
+    <None Include="../prelude.js;../hooks.js;../features.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Baseline)' == 'true'">
+    <Compile Remove="Program.cs" />
+    <Compile Include="../baseline.cs" Link="baseline.cs" />
+  </ItemGroup>
+</Project>

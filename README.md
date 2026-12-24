@@ -1,0 +1,145 @@
+# SmrutiBase
+
+**An open-source alternative to [PocketBase](https://pocketbase.io), built with .NET 11 and C#.**
+
+SmrutiBase is a complete backend for your app in one program: a database (SQLite), a REST API, realtime events, user accounts and sign-in, file storage, logs, backups and an admin UI. Start the program, and your app has a backend. There is nothing else to install.
+
+- **For .NET developers:** add your own hooks, routes, migrations and cron jobs in C#, and publish your server as one native executable. PocketBase offers this in Go.
+- **For PocketBase users:** it has the same API, so apps use the official PocketBase JS SDK without code changes, from plain HTML, Angular, React, Vue or Svelte. JavaScript hooks (`pb_hooks`) work too.
+- **Fast and light:** in the benchmark below, creates and updates are 3.8x faster than PocketBase's, and peak memory is 262 MB against 3,265 MB.
+- **Free:** MIT licensed.
+
+> **Status: version 0.1.0, young.** Every API route of PocketBase 0.43 is built and compared with the real PocketBase; a few other things are missing (see [What is missing](#what-is-missing)). It hasn't run in production yet, so test it with your own app first.
+>
+> SmrutiBase is an independent project. It is not affiliated with or endorsed by PocketBase. The name "PocketBase" is used here only to say what SmrutiBase is an alternative to and compatible with.
+
+## Measured results
+
+Every number below comes from a script in this repo, and you can reproduce it ([docs/TESTING.md](docs/TESTING.md)). The full report, with methods and raw tables, is [docs/RESULTS.md](docs/RESULTS.md). The comparison target is PocketBase 0.43.3, the official binary with its published checksum verified. The JavaScript hook speeds were measured against 0.43.0; the versions since then changed access rules, a file security fix, one daily job and Go libraries.
+
+| Question | Result | How it was measured |
+|---|---|---|
+| Does an app using the PocketBase SDK get the same answers? | **487 of 487** SDK steps give identical responses and the same status codes (Windows x64, 2026-12-23) | `tests/compat`, official PocketBase JS SDK |
+| Do real frontends work? | Plain HTML, Angular 22, React 19, Vue 3 and Svelte 5 each pass all 16 steps, same-origin and cross-origin (CORS) | `tests/frontends`, headless Chrome/Edge |
+| Is it fast? | As fast as or faster than PocketBase on **12 of 13** request paths: creates and updates **3.8x**, single records 1.6x to 2.2x, lists 3.8x to 28x and file downloads 1.3x faster, with less CPU per request on all of them (up to 7.1x). The bare health check is about the same, and bcrypt sign-in is slower (1.22x) | `tests/bench`, Windows 11, 28 logical CPUs, 5 interleaved rounds, medians (2026-12-23) |
+| What if many users update one record at once? | Nothing is lost: 500 simultaneous `likes+` count 500, and 20 simultaneous uploads keep 20 files. PocketBase 0.43.3 counted 18 and kept 1 in the same test | `tests/probe/concurrent-updates-probe.mjs` (2026-12-23) |
+| Memory? | Peak working set under the same load: **262 MB** vs PocketBase's 3,265 MB. Idle working set a little higher (31.0 vs 24.4 MB), idle private bytes 2.1x lower | same benchmark |
+| JavaScript hooks? | The same `pb_hooks` files give the same answers, errors and logs in **192 of 193** steps (1 known difference; 2026-12-22). With them loaded, JS routes run 1.15x to 1.61x faster than on PocketBase with 1.8–2.6x less CPU, and peak memory is 214 MB against 1,270 MB | `tests/jshooks`; `tests/bench --hooks`, same machine, 5 interleaved rounds (2026-12-13) |
+| Admin UI? | Cold load 68–81 ms vs 89–149 ms; **96 KB** sent vs 592 KB. All 39 steps of the walk-through pass, each checked against the API | `tests/admin` |
+| Which operating systems? | Linux, macOS and Windows, each on x64 and ARM64: all passed the SDK suite in December 2026 (macOS last with its earlier, 408-step version). A Linux build with SQLite linked in runs on Ubuntu 20.04–24.04, Debian 11–13, RHEL 8–10 family, Fedora, Amazon Linux 2023, openSUSE 15.6, and on Alpine (musl build) | GitHub Actions matrix and minimal container images ([RESULTS §7](docs/RESULTS.md)) |
+| Is SQLite the right database? | Yes. More than 20 embedded engines were reviewed and 5 benchmarked; SQLite's single writer handles about 20,000 commits/s, and queued writes share a commit, so the HTTP API stores 16,000 to 23,000 new records a second, depending on the run | `tests/dbbench` |
+
+Shared CI runners (2–4 vCPUs) show direction only. The speed numbers that matter come from one machine, comparing both servers in the same run.
+
+## Requirements
+
+| To run SmrutiBase | |
+|---|---|
+| CPU | x64 with **x86-64-v2** (Intel from 2008, AMD from 2011), or ARM64: armv8.0 on Linux (a Raspberry Pi 3 or 4 with a 64-bit OS is enough), armv8.0 with LSE atomics on Windows, any Apple silicon Mac |
+| Linux | glibc 2.28+ on x64 and ARM64 (built in AlmaLinux 8 with SQLite linked in), or musl (Alpine) on x64. No OpenSSL needed |
+| macOS, Windows | Tested on macOS 26 (Apple silicon), macOS 15 (Intel), Windows Server 2025 (x64) and Windows 11 (ARM64). On Windows `smrutibase.exe` is one file, with SQLite 3.53 linked in (faster there than 3.54 and later) |
+| HTTPS | Put a reverse proxy (nginx, Caddy) in front; SmrutiBase serves plain HTTP |
+
+| To build it | |
+|---|---|
+| .NET SDK | The latest .NET 11 SDK |
+| Native AOT toolchain | Windows: Visual Studio or Build Tools with "Desktop development with C++". Linux: `clang` and `zlib` headers. macOS: Xcode command line tools |
+| Node.js | The current LTS (admin UI and tests) |
+| Browser tests | Chrome or Edge installed |
+
+## Quick start
+
+Ready-made programs for Linux (x64, ARM64, and Alpine x64), Windows (x64, ARM64) and macOS (Apple silicon) come with each release, on the [Releases page](https://github.com/TejpallPathak/smrutibase/releases), with a `checksums.txt`. Unpack one, then:
+
+```sh
+./smrutibase superuser create admin@example.com "<a strong password>"
+./smrutibase serve --http=127.0.0.1:8090
+```
+
+Then open the admin UI at `http://127.0.0.1:8090/_/`, and point the PocketBase JS SDK at `http://127.0.0.1:8090`. The data goes into `sb_data` beside the program; `--dir=<folder>` chooses another place. The `README.txt` in each archive has the first-run step for macOS and Windows, because the programs aren't signed.
+
+JavaScript hooks go into `sb_hooks/*.pb.js`, and migrations into `sb_migrations`. To use a PocketBase project's folders as they are, pass `--hooksDir=pb_hooks --migrationsDir=pb_migrations`. A PocketBase data folder (`pb_data`) can't be opened.
+
+To keep the stored settings encrypted (they hold the SMTP password and S3 secrets), put a random key of 32 characters in an environment variable and name it: `serve --encryptionEnv=SB_ENCRYPTION_KEY`. Keep the key: without it the server can't read its settings, and neither can a restored backup.
+
+## Build it from source
+
+```sh
+# 1. Build the admin UI and embed it
+cd src/admin-ui && npm ci && node node_modules/@angular/cli/bin/ng.js build && node ../../tools/embed-admin.mjs && cd ../..
+
+# 2. Build the JavaScript engine (QuickJS-ng, pinned source) and publish the single executable
+#    (use your own runtime id: win-x64, linux-x64, osx-arm64, ...)
+node tools/build-quickjs.mjs --rid=win-x64
+dotnet publish src/SmrutiBase.Server -c Release -r win-x64 -o artifacts/smrutibase-win-x64
+
+# 3. Create the first superuser, then start the server
+artifacts/smrutibase-win-x64/smrutibase superuser create admin@example.com "<a strong password>" --dir=./sb_data
+artifacts/smrutibase-win-x64/smrutibase serve --http=127.0.0.1:8090 --dir=./sb_data
+```
+
+On Windows, run `node tools/build-sqlite.mjs --rid=win-x64` before the publish: it links SQLite into the program. To build everything and run every local test in one go:
+
+```sh
+node tools/check.mjs
+```
+
+## Your own server, with your code
+
+SmrutiBase is also a .NET library, the `SmrutiBase` NuGet package. Build a server of your own on it, with hooks, routes, migrations and cron jobs in C#, published as one native executable. It is like PocketBase's Go framework, with the same names. Each release carries the package. [docs/EXTENDING.md](docs/EXTENDING.md) is the guide, and [samples/custom-server](samples/custom-server) is a complete, tested example.
+
+## Check it yourself
+
+[docs/TESTING.md](docs/TESTING.md) explains each test: what it proves, the exact command, what a pass looks like, and the last measured result. The main ones:
+
+| Test | Command |
+|---|---|
+| Everything local, in order | `node tools/check.mjs` |
+| SDK compatibility vs PocketBase | `node tests/compat/compat.mjs` |
+| Custom routes and hooks vs PocketBase's `pb_hooks` | `node tests/hooks/hooks.mjs` |
+| JavaScript hooks: the same `pb_hooks` files on both servers | `node tests/jshooks/jshooks.mjs` |
+| Updates of one record at the same time | `node tests/probe/concurrent-updates-probe.mjs sb` |
+| Migrations and the `migrate` command vs PocketBase's `pb_migrations` | `node tests/migrations/migrations.mjs` |
+| A server of your own from the NuGet package | `node tests/sample/sample.mjs` |
+| Five frontend frameworks | `cd tests/frontends && npm ci && node build.mjs && node run.mjs` |
+| Admin UI | `node tests/admin/admin.mjs` |
+| HTTP benchmark vs PocketBase | `dotnet run -c Release tests/bench/bench.cs -- --pb=<pocketbase> --sb=<smrutibase>` |
+| Embedded database benchmark | `dotnet run -c Release tests/dbbench/dbbench.cs` |
+| Crypto self-check | `dotnet run -c Release --project tests/crypto` |
+
+Every test starts its own throwaway servers on free local ports with temporary data folders, and stops them at the end. Nothing touches an existing database.
+
+## What is missing
+
+Compared with PocketBase 0.43:
+- a few rare methods of PocketBase's JavaScript API for hooks. The `smrutibase` program loads `sb_hooks/*.pb.js` files and JavaScript migrations: routes, middlewares, the hook functions, cron jobs, `require`, the watcher, `$app`, records, collections, settings, the request and its answers, `$security`, `$app.db()`, `$dbx`, `$mails`, `$http`, `$filesystem`, `$os` (with `$os.cmd`), `$filepath`, `$template`, the forms, `Buffer` and console commands work as in PocketBase. `--automigrate`, `migrate collections` and the `types.d.ts` file for editors work too. In C#, hooks, routes, migrations and cron jobs work through the library ([docs/EXTENDING.md](docs/EXTENDING.md))
+- automatic HTTPS (`serve domain.com`): put nginx or Caddy in front
+- the `update` command
+- in the admin UI: UI extensions, API preview docs, the relations diagram, the rich text editor and the map picker
+
+The full list is in [RESULTS §8](docs/RESULTS.md#8-what-pocketbase-has-that-smrutibase-doesnt-yet). What is planned is in [docs/TASKS.md](docs/TASKS.md).
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `src/SmrutiBase/` | The server as a library and NuGet package (ASP.NET Core minimal API, Native AOT compatible) |
+| `samples/custom-server/` | A developer's own server on the package: a migration, hooks, a route and a cron job |
+| `src/SmrutiBase.Server/` | The `smrutibase` executable built from it (publish this project) |
+| `src/SmrutiBase.Jsvm/` | JavaScript hooks (`sb_hooks`) on QuickJS-ng, PocketBase's `jsvm` plugin ported; the executable registers it |
+| `src/admin-ui/` | The admin UI (Angular), embedded into the server at build time |
+| `tests/` | Compatibility, frontend, admin UI, crypto, smoke and benchmark tests |
+| `tools/` | Download and build helpers (pinned PocketBase for comparisons, SQLite and QuickJS-ng sources, admin UI embedding, `check.mjs`) |
+| `docs/` | [RESULTS.md](docs/RESULTS.md) (measurements), [TESTING.md](docs/TESTING.md) (how to reproduce them), [EXTENDING.md](docs/EXTENDING.md) (building on the library), [TASKS.md](docs/TASKS.md) (open work and decisions), [RELEASING.md](docs/RELEASING.md) |
+| `.github/workflows/` | `ci.yml` (Linux, every pull request), `matrix.yml` (all OS/CPU targets and Linux distros, started by hand) and `release.yml` |
+| `CLAUDE.md`, `AGENTS.md`, `.claude/skills/` | Instructions and skills for AI coding agents working on this repo |
+
+## Questions, bugs and ideas
+
+Please [open an issue](https://github.com/TejpallPathak/smrutibase/issues). Pull requests aren't accepted yet ([CONTRIBUTING.md](CONTRIBUTING.md)). Security problems are reported privately ([SECURITY.md](SECURITY.md)).
+
+SmrutiBase is written by Tejpal Pathak with Claude, Anthropic's AI model, as pair programmer.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The third-party components inside the binary and their licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

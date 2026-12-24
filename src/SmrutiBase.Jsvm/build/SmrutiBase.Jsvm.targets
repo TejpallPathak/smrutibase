@@ -1,0 +1,43 @@
+<Project>
+
+  <!-- Links QuickJS-ng into a Native AOT program that uses src/SmrutiBase.Jsvm: import this file into the program's
+       project. The static library is tools/bin/quickjs/<rid>/libquickjs.a (quickjs.lib on Windows), which
+       tools/build-quickjs.mjs builds from the pinned source, or the one given with -p:QuickJsStaticLib=<path>
+       (built inside the AlmaLinux 8 or Alpine container, for example). -->
+  <PropertyGroup>
+    <_SmrutiBaseQuickJsDir>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', '..', 'tools', 'bin', 'quickjs', '$(RuntimeIdentifier)'))</_SmrutiBaseQuickJsDir>
+    <QuickJsStaticLib Condition="'$(QuickJsStaticLib)' == '' and $(RuntimeIdentifier.StartsWith('win'))">$(_SmrutiBaseQuickJsDir)quickjs.lib</QuickJsStaticLib>
+    <QuickJsStaticLib Condition="'$(QuickJsStaticLib)' == ''">$(_SmrutiBaseQuickJsDir)libquickjs.a</QuickJsStaticLib>
+  </PropertyGroup>
+
+  <!-- QuickJS-ng recurses on the thread's own stack, where goja (PocketBase) keeps its calls on the heap. So every
+       thread gets a bigger stack: address space reserved per thread, of which only the pages a thread uses are
+       committed. -p:JsThreadStackSize=<bytes>, or 0 for .NET's default (1.5 MB).
+       - Windows: the executable's default (IlcDefaultStackSize, the linker's /STACK reserve). Every thread created
+         without a size takes it: the main thread, .NET's own threads and the thread pool's. Not the
+         System.Threading.DefaultStackSize knob: .NET 11's runtime passes it to CreateThread as a commit size for its
+         native threads (PalStartBackgroundWork: the GC and finalizer threads), so each of those commits the whole
+         stack (measured: 576 MB more private bytes with 16 MB stacks on a 28-CPU machine).
+       - Linux and macOS: the knob, which .NET gives to pthread_attr_setstacksize for every thread it starts (an mmap,
+         committed as it is used). Not IlcDefaultStackSize: its -z stack-size flag matters only to musl, and macOS's
+         linker refuses it. The main thread keeps the system's stack (ulimit -s, 8 MB by default). -->
+  <PropertyGroup>
+    <JsThreadStackSize Condition="'$(JsThreadStackSize)' == ''">16777216</JsThreadStackSize>
+    <_SmrutiBaseJsWindows Condition="$(RuntimeIdentifier.StartsWith('win')) or ('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows')))">true</_SmrutiBaseJsWindows>
+    <IlcDefaultStackSize Condition="'$(IlcDefaultStackSize)' == '' and '$(JsThreadStackSize)' != '0' and '$(_SmrutiBaseJsWindows)' == 'true'">$(JsThreadStackSize)</IlcDefaultStackSize>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(JsThreadStackSize)' != '0' and '$(_SmrutiBaseJsWindows)' != 'true'">
+    <RuntimeHostConfigurationOption Include="System.Threading.DefaultStackSize" Value="$(JsThreadStackSize)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <DirectPInvoke Include="quickjs" />
+    <NativeLibrary Include="$(QuickJsStaticLib)" />
+  </ItemGroup>
+
+  <Target Name="SmrutiBaseCheckQuickJs" BeforeTargets="IlcCompile" Condition="'$(PublishAot)' == 'true'">
+    <Error Condition="'$(RuntimeIdentifier)' == ''" Text="Publish with -r &lt;runtime id&gt;: QuickJS-ng is linked in per runtime identifier." />
+    <Error Condition="!Exists('$(QuickJsStaticLib)')" Text="QuickJS-ng isn't built for $(RuntimeIdentifier) ($(QuickJsStaticLib)): run node tools/build-quickjs.mjs --rid=$(RuntimeIdentifier), or pass -p:QuickJsStaticLib=&lt;path&gt;." />
+  </Target>
+
+</Project>

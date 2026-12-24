@@ -1,0 +1,7 @@
+{
+  "name": "data <file> & a=b",
+  "quote": "it's \"quoted\" with a \\ backslash",
+  "unicode": "héllo wörld ✓ 😀",
+  "list": [1, 2.5, true, null, "x"],
+  "nested": { "k": "v" }
+}

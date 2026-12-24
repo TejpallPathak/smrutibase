@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks the server's port of gabriel-vasile/mimetype (src/SmrutiBase/Core/MimeTypes) against the library's own
+       test table (vectors.json, made from its mimetype_test.go and testdata). Usage: dotnet run -c Release (project folder tests/mimetype) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/SmrutiBase/Core/MimeTypes/*.cs" LinkBase="MimeTypes" />
+  </ItemGroup>
+</Project>
