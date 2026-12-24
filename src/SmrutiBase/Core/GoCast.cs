@@ -140,6 +140,7 @@ internal static class GoCast
             GoJsonRaw j => j.ToString(),
             GeoPoint p => p.ToString(),
             DateTime dt => GoDate.GoString(GoInstant.From(dt)), // time.Time's String()
+            GoTime time => time.ToString(),
             DateTimeOffset dto => GoDate.GoString(GoInstant.From(dto)),
             Exception ex => ex.Message,
             _ => "",

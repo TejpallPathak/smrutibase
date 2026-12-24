@@ -29,7 +29,7 @@ internal static class HttpBinds
     static readonly object UrlKey = new();
 
     /// <summary>Go's Request.URL: parsed from the request line once, and the same (changeable) URL for every handler.</summary>
-    static GoHttp.NetUrl UrlOf(HttpRequestView r)
+    internal static GoHttp.NetUrl UrlOf(HttpRequestView r)
     {
         if (r.Url is not null) return r.Url;
         var items = r.Request.HttpContext.Items;
@@ -108,7 +108,9 @@ internal static class HttpBinds
         {
             Context = ContextArg(c), Url = UrlOf(r).Clone(), Headers = Copy(r.Headers ?? new HeaderView(r.Request.Headers, request: true)),
         }))
-        .UnsupportedMethods("multipartReader", "write", "writeProxy");
+        .Method("multipartReader", 0, (c, r) => RequestBinds.MultipartReader(c, r.Event))
+        .Action("write", 1, (c, r) => RequestBinds.WriteRequest(c, r, proxy: false))
+        .Action("writeProxy", 1, (c, r) => RequestBinds.WriteRequest(c, r, proxy: true));
 
     static GoContext ContextArg(JsCall c) => AppBinds.ContextOf(c.Any(0)) ?? throw new GoPanicException("nil context");
 
@@ -162,7 +164,8 @@ internal static class HttpBinds
         .Method("parse", 1, (c, u) => c.Return(u.ParseRef(GoHttp.GoStr.FromText(c.String(0)))))
         .Method("resolveReference", 1, (c, u) => c.Return(u.ResolveReference(c.Host<GoHttp.NetUrl>(0) ?? throw new GoPanicException(GoStructs.NilPanic))))
         .Method("marshalBinary", 0, (c, u) => c.Vm.NewByteSlice(GoHttp.GoStr.Bytes(u.ToString())))
-        .Unsupported("unmarshalBinary", "appendBinary")
+        .Method("appendBinary", 1, (c, u) => c.Vm.NewByteSlice([.. SecurityBinds.Bytes(c.Vm, c.Args, 0), .. GoHttp.GoStr.Bytes(u.ToString())]))
+        .Action("unmarshalBinary", 1, (c, u) => u.Assign(GoHttp.NetUrl.Parse(GoHttp.GoStr.FromBytes(SecurityBinds.Bytes(c.Vm, c.Args, 0)))))
         .Stringer(u => Text(u.ToString()));
 
     internal static readonly JsClass<GoUrlValues> UrlValuesClass = new JsClass<GoUrlValues>("Values")
@@ -209,7 +212,8 @@ internal static class HttpBinds
             if (!h.Headers.IsReadOnly) h.Headers.Remove(c.String(0));
         })
         .Method("clone", 0, (c, h) => c.Return(Copy(h)))
-        .Unsupported("write", "writeSubset");
+        .Action("write", 1, (c, h) => RequestBinds.WriteHeader(c, h, subset: false))
+        .Action("writeSubset", 2, (c, h) => RequestBinds.WriteHeader(c, h, subset: true));
 
     internal static readonly JsClass<ResponseView> ResponseClass = new JsClass<ResponseView>("ResponseWriter")
         .Method("header", 0, (c, r) => c.Return(new HeaderView(r.Event.Response.Headers, request: false)))
@@ -227,7 +231,22 @@ internal static class HttpBinds
             return JSValue.Number(bytes.Length);
         })
         .Action("flush", 0, (c, r) => CoreBinds.Wait(r.Event.Flush()))
-        .Unsupported("unwrap", "readFrom", "hijack", "push");
+        .Action("flushError", 0, (c, r) => CoreBinds.Wait(r.Event.Flush()))
+        .Method("written", 0, (_, r) => JSValue.Bool(r.Event.Written))
+        .Method("status", 0, (_, r) => JSValue.Int32(r.Event.Status))
+        // the writer PocketBase's wraps: the same answer
+        .Method("unwrap", 0, (c, r) => c.Return(new ResponseView(r.Event)))
+        .Method("readFrom", 1, (c, r) =>
+        {
+            var reader = FilesystemBinds.Reader(c.Vm, c.Args, 0);
+            var buffer = new byte[32 * 1024];
+            long total = 0;
+            for (int n; (n = reader.Read(buffer, 0, buffer.Length)) > 0; total += n) CoreBinds.Wait(r.Event.WriteRaw(buffer.AsMemory(0, n)));
+            return JSValue.Number(total);
+        })
+        // HTTP/2 server push: Go's http.ErrNotSupported over HTTP/1.1
+        .Action("push", 2, (_, _) => throw new GoHttp.GoNetError("feature not supported"))
+        .UnsupportedMethods("hijack");
 
     /// <summary>Makes sure the classes above are registered.</summary>
     public static void Init() => GC.KeepAlive(RequestClass);

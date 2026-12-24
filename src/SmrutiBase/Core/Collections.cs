@@ -483,6 +483,12 @@ public sealed class Collection : IModel
         w.WriteEndArray();
     });
 
+    /// <summary>What a script put in <c>rawOptions</c> (PocketBase's RawOptions, which saving doesn't read).</summary>
+    internal GoJsonRaw? RawOptionsSet;
+
+    /// <summary>PocketBase's RawOptions: the <c>options</c> column of a stored collection, nil for a new one.</summary>
+    internal GoJsonRaw RawOptions => RawOptionsSet ?? new GoJsonRaw(IsNew ? null : OptionsJson());
+
     /// <summary>The <c>options</c> column, as PocketBase stores it: an auth collection's options with their secrets, a view's query.</summary>
     internal string OptionsJson() => Json.Write(w =>
     {

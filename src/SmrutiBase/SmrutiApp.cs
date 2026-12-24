@@ -32,11 +32,11 @@ public sealed partial class SmrutiApp
     internal string MigrationsTemplateLang { get; set; } = "cs";
 
     /// <summary>
-    /// The root flags as PocketBase's main.go parses them before it registers its plugins (unknown flags skipped,
-    /// errors ignored): the JavaScript plugin takes <c>--hooksDir</c>, <c>--hooksWatch</c>, <c>--hooksPool</c> and
-    /// <c>--migrationsDir</c> from here.
+    /// The root flags: once the app is made, as PocketBase's main.go parses them before it registers its plugins (unknown
+    /// flags skipped, errors ignored). The JavaScript plugin takes <c>--hooksDir</c>, <c>--hooksWatch</c>,
+    /// <c>--hooksPool</c> and <c>--migrationsDir</c> from here.
     /// </summary>
-    internal GoFlagSet RootFlagValues { get; }
+    internal GoFlagSet RootFlags => rootCmd.PersistentFlags();
 
     /// <summary>
     /// A new app for these command-line arguments. As PocketBase's <c>New</c>, it reads <c>--dir</c> (and
@@ -47,39 +47,44 @@ public sealed partial class SmrutiApp
     {
         this.args = args;
         RegisterSystemHooks();
-        rootCmd = BuildCommands();
+        // PocketBase's NewWithConfig. Its error writer drops cobra's own error lines: the error is printed once, by main.
+        rootCmd = new GoCommand
+        {
+            Use = ExecutableName(),
+            Short = ExecutableName() + " CLI",
+            Version = AppVersion(),
+            FlagErrors = new() { UnknownFlags = true },
+            CompletionOptions = new() { DisableDefaultCmd = true },
+            Err = GoWriter.Discard,
+        };
 
         // PocketBase's eagerParseFlags: its own four root flags, unknown ones skipped, errors ignored (the parse stops at
         // the first one, keeping what came before it).
-        var eager = ParseRootFlags(RootFlags().Take(4));
-        DataDir = eager.Get("dir");
-        EncryptionEnv = eager.Get("encryptionEnv");
-        isDev = eager.GetBool("dev");
+        AddAppFlags();
+        ParseRootFlags();
+        DataDir = RootFlags.GetString("dir");
+        EncryptionEnv = RootFlags.GetString("encryptionEnv");
+        isDev = RootFlags.GetBool("dev");
         // PocketBase's NewBaseApp: a timeout of 0 or less is the default 30 seconds.
-        var timeout = eager.GetInt("queryTimeout");
+        var timeout = RootFlags.GetInt("queryTimeout");
         QueryTimeout = TimeSpan.FromSeconds(timeout > 0 && timeout <= int.MaxValue ? timeout : DefaultQueryTimeoutSeconds);
         // main.go's ParseFlags after adding its plugin flags, errors ignored too.
-        RootFlagValues = ParseRootFlags(RootFlags());
-        migrationsDir = RootFlagValues.Get("migrationsDir");
+        AddPluginFlags();
+        ParseRootFlags();
+        migrationsDir = RootFlags.GetString("migrationsDir");
+        AddCommands();
     }
 
     /// <summary>
     /// Replaces a root flag's help text: a plugin that gives a flag its meaning (the JavaScript hooks) describes it, as
     /// PocketBase's main.go declares the flags of the plugins it registers.
     /// </summary>
-    internal void DescribeRootFlag(string name, string usage)
-    {
-        var i = rootCmd.PersistentFlags.FindIndex(f => f.Name == name);
-        if (i >= 0) rootCmd.PersistentFlags[i] = rootCmd.PersistentFlags[i] with { Usage = usage };
-    }
+    internal void DescribeRootFlag(string name, string usage) => RootFlags.Lookup(name)?.Usage = usage;
 
-    private GoFlagSet ParseRootFlags(IEnumerable<GoFlagSet.Flag> flags)
+    private void ParseRootFlags()
     {
-        var set = new GoFlagSet { IgnoreUnknown = true };
-        foreach (var f in flags) set.Add(f);
-        try { set.Parse(args); }
+        try { rootCmd.ParseFlags(args); }
         catch (Exception ex) when (ex is GoFlagException or GoFlagHelpException) { /* the full parse reports it */ }
-        return set;
     }
 
     private const int DefaultQueryTimeoutSeconds = 30;
@@ -117,17 +122,24 @@ public sealed partial class SmrutiApp
         Console.Out.NewLine = "\n";
         Console.Error.NewLine = "\n";
 
-        // PocketBase's Execute: bootstrap (not for an unknown command, nor with a help or version flag), run the command
-        // until it ends or the process gets SIGINT or SIGTERM, then OnTerminate, whose default action clears the bootstrap
-        // state.
+        if (await ExecuteAsync() is not { } error) return 0;
+        // a panic was printed by PocketBase's SafeWrap where it happened
+        if (error is GoCommandPanicException or GoPanicException) Console.Error.Write("[SafeWrap] recovered from panic: " + error.Message + "\n");
+        else LogFatal(error.Message);
+        return 1;
+    }
+
+    /// <summary>
+    /// PocketBase's Execute: bootstrap (not for an unknown command, nor with a help or version flag), run the command
+    /// until it ends or the process gets SIGINT or SIGTERM, then OnTerminate, whose default action clears the bootstrap
+    /// state. Returns the error, if any.
+    /// </summary>
+    internal async Task<Exception?> ExecuteAsync()
+    {
         if (!SkipBootstrap())
         {
             try { await BootstrapAsync(); }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                LogFatal(ex.Message);
-                return 1;
-            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { return ex; }
         }
 
         var signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -149,14 +161,8 @@ public sealed partial class SmrutiApp
         // bootstrap), so a handler's e.Next() throws it too; Go's log.Fatal prints it in main.
         var failed = run.IsFaulted ? run.Exception!.InnerException : null;
         try { await TerminateAsync(failed); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // a panic was printed by PocketBase's SafeWrap where it happened
-            if (failed is GoCommandPanicException) Console.Error.Write("[SafeWrap] recovered from panic: " + failed.Message + "\n");
-            else LogFatal(ex.Message);
-            return 1;
-        }
-        return 0;
+        catch (Exception ex) when (ex is not OperationCanceledException) { return failed is GoCommandPanicException or GoPanicException ? failed : ex; }
+        return null;
     }
 
     // PocketBase's skipBootstrap: already bootstrapped, an unknown command, or an exact -h, --help, -v or --version that
@@ -172,7 +178,7 @@ public sealed partial class SmrutiApp
         {
             if (arg is not ("-h" or "--help" or "-v" or "--version")) continue;
             var trimmed = arg.TrimStart('-');
-            if (trimmed.Length > 1 ? !flags.Knows(trimmed) : !flags.KnowsShorthand(trimmed[0])) return true;
+            if ((trimmed.Length > 1 ? flags.Lookup(trimmed) : flags.ShorthandLookup(trimmed)) is null) return true;
         }
         return false;
     }
@@ -202,42 +208,33 @@ public sealed partial class SmrutiApp
         return plus < 0 ? v : v[..plus];
     }
 
-    // The root command's persistent flags: PocketBase's own four first (its eager parse reads only those), then the ones
-    // its main.go adds.
-    private static List<GoFlagSet.Flag> RootFlags()
+    // PocketBase's own root flags, which its eager parse reads.
+    private void AddAppFlags()
     {
-        const GoFlagSet.Kind String = GoFlagSet.Kind.String, Bool = GoFlagSet.Kind.Bool, Int = GoFlagSet.Kind.Int;
-        // Programs without the JavaScript plugin (SmrutiBase.Jsvm) accept its flags; the plugin describes them.
+        RootFlags.Define(GoFlagKind.String, "dir", Path.Combine(AppContext.BaseDirectory, "sb_data"), "the SmrutiBase data directory");
+        RootFlags.Define(GoFlagKind.String, "encryptionEnv", "", "the env variable whose value of 32 characters will be used \nas encryption key for the app settings (default none)");
+        RootFlags.Define(GoFlagKind.Bool, "dev", false, "enable dev mode, aka. printing logs and sql statements to the console");
+        RootFlags.Define(GoFlagKind.Int, "queryTimeout", (long)DefaultQueryTimeoutSeconds, "the default SELECT queries timeout in seconds");
+    }
+
+    // The root flags PocketBase's main.go adds. Programs without the JavaScript plugin (SmrutiBase.Jsvm) accept its
+    // flags; the plugin describes them.
+    private void AddPluginFlags()
+    {
         const string NoHooks = " (accepted for PocketBase compatibility; this program has no JavaScript hooks)";
-        return
-        [
-            new("dir", String, "the SmrutiBase data directory", Path.Combine(AppContext.BaseDirectory, "sb_data")),
-            new("encryptionEnv", String, "the env variable whose value of 32 characters will be used \nas encryption key for the app settings (default none)"),
-            new("dev", Bool, "enable dev mode, aka. printing logs and sql statements to the console", "false"),
-            new("queryTimeout", Int, "the default SELECT queries timeout in seconds", "30"),
-            new("hooksDir", String, "the directory with the JS app hooks" + NoHooks),
-            new("hooksWatch", Bool, "auto restart the app on hooks file change" + NoHooks, "true"),
-            new("hooksPool", Int, "the total prewarmed runtimes for the JS app hooks execution" + NoHooks, "15"),
-            new("migrationsDir", String, "the directory \"migrate create\" writes new migrations to \n(default \"migrations\" beside the data directory)"),
-            new("automigrate", Bool, "accepted for PocketBase compatibility (C# migrations are compiled in and apply at serve)", "true"),
-            new("publicDir", String, "the directory to serve static files", Path.Combine(AppContext.BaseDirectory, "sb_public")),
-            new("indexFallback", Bool, "fallback the request to index.html on missing static path, e.g. when pretty urls are used with SPA", "true"),
-        ];
+        RootFlags.Define(GoFlagKind.String, "hooksDir", "", "the directory with the JS app hooks" + NoHooks);
+        RootFlags.Define(GoFlagKind.Bool, "hooksWatch", true, "auto restart the app on hooks file change" + NoHooks);
+        RootFlags.Define(GoFlagKind.Int, "hooksPool", 15L, "the total prewarmed runtimes for the JS app hooks execution" + NoHooks);
+        RootFlags.Define(GoFlagKind.String, "migrationsDir", "", "the directory \"migrate create\" writes new migrations to \n(default \"migrations\" beside the data directory)");
+        RootFlags.Define(GoFlagKind.Bool, "automigrate", true, "accepted for PocketBase compatibility (C# migrations are compiled in and apply at serve)");
+        RootFlags.Define(GoFlagKind.String, "publicDir", Path.Combine(AppContext.BaseDirectory, "sb_public"), "the directory to serve static files");
+        RootFlags.Define(GoFlagKind.Bool, "indexFallback", true, "fallback the request to index.html on missing static path, e.g. when pretty urls are used with SPA");
     }
 
     // PocketBase's command tree: the root (not runnable, so it prints its help) with migrate, superuser (whose own
     // commands do the work) and serve, in the order PocketBase adds them (its "Did you mean this?" lists follow it).
-    private GoCommand BuildCommands()
+    private void AddCommands()
     {
-        var root = new GoCommand
-        {
-            Use = ExecutableName(),
-            Short = ExecutableName() + " CLI",
-            Version = AppVersion(),
-            IgnoreUnknownFlags = true,
-        };
-        root.PersistentFlags.AddRange(RootFlags());
-
         var migrate = new GoCommand
         {
             Use = "migrate",
@@ -246,7 +243,7 @@ public sealed partial class SmrutiApp
             // What shell completion offers for the first argument (PocketBase's migratecmd ValidArgs).
             ValidArgs = ["up", "down", "create", "collections"],
             SilenceUsage = true,
-            Run = (_, a) => MigrateCli.RunAsync(this, a, migrationsDir.Length > 0 ? migrationsDir : null),
+            RunE = (_, a) => MigrateCli.RunAsync(this, a, migrationsDir.Length > 0 ? migrationsDir : null),
         };
 
         var superuser = new GoCommand { Use = "superuser", Short = "Manage superusers" };
@@ -256,7 +253,7 @@ public sealed partial class SmrutiApp
             Example = "superuser " + example,
             Short = shortText,
             SilenceUsage = true,
-            Run = (_, a) => SuperuserCli.RunAsync(this, [name, .. a]),
+            RunE = (_, a) => SuperuserCli.RunAsync(this, [name, .. a]),
         };
         superuser.Add(
             Sub("upsert", "upsert test@example.com 1234567890", "Creates, or updates if email exists, a single superuser"),
@@ -271,21 +268,17 @@ public sealed partial class SmrutiApp
             Use = "serve",
             Short = "Starts the web server (default to 127.0.0.1:8090)",
             SilenceUsage = true,
-            Run = ServeAsync,
+            RunE = (cmd, a) => ServeAsync(cmd.Flags(), a),
         };
-        serve.PersistentFlags.AddRange(
-        [
-            new("origins", GoFlagSet.Kind.StringSlice, "CORS allowed domain origins list", "[*]"),
-            new("http", GoFlagSet.Kind.String, "TCP address to listen for the HTTP server (default to 127.0.0.1:8090)"),
-            new("https", GoFlagSet.Kind.String, "not supported: SmrutiBase has no built-in TLS; end TLS at a reverse proxy (nginx, Caddy) \nthat forwards to the --http address"),
-        ]);
+        var flags = serve.PersistentFlags();
+        flags.Define(GoFlagKind.StringSlice, "origins", new List<object?> { "*" }, "CORS allowed domain origins list");
+        flags.Define(GoFlagKind.String, "http", "", "TCP address to listen for the HTTP server (default to 127.0.0.1:8090)");
+        flags.Define(GoFlagKind.String, "https", "", "not supported: SmrutiBase has no built-in TLS; end TLS at a reverse proxy (nginx, Caddy) \nthat forwards to the --http address");
 
-        root.Add(migrate, superuser, serve);
+        rootCmd.Add(migrate, superuser, serve);
         // PocketBase's SetHelpCommand(&cobra.Command{Hidden: true}): "help" is no command, and shell completion lists
         // this one as an empty word.
-        root.HelpCommand = new GoCommand { Use = "", Hidden = true };
-        root.Add(root.HelpCommand);
-        return root;
+        rootCmd.SetHelpCommand(new GoCommand { Hidden = true });
     }
 
     // PocketBase's serverAddrToHost: the address the start banner and the installer link use.
@@ -296,33 +289,40 @@ public sealed partial class SmrutiApp
     // --https ask for its automatic TLS certificates, which SmrutiBase leaves to a reverse proxy.
     private async Task ServeAsync(GoFlagSet flags, IReadOnlyList<string> domains)
     {
-        if (domains.Count > 0 || flags.Get("https").Length > 0)
+        if (domains.Count > 0 || flags.GetString("https").Length > 0)
             throw new CommandException("serve with domain arguments or --https needs built-in TLS, which SmrutiBase doesn't have: " +
                 "run it behind a reverse proxy (nginx, Caddy) that ends TLS and forwards to the --http address");
-        var http = flags.Get("http") is { Length: > 0 } h ? h : "127.0.0.1:8090";
+        var http = flags.GetString("http") is { Length: > 0 } h ? h : "127.0.0.1:8090";
         var options = new ServeOptions(
             Http: http,
             DataDir: DataDir,
-            PublicDir: flags.Get("publicDir"),
+            PublicDir: flags.GetString("publicDir"),
             IndexFallback: flags.GetBool("indexFallback"),
             Origins: flags.GetStrings("origins"));
         var state = State;
         // PocketBase's apis.Serve: the pending migrations first; a failed one stops the command with its error
         await RunAllMigrationsAsync();
         var app = await AppHost.StartAsync(options, state);
-        // PocketBase 0.43's start banner (tests/probe/cors-probe.mjs prints it): bold green with the addresses in cyan on a
-        // terminal, plain text otherwise; the dashboard line only when the admin UI is embedded.
-        var baseUrl = ServeBaseUrl(http);
-        var color = !Console.IsOutputRedirected && Environment.GetEnvironmentVariable("TERM") != "dumb";
-        string Cyan(string s) => color ? $"\u001b[36m{s}\u001b[0m" : s;
-        Console.Out.Write(color ? $"\u001b[1;32m{GoLogTime()} Server started at {Cyan(baseUrl)}\n\u001b[0m" : $"{GoLogTime()} Server started at {baseUrl}\n");
-        if (state.Admin.Available) Console.Out.Write($"> Dashboard: {Cyan(baseUrl + "/_/")}\n");
-        Console.Out.Write($"> REST API:  {Cyan(baseUrl + "/api/")}\n");
+        StartBanner?.Invoke(ServeBaseUrl(http));
         // The server runs until OnTerminate's pbGracefulShutdown handler stops it.
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Lifetime.ApplicationStopped.Register(() => stopped.TrySetResult());
         await stopped.Task;
         // Stopped for a restart (RestartAsync): wait up to 3 seconds for execve, as PocketBase's Serve does.
         if (StoppingForRestart) await Task.Delay(TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>What prints the banner once the server listens (the serve event's StartBannerFunc).</summary>
+    internal Action<string>? StartBanner { get; set; }
+
+    // PocketBase 0.43's start banner (tests/probe/cors-probe.mjs prints it): bold green with the addresses in cyan on a
+    // terminal, plain text otherwise; the dashboard line only when the admin UI is embedded.
+    internal void PrintStartBanner(string baseUrl)
+    {
+        var color = !Console.IsOutputRedirected && Environment.GetEnvironmentVariable("TERM") != "dumb";
+        string Cyan(string s) => color ? $"\u001b[36m{s}\u001b[0m" : s;
+        Console.Out.Write(color ? $"\u001b[1;32m{GoLogTime()} Server started at {Cyan(baseUrl)}\n\u001b[0m" : $"{GoLogTime()} Server started at {baseUrl}\n");
+        if (State.Admin.Available) Console.Out.Write($"> Dashboard: {Cyan(baseUrl + "/_/")}\n");
+        Console.Out.Write($"> REST API:  {Cyan(baseUrl + "/api/")}\n");
     }
 }

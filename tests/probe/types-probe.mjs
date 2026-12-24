@@ -56,6 +56,7 @@ const values = `
   ["filesystem.System", () => fsys()], ["filesystem.File", () => $filesystem.fileFromBytes("abc", "a.txt")], ["blob.Attributes", () => { const f = fsys(); f.upload("abc", "types/a.txt"); return f.attributes("types/a.txt") }],
   ["blob.ListObject", () => fsys().list("types/")[0]], ["blob.Reader", () => { const r = fsys().getReader("types/a.txt"); r.close(); return r }],
   ["cobra.Command", () => $app.rootCmd], ["cobra.Command", () => new Command({ use: "x" })],
+  ["dbx.DB", () => $app.db().unwrap()], ["sql.ColumnType", () => { const r = $app.db().newQuery("SELECT 1 AS a").rows(); const t = r.columnTypes()[0]; r.close(); return t }],
   ["hook.Hook", () => $app.onBootstrap()], ["hook.TaggedHook", () => $app.onRecordCreate("x")], ["hook.Handler", () => $apis.requireAuth()],
   ["types.DateTime", () => new DateTime("2024-01-02 03:04:05Z")], ["time.Time", () => new DateTime("2024-01-02 03:04:05Z").time()], ["time.Location", () => new Timezone("UTC")],
   ["time.Month", () => new DateTime("2024-01-02 03:04:05Z").time().month()], ["time.Weekday", () => new DateTime("2024-01-02 03:04:05Z").time().weekday()],

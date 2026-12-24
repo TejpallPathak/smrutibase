@@ -51,11 +51,14 @@ internal sealed unsafe class LogQueue : IDisposable
     /// <summary>What the entries take, those the writer has taken but not freed included.</summary>
     public long Bytes => Volatile.Read(ref _bytes);
 
-    /// <summary>Adds an entry; returns how many there are now and what they take.</summary>
-    public (int Count, long Bytes) Add(int level, ReadOnlySpan<byte> message, ReadOnlySpan<byte> data)
+    /// <summary>
+    /// Adds an entry; returns how many there are now and what they take. Its time (in UTC ticks) is now, or
+    /// <paramref name="created"/>, where 0 stands for none.
+    /// </summary>
+    public (int Count, long Bytes) Add(int level, ReadOnlySpan<byte> message, ReadOnlySpan<byte> data, long created = -1)
     {
         var size = Header + message.Length + data.Length;
-        var created = DateTime.UtcNow.Ticks;
+        if (created < 0) created = DateTime.UtcNow.Ticks;
         lock (_gate)
         {
             if (_disposed) return (0, 0);

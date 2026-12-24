@@ -47,7 +47,7 @@ internal static class SqlApi
             {
                 await s.App.RunInTransactionAsync(() =>
                 {
-                    affected = new DbxDb(s.Data, DbxRoute.Nonconcurrent, data: true, context).NewQuery(query).Execute().RowsAffected;
+                    affected = new DbxDb(s.Data, DbxRoute.Nonconcurrent, data: true, context).NewQuery(query).Execute()!.RowsAffected;
                     return Task.CompletedTask;
                 });
             }

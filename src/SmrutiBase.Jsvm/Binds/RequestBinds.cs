@@ -150,7 +150,12 @@ internal static class RequestBinds
             ((GoRequestBody)s).Close();
             return JSValue.Undefined;
         }),
-        Later("maxBytesReader", "read", 1),
+        // goja gives Go a copy of the array, so a script gets the count only
+        new("read", 1, (vm, s, a) =>
+        {
+            var (n, eof) = CoreBinds.WaitFor(((GoRequestBody)s).GoReadAsync(SecurityBinds.Bytes(vm, a, 0)).AsTask());
+            return eof ? throw new GoEofError() : JSValue.Number(n);
+        }),
         new("reread", 0, (_, s, _) =>
         {
             ((GoRequestBody)s).Reread();
@@ -159,6 +164,107 @@ internal static class RequestBinds
     ]);
 
     static readonly JsClass<GoRequestBody> BodyClass = Struct<GoRequestBody>(BodyType);
+
+    // ---- e.request.multipartReader() ------------------------------------------------------------------------------
+
+    static readonly object ReaderKey = new();
+
+    /// <summary>Request.MultipartReader: the parts of the body one by one, in place of ParseMultipartForm.</summary>
+    public static JSValue MultipartReader(JsCall c, RequestEvent e)
+    {
+        var items = e.HttpContext.Items;
+        if (items.ContainsKey(ReaderKey)) throw new GoNetError("http: MultipartReader called twice");
+        if (Forms(e).Multipart is not null) throw new GoNetError("http: multipart handled by ParseMultipartForm");
+        items[ReaderKey] = true;
+        var type = First(e.Request.Headers.ContentType);
+        if (type.Length == 0 || !GoMediaType.TryParse(type, out var media, out var parameters, out var error) || error is not null
+            || media is not ("multipart/form-data" or "multipart/mixed"))
+            throw new GoProtocolError("request Content-Type isn't multipart/form-data");
+        if (!parameters.TryGetValue("boundary", out var boundary)) throw new GoProtocolError("no multipart boundary param in Content-Type");
+        return c.Return(new GoMultipartReader(e.GoBody(), boundary));
+    }
+
+    static JSValue Part(JsVm vm, object reader, bool raw) => vm.ToJs(CoreBinds.WaitFor(((GoMultipartReader)reader).NextPartAsync(raw, CancellationToken.None)));
+
+    static readonly GoType MultipartReaderType = new("multipart.Reader", [],
+    [
+        new("nextPart", 0, (vm, s, _) => Part(vm, s, raw: false)),
+        new("nextRawPart", 0, (vm, s, _) => Part(vm, s, raw: true)),
+        new("readForm", 1, (vm, s, a) => vm.ToJs(CoreBinds.WaitFor(((GoMultipartReader)s).ReadFormAsync(SecurityBinds.GoInt64(vm, JsVm.Arg(a, 0)), CancellationToken.None)))),
+    ]);
+
+    static readonly JsClass<GoMultipartReader> MultipartReaderClass = Struct<GoMultipartReader>(MultipartReaderType);
+
+    static readonly GoType PartType = new("multipart.Part",
+    [
+        new("header", (vm, s) => vm.ToJs(new GoMimeHeaderView(((GoMultipartPart)s).Header)), (_, _, _) => { }),
+    ],
+    [
+        new("close", 0, (_, s, _) =>
+        {
+            CoreBinds.Wait(((GoMultipartPart)s).SkipAsync(CancellationToken.None));
+            return JSValue.Undefined;
+        }),
+        new("fileName", 0, (vm, s, _) => vm.NewString(GoStr.ToText(((GoMultipartPart)s).FileName()))),
+        new("formName", 0, (vm, s, _) => vm.NewString(GoStr.ToText(((GoMultipartPart)s).FormName()))),
+        new("read", 1, (vm, s, a) =>
+        {
+            var buffer = SecurityBinds.Bytes(vm, a, 0);
+            var n = CoreBinds.WaitFor(((GoMultipartPart)s).ReadAsync(buffer, CancellationToken.None).AsTask());
+            return n == 0 && buffer.Length > 0 ? throw new GoEofError() : JSValue.Number(n);
+        }),
+    ]);
+
+    static readonly JsClass<GoMultipartPart> PartClass = Struct<GoMultipartPart>(PartType);
+
+    /// <summary>
+    /// Request.Write and WriteProxy: the request line, the headers and the body that is left, to a writer. A body that
+    /// was read before is shorter than its Content-Length, which is Go's error after the headers are written.
+    /// </summary>
+    public static void WriteRequest(JsCall c, HttpBinds.HttpRequestView r, bool proxy)
+    {
+        var write = FilesystemBinds.Writer(c.Vm, c.Args, 0);
+        var length = r.Request.ContentLength;
+        var chunked = length is null && r.Request.Headers.TransferEncoding.Count > 0;
+        var headers = GoHeaderOf(r.Headers ?? new HttpBinds.HeaderView(r.Request.Headers, request: true));
+        var request = new GoHttpRequest { Method = r.Request.Method, Url = HttpBinds.UrlOf(r), Host = GoStr.FromText(r.Request.Host.Value ?? ""), Header = headers };
+        write(GoHttpClient.WriteRequestHead(request, proxy, null, chunked ? -1 : length ?? 0));
+        if (length is null or 0 && !chunked) return;
+        var body = CoreBinds.WaitFor(r.Event.GoBody().ReadAllAsync(r.Request.HttpContext.RequestAborted));
+        if (chunked)
+        {
+            if (body.Length > 0) write(GoStr.Bytes(body.Length.ToString("x", CultureInfo.InvariantCulture) + "\r\n" + GoStr.FromBytes(body) + "\r\n"));
+            write("0\r\n\r\n"u8.ToArray());
+            return;
+        }
+        if (body.Length > 0) write(body);
+        if (body.Length != length)
+            throw new GoNetError("http: ContentLength=" + length!.Value.ToString(CultureInfo.InvariantCulture) + " with Body length " + body.Length.ToString(CultureInfo.InvariantCulture));
+    }
+
+    static GoHeader GoHeaderOf(HttpBinds.HeaderView view)
+    {
+        var headers = new GoHeader();
+        foreach (var (key, values) in view.Headers)
+            if (!view.Hidden(key))
+                foreach (var v in values) headers.Add(GoStr.FromText(key), GoStr.FromText(v ?? ""));
+        return headers;
+    }
+
+    /// <summary>Header.Write and WriteSubset: "Key: value" lines sorted by key, without those that <paramref name="exclude"/> maps to true.</summary>
+    public static void WriteHeader(JsCall c, HttpBinds.HeaderView view, bool subset)
+    {
+        var write = FilesystemBinds.Writer(c.Vm, c.Args, 0);
+        HashSet<string>? exclude = null;
+        if (subset && !c[1].IsNullish)
+        {
+            if (c.Any(1) is not Dictionary<string, object?> map)
+                throw SecurityBinds.Param(1, "could not convert " + SecurityBinds.GoString(c.Vm, c[1]) + " to map[string]bool");
+            exclude = new(map.Where(p => GoCast.ToBool(p.Value)).Select(p => p.Key), StringComparer.Ordinal);
+        }
+        var lines = GoHttpClient.HeaderLines(GoHeaderOf(view), exclude);
+        if (lines.Length > 0) write(GoStr.Bytes(lines));
+    }
 
     static readonly GoType MultipartFormType = new("multipart.Form",
     [
@@ -185,6 +291,8 @@ internal static class RequestBinds
     {
         GC.KeepAlive(BodyClass);
         GC.KeepAlive(MultipartFormClass);
+        GC.KeepAlive(MultipartReaderClass);
+        GC.KeepAlive(PartClass);
     }
 
     // ---- the event's answers ------------------------------------------------------------------------------------
@@ -407,7 +515,10 @@ internal static class RequestBinds
         if (ct.StartsWith("multipart/form-data", StringComparison.Ordinal)) err = ParseMultipartForm(e);
         else if (ct.StartsWith("application/x-www-form-urlencoded", StringComparison.Ordinal)) err = ParseForm(e);
         else if (ct.StartsWith("text/xml", StringComparison.Ordinal) || ct.StartsWith("application/xml", StringComparison.Ordinal))
-            throw new NotSupportedYetException("e.bindBody of an XML body");
+        {
+            XmlBinds.Decode(CoreBinds.WaitFor(e.GoBody().ReadAllAsync(e.HttpContext.RequestAborted)), dst);
+            return;
+        }
         else throw ApiException.Create(400, "Unsupported Content-Type");
         if (err is not null) throw err;
         UnmarshalRequestData(Forms(e).Form!.Values, dst);
@@ -607,7 +718,7 @@ internal static class RequestBinds
         }
     }
 
-    static object? ParseTime(DbxType t, string text)
+    internal static object? ParseTime(DbxType t, string text)
     {
         try
         {

@@ -116,12 +116,13 @@ internal static class AppHost
         });
 
         var listening = false;
-        await s.App.ServeHook.Trigger(new ServeEvent { App = s.App, Router = router, Server = app }, async e =>
+        await s.App.ServeHook.Trigger(new ServeEvent { App = s.App, Router = router, Server = app, StartBannerFunc = s.App.PrintStartBanner }, async e =>
         {
             e.Router.Build(app, s.App);
             try { await app.StartAsync(); }
             catch (IOException ex) { throw new SmrutiApp.CommandException(GoNet.BindError(listen, ex)); }
             listening = true;
+            s.App.StartBanner = e.StartBannerFunc;
             // PocketBase's loadInstaller, in the background: the first superuser through the browser when there is none.
             if (e.InstallerFunc is { } installerFunc)
             {

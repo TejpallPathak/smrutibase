@@ -192,6 +192,26 @@ internal sealed partial class DbxQuery
     /// <summary>recordQuery's one and all hooks: rows read into records of this collection.</summary>
     public Collection? RecordsOf { get; set; }
 
+    /// <summary>dbx's WithExecHook: given the query and its work, which it may run, skip or repeat.</summary>
+    public Action<DbxQuery, Action>? ExecHook { get; private set; }
+
+    /// <summary>dbx's WithOneHook and WithAllHook: given the query, the target and the scan of the rows into a target.</summary>
+    public Action<DbxQuery, object?, Action<object?>>? OneHook { get; set; }
+
+    /// <inheritdoc cref="OneHook"/>
+    public Action<DbxQuery, object?, Action<object?>>? AllHook { get; set; }
+
+    /// <summary>dbx's LogFunc, PerfFunc, QueryLogFunc and ExecLogFunc, set by a program.</summary>
+    public DbxLogFuncs? Logs { get; set; }
+
+    /// <summary>A query has one exec hook, so this one takes the place of PocketBase's lock retry.</summary>
+    public DbxQuery WithExecHook(Action<DbxQuery, Action>? hook)
+    {
+        ExecHook = hook;
+        LockRetry = false;
+        return this;
+    }
+
     public DbxQuery Bind(Dictionary<string, object?> p)
     {
         if (Params.Count == 0) Params = p;
@@ -200,7 +220,8 @@ internal sealed partial class DbxQuery
         return this;
     }
 
-    public DbxResult Execute() => ExecWrap(() => Run("Execute", (c, args) => DbxDriver.Exec(c, _raw, args)));
+    /// <summary>dbx's Query.Execute; null when an exec hook didn't run it.</summary>
+    public DbxResult? Execute() => ExecWrap(() => Run("Execute", (c, args) => DbxDriver.Exec(c, _raw, args)));
 
     /// <summary>
     /// A transaction the text leaves open on a pooled connection is rolled back (the SQL console). PocketBase keeps it, so
@@ -221,7 +242,8 @@ internal sealed partial class DbxQuery
         ExecWrap(() =>
         {
             var rows = RowsCore(1);
-            if (RecordsOf is { } collection && target is Rec)
+            if (OneHook is { } hook) hook(this, target, to => DbxScan.One(rows, to));
+            else if (RecordsOf is { } collection && target is Rec)
             {
                 var data = new DbxNullStringMap();
                 DbxScan.One(rows, data);
@@ -236,7 +258,8 @@ internal sealed partial class DbxQuery
     public void All(object? target) => ExecWrap(() =>
     {
         var rows = RowsCore(int.MaxValue);
-        if (RecordsOf is { } collection && target is GoSlice { Elem: { Kind: GoKind.Ptr, Elem.Kind: GoKind.Record } } slice)
+        if (AllHook is { } hook) hook(this, target, to => DbxScan.All(rows, to));
+        else if (RecordsOf is { } collection && target is GoSlice { Elem: { Kind: GoKind.Ptr, Elem.Kind: GoKind.Record } } slice)
         {
             var maps = new GoSlice(DbxType.NullStringMap);
             DbxScan.All(rows, maps);
@@ -270,19 +293,29 @@ internal sealed partial class DbxQuery
         for (var i = 0; i < _placeholders.Length; i++)
             values[i] = Params.TryGetValue(_placeholders[i], out var v) ? v : throw new DbxError("Named parameter not found: " + _placeholders[i]);
         var started = Stopwatch.GetTimestamp();
+        object? done = null;
+        DbxError? failed = null;
         try
         {
             if (Canceled) throw new DbxError(GoContext.CanceledText);
             if (Context?.Err() is { } over) throw new DbxError(over);
             var args = DbxDriver.Args(values);
-            return Owner.Db.Dbx(Concurrent, LockRetry, c =>
+            var result = Owner.Db.Dbx(Concurrent, LockRetry, c =>
             {
                 try { return work(c, args); }
                 finally { if (EndsTransactions) DbxDriver.EndTransaction(c); }
             }, Context?.DeadlineMs);
+            done = result;
+            return result;
+        }
+        catch (DbxError e) when (Logs is not null)
+        {
+            failed = e;
+            throw;
         }
         finally
         {
+            Logs?.Write(this, kind, Stopwatch.GetElapsedTime(started), LogSql(), done, failed);
             if (Owner.IsData && Db.PrintSql)
             {
                 // PocketBase's QueryLogFunc and ExecLogFunc in dev mode: float64(t.Milliseconds()) with "%.2f".
@@ -296,8 +329,14 @@ internal sealed partial class DbxQuery
     private const int MaxLockRetries = 12;
 
     // dbx's execWrap with PocketBase's execLockRetry hook when set.
-    private T ExecWrap<T>(Func<T> op)
+    private T? ExecWrap<T>(Func<T> op)
     {
+        if (ExecHook is { } hook)
+        {
+            var result = default(T);
+            hook(this, () => result = op());
+            return result;
+        }
         if (!LockRetry) return op();
         var attempt = 1;
         while (true)
@@ -441,6 +480,18 @@ internal sealed partial class DbxQuery
 
     [GeneratedRegex(@"\]\]([^'""])?")]
     private static partial Regex LogColumnClose();
+}
+
+/// <summary>What a program's dbx log functions get after each statement: its kind, time, text, result and error.</summary>
+internal abstract class DbxLogFuncs
+{
+    /// <param name="query">The query.</param>
+    /// <param name="kind">"Execute" or "Query".</param>
+    /// <param name="took">How long the driver took.</param>
+    /// <param name="sql">The text with its values written in.</param>
+    /// <param name="result">The <see cref="DbxResult"/> or the <see cref="DbxRows"/>; null after an error.</param>
+    /// <param name="error">The error, if any.</param>
+    public abstract void Write(DbxQuery query, string kind, TimeSpan took, string sql, object? result, DbxError? error);
 }
 
 /// <summary>dbx's SelectQuery, built by its SQLite query builder (<see cref="DbxQueryBuilder"/>).</summary>

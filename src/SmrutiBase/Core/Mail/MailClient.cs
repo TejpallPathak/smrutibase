@@ -72,6 +72,12 @@ internal static class MailJson
         "{" + string.Join(',', (map ?? []).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => Str(p.Key) + ":" + value(p.Value))) + "}";
 }
 
+/// <summary>mailer.SendEvent: a client is about to send a message.</summary>
+internal sealed class MailSendEvent : HookEvent
+{
+    public required MailMessage Message { get; set; }
+}
+
 /// <summary>
 /// A mail client (PocketBase's mailer.Mailer from <c>app.NewMailClient()</c>): SMTP with the settings of the moment it
 /// was made when smtp.enabled, otherwise the system's sendmail. <see cref="SendAsync"/> fires
@@ -108,14 +114,36 @@ public sealed class MailClient
     /// <see cref="SendAsync"/> as a script calls it, which may pass no message (Go's nil pointer): the OnMailerSend
     /// handlers run with none, and sending none panics, as Go's nil pointer dereference does.
     /// </summary>
-    internal Task SendMessageOrNilAsync(MailMessage? message) =>
-        _app.MailerSendHook.Trigger(new MailerEvent { App = _app, Mailer = this, Message = message! }, e =>
+    internal Task SendMessageOrNilAsync(MailMessage? message)
+    {
+        var e = new MailSendEvent { Message = message! };
+        return _onSend is null ? AnnounceAsync(e, DeliverAsync) : _onSend.Trigger(e, DeliverAsync);
+    }
+
+    private Hook<MailSendEvent>? _onSend;
+
+    /// <summary>mailer.SendInterceptor: this client's own hook, whose first handler fires the app's OnMailerSend.</summary>
+    internal Hook<MailSendEvent> OnSend()
+    {
+        if (_onSend is not null) return _onSend;
+        var hook = new Hook<MailSendEvent>();
+        hook.Bind(new HookHandler<MailSendEvent> { Id = "__pbMailerOnSend__", Func = e => AnnounceAsync(e, x => x.Next()) });
+        return _onSend = hook;
+    }
+
+    private Task AnnounceAsync(MailSendEvent e, Func<MailSendEvent, Task> next) =>
+        _app.MailerSendHook.Trigger(new MailerEvent { App = _app, Mailer = this, Message = e.Message }, ae =>
         {
-            if (e.Message is null) throw new GoPanicException("runtime error: invalid memory address or nil pointer dereference");
+            e.Message = ae.Message;
             // In dev mode PocketBase prints every mail it sends (its __pbMailerOnSend__ handler).
-            if (_app.IsDev()) PrintDevMail(e.Message);
-            return _smtp is null ? MailSender.SendmailAsync(e.Message) : MailSender.SendSmtpAsync(_smtp, e.Message);
+            if (_app.IsDev()) PrintDevMail(ae.Message ?? throw NoMessage());
+            return next(e);
         });
+
+    private Task DeliverAsync(MailSendEvent e) => e.Message is null ? throw NoMessage()
+        : _smtp is null ? MailSender.SendmailAsync(e.Message) : MailSender.SendSmtpAsync(_smtp, e.Message);
+
+    private static GoPanicException NoMessage() => new("runtime error: invalid memory address or nil pointer dereference");
 
     // The print: Go's %v of the addresses ({Name Address}), the subject, the attachment names, then the text part, or the
     // HTML when there is none yet, each line indented by 8 spaces.

@@ -70,7 +70,31 @@ internal static class DbxBinds
         .Method("generatePlaceholder", 1, (c, _) => c.Vm.NewString("?"))
         .Method("model", 1, (c, db) => c.Return(new DbxModelQuery(db, ModelArg(c, 0, "Builder.model"))))
         // dualDBBuilder's QueryBuilder is its concurrent builder's
-        .Method("queryBuilder", 0, (c, db) => c.Return(new QueryBuilderRef(db)));
+        .Method("queryBuilder", 0, (c, db) => c.Return(new QueryBuilderRef(db)))
+        .Method("unwrap", 0, (c, db) => c.Return(Raw(db)));
+
+    // PocketBase's dualDBBuilder and a *dbx.DB: the pool under the builder (the dual one's readers).
+    static RawDb Raw(DbxDb db) => new(new DbxDb(db.Db, db.Route == DbxRoute.Nonconcurrent ? DbxRoute.Nonconcurrent : DbxRoute.Concurrent, db.IsData, db.Context));
+
+    /// <summary>dbx's DB: a builder with its pool's own members.</summary>
+    sealed class RawDb(DbxDb builder) : IJsProxy
+    {
+        public DbxDb Builder { get; } = builder;
+        public object Target => Builder;
+    }
+
+    static readonly JsClass<RawDb> RawDbClass = new JsClass<RawDb>("DB", BuilderClass)
+        .Property("builder", (vm, db) => vm.ToJs(db.Builder))
+        .Property("fieldMapper", (vm, _) => DbxHookBinds.FieldMapper(vm))
+        .Property("tableMapper", (vm, _) => DbxHookBinds.TableMapper(vm))
+        .Method("clone", 0, (c, db) => c.Return(Raw(db.Builder)))
+        .Method("context", 0, (c, db) => c.Return(db.Builder.Context))
+        .Method("withContext", 1, (c, db) => c.Return(new RawDb(new DbxDb(db.Builder.Db, db.Builder.Route, db.Builder.IsData, AppBinds.ContextOf(c.Any(0))))))
+        .Method("driverName", 0, (c, _) => c.Vm.NewString("sqlite"))
+        .Method("quoteTableName", 1, (c, _) => c.Vm.NewString(DbxQuote.TableName(c.String(0))))
+        .Method("quoteColumnName", 1, (c, _) => c.Vm.NewString(DbxQuote.ColumnName(c.String(0))))
+        .UnsupportedMethods("begin", "beginTx", "transactional", "transactionalContext", "wrap", "db", "close")
+        .Unsupported("logFunc", "perfFunc", "queryLogFunc", "execLogFunc");
 
     // dbx's ModelQuery (no exported fields: goja writes it as {}).
     static readonly JsClass<DbxModelQuery> ModelQueryClass = new JsClass<DbxModelQuery>("ModelQuery")
@@ -88,7 +112,7 @@ internal static class DbxBinds
 
     // dbx's SqliteQueryBuilder: its embedded *BaseQueryBuilder is its one exported field, whose db isn't exported.
     static readonly JsClass<QueryBuilderRef> QueryBuilderClass = new JsClass<QueryBuilderRef>("QueryBuilder")
-        .Method("db", 0, (c, q) => c.Return(new DbxDb(q.Builder.Db, q.Builder.Route == DbxRoute.Nonconcurrent ? DbxRoute.Nonconcurrent : DbxRoute.Concurrent, q.Builder.IsData)))
+        .Method("db", 0, (c, q) => c.Return(Raw(q.Builder)))
         .Method("buildSelect", 3, (c, _) => c.Vm.NewString(DbxQueryBuilder.BuildSelect(StringSlice(c, 0), c.Bool(1), c.String(2))))
         .Method("buildFrom", 1, (c, _) => c.Vm.NewString(DbxQueryBuilder.BuildFrom(StringSlice(c, 0))))
         .Method("buildGroupBy", 1, (c, _) => c.Vm.NewString(DbxQueryBuilder.BuildGroupBy(StringSlice(c, 0))))
@@ -183,8 +207,10 @@ internal static class DbxBinds
             return c.Vm.Dup(c.This);
         })
         .Method("context", 0, (c, q) => c.Return(q.Context ?? GoContext.Background))
-        .Method("info", 0, (c, q) => c.Return(q.Info()))
-        .UnsupportedMethods("withBuildHook", "withOneHook", "withAllHook");
+        .Method("info", 0, DbxHookBinds.Info)
+        .Method("withBuildHook", 1, DbxHookBinds.WithBuildHook)
+        .Property("fieldMapper", (vm, _) => DbxHookBinds.FieldMapper(vm))
+        .Property("tableMapper", (vm, _) => DbxHookBinds.TableMapper(vm));
 
     static readonly JsClass<DbxQuery> QueryClass = new JsClass<DbxQuery>("Query")
         .Method("sql", 0, (c, q) => c.Vm.NewString(q.Sql))
@@ -209,7 +235,11 @@ internal static class DbxBinds
             return c.Vm.Dup(c.This);
         })
         .Method("context", 0, (c, q) => c.Return(q.Context ?? GoContext.Background))
-        .UnsupportedMethods("withExecHook", "withOneHook", "withAllHook")
+        .Method("withExecHook", 1, DbxHookBinds.WithExecHook)
+        .Method("withOneHook", 1, DbxHookBinds.WithOneHook)
+        .Method("withAllHook", 1, DbxHookBinds.WithAllHook)
+        .Property("fieldMapper", (vm, _) => DbxHookBinds.FieldMapper(vm))
+        .LogFields()
         // dbx's Query.LastError is a field
         .Value("lastError", q => q.LastError is { } error ? new DbxError(error) : null);
 
@@ -230,7 +260,7 @@ internal static class DbxBinds
         .Action("close", 0, (_, r) => r.Closed = true)
         .Method("err", 0, (c, r) => r.IterError is { } e ? c.Return(new DbxError(e)) : JSValue.Null)
         .Method("nextResultSet", 0, (_, _) => JSValue.Bool(false))
-        .UnsupportedMethods("columnTypes");
+        .Method("columnTypes", 0, DbxHookBinds.ColumnTypes);
 
     // ---- scan targets -----------------------------------------------------------------------------------------------
 
@@ -240,8 +270,13 @@ internal static class DbxBinds
     // arrayOf(model): a real array of the slice's items, standing for the slice.
     static readonly JsClass<GoSlice> SliceClass = new JsClass<GoSlice>("Slice").ArrayOf(s => s.Items);
 
-    // A pointer (the null helpers, a pointer field once set): its JSON is the value's.
-    static readonly JsClass<GoPtr> PtrClass = new JsClass<GoPtr>("Ptr").Json(p => p.MarshalGoJson());
+    // A pointer (the null helpers, a pointer field once set): its JSON is the value's, and a number, string or boolean
+    // is its value in an expression, as goja's wrapper of one is.
+    static readonly JsClass<GoPtr> PtrClass = new JsClass<GoPtr>("Ptr")
+        .Method("valueOf", 0, (c, p) => p.Value is string or long or double or bool ? c.Return(p.Value) : c.Vm.Dup(c.This))
+        .Method("toString", 0, (c, p) => c.Vm.NewString(p.Value is string or long or bool ? GoCast.ToString(p.Value)
+            : p.Value is double d ? JsConvert.Format(d) : "[object Object]"))
+        .Json(p => p.MarshalGoJson());
 
     // types.JSONMap[any]: its methods only (goja doesn't show a named map type's entries); its JSON is the map's.
     static readonly JsClass<GoJsonMap> JsonMapClass = new JsClass<GoJsonMap>("JSONMap")
@@ -264,6 +299,8 @@ internal static class DbxBinds
     /// <summary>Registers the classes before any VM is made.</summary>
     public static void Init()
     {
+        DbxHookBinds.Init();
+        GC.KeepAlive(RawDbClass);
         GC.KeepAlive(HashExpClass);
         GC.KeepAlive(LikeExpClass);
         GC.KeepAlive(BuilderClass);
@@ -648,7 +685,7 @@ internal static class DbxBinds
 
     // all() and column(): the slice the array stands for is filled, then the array shows it (also after an error,
     // as Go's slice keeps what was appended).
-    static JSValue Fill(JsCall c, Action<object?> fill)
+    internal static JSValue Fill(JsCall c, Action<object?> fill)
     {
         var target = c.Any(0);
         try

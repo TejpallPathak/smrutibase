@@ -199,21 +199,7 @@ public sealed class AuthOptions
                         if (o.TryGetProperty("emailTemplate", out var t)) MergeTemplate(ref AuthAlertTemplate, t);
                     });
                     break;
-                case "oauth2":
-                    Obj(p.Value, () => { Providers = []; MappedId = MappedName = MappedUsername = MappedAvatarUrl = ""; OAuth2Enabled = false; }, o =>
-                    {
-                        if (o.TryGetProperty("providers", out var list)) MergeProviders(list);
-                        if (o.TryGetProperty("mappedFields", out var m))
-                            Obj(m, () => MappedId = MappedName = MappedUsername = MappedAvatarUrl = "", mo =>
-                            {
-                                if (mo.TryGetProperty("id", out var v)) MappedId = Str(v);
-                                if (mo.TryGetProperty("name", out v)) MappedName = Str(v);
-                                if (mo.TryGetProperty("username", out v)) MappedUsername = Str(v);
-                                if (mo.TryGetProperty("avatarURL", out v)) MappedAvatarUrl = Str(v);
-                            });
-                        if (o.TryGetProperty("enabled", out var e)) OAuth2Enabled = Bool(e);
-                    });
-                    break;
+                case "oauth2": MergeOAuth2(p.Value); break;
                 case "passwordAuth":
                     Obj(p.Value, () => { PasswordEnabled = false; IdentityFields = []; }, o =>
                     {
@@ -248,6 +234,22 @@ public sealed class AuthOptions
                 case "confirmEmailChangeTemplate": MergeTemplate(ref ConfirmEmailChangeTemplate, p.Value); break;
             }
     }
+
+    /// <summary>PocketBase's OAuth2Config.UnmarshalJSON: <paramref name="value"/> decoded onto the OAuth2 options.</summary>
+    internal void MergeOAuth2(JsonElement value) =>
+        Obj(value, () => { Providers = []; MappedId = MappedName = MappedUsername = MappedAvatarUrl = ""; OAuth2Enabled = false; }, o =>
+        {
+            if (o.TryGetProperty("providers", out var list)) MergeProviders(list);
+            if (o.TryGetProperty("mappedFields", out var m))
+                Obj(m, () => MappedId = MappedName = MappedUsername = MappedAvatarUrl = "", mo =>
+                {
+                    if (mo.TryGetProperty("id", out var v)) MappedId = Str(v);
+                    if (mo.TryGetProperty("name", out v)) MappedName = Str(v);
+                    if (mo.TryGetProperty("username", out v)) MappedUsername = Str(v);
+                    if (mo.TryGetProperty("avatarURL", out v)) MappedAvatarUrl = Str(v);
+                });
+            if (o.TryGetProperty("enabled", out var e)) OAuth2Enabled = Bool(e);
+        });
 
     /// <summary>
     /// Reads the stored options. Databases from before task B6 kept only "authSecret", "authDuration" and "manageRule";

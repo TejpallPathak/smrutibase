@@ -460,6 +460,9 @@ public sealed class ServeEvent : HookEvent
     /// installer off.
     /// </summary>
     public Func<SmrutiApp, Rec, string, Task>? InstallerFunc { get; set; } = Apis.DefaultInstallerFunc;
+
+    /// <summary>What prints the start banner, given the server's base address (PocketBase's <c>ServeEvent.StartBannerFunc</c>); null: nothing.</summary>
+    internal Action<string>? StartBannerFunc { get; set; }
 }
 
 /// <summary>A request about one record: view, create, update or delete (PocketBase's <c>core.RecordRequestEvent</c>).</summary>

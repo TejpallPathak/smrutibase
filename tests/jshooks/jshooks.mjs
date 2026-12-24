@@ -286,6 +286,16 @@ async function scenario(kind) {
     await step('api: transactions with onComplete, contexts, the cron scheduler, logs, time zones, the realtime broker', () => get('/js/api/app', { method: 'POST' }));
     await step('api: Buffer, hooks bound on $app, field and collection methods, a dry submit, query contexts', () => get('/js/api/extras', { method: 'POST' }));
     await step('api: store functions, ignoreUnchangedFields, URLs, settings checks, durations', () => get('/js/api/members', { method: 'POST' }));
+    await step('api: lists changed in place, settings sections as JSON, store objects, a file time in a record, error classes after a transaction', () => get('/js/api/live', { method: 'POST' }));
+    await step('api: a query hook, scan and unmarshalJSON, hooks bound and unbound, a file system hook', () => get('/js/api/rare', { method: 'POST' }));
+    await step('api: e.bindBody of an XML body, and one that is cut off', async () => {
+      const xml = (body) => get('/js/api/xml', { method: 'POST', headers: { 'content-type': 'application/xml' }, body });
+      return { status: 200, body: [await xml('<m><name>ann &amp; bo</name><n>5</n><ok>true</ok></m>'), await xml('<m><name>ann')] };
+    });
+    await step('api: routes and a group added in onServe', async () => {
+      const a = await fetch(`${base}/js/onserve/a/7`);
+      return { status: 200, body: [a.status, a.headers.get('x-group'), await a.text(), await get('/js/onserve-post', { method: 'POST' }), (await get('/js/onserve-post')).status] };
+    });
     await step('$apis: gzip, static from $os.dirFS, enrichRecord, recordAuthResponse', async () => {
       const parts = [];
       for (const [path, encoding] of [['gzip/json', 'gzip'], ['gzip/raw', 'gzip'], ['gzip/raw', 'identity'], ['fs/data.json', 'identity'], ['fs/withindex', 'identity'], ['fs/none', 'identity']]) {

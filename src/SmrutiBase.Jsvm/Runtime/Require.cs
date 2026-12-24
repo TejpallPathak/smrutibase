@@ -36,7 +36,8 @@ internal sealed class RequireRegistry
     /// <summary>Adds the global <c>require</c> function to a VM (goja_nodejs's <c>Enable</c>).</summary>
     public RequireModule Enable(JsRuntime runtime)
     {
-        var module = new RequireModule(this, runtime);
+        // An item of the VM, so that its modules are let go with it: a module kept alive keeps the whole VM's memory.
+        var module = runtime.Item("require", () => new RequireModule(this, runtime));
         runtime.SetFunction("require", 1, (vm, _, args) =>
         {
             var name = vm.ToNetString(JsVm.Arg(args, 0));

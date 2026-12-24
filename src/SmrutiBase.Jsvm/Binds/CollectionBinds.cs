@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using SmrutiBase.Jsvm.QuickJs;
 using SmrutiBase.Jsvm.Runtime;
@@ -28,6 +29,13 @@ internal static class CollectionBinds
         .Value("viewQuery", c => c.ViewQuery, (c, v) => c.ViewQuery = GoCast.ToString(v))
         .Value("fields", c => c.Fields, (c, v) => c.Fields = FieldList(v))
         .Value("indexes", c => new JsonStringArray(c.Indexes), (c, v) => c.Indexes = Strings(v))
+        .Value("rawOptions", c => c.RawOptions, (c, v) => c.RawOptionsSet = v switch
+        {
+            null => new GoJsonRaw(null),
+            GoJsonRaw r => r,
+            byte[] b => new GoJsonRaw(Encoding.UTF8.GetString(b)),
+            var other => new GoJsonRaw(GoCast.ToString(other)),
+        })
         // the auth options (Go's embedded collectionAuthOptions)
         .Value("authRule", c => c.Auth.AuthRule, (c, v) => c.Auth.AuthRule = Rule(v))
         .Value("manageRule", c => c.Auth.ManageRule, (c, v) => c.Auth.ManageRule = Rule(v))
@@ -79,35 +87,31 @@ internal static class CollectionBinds
     }
 
     internal static readonly JsClass<JsonStringArray> JsonArrayClass = new JsClass<JsonStringArray>("JSONArray")
-        .ArrayOf(a => a.Items)
+        .SliceOf(a => a.Items, SliceKind.Strings with { GoType = "JSONArray", List = a => ((JsonStringArray)a).Items })
         .Stringer(a => GoJsonWriter.TryMarshal(a.Items) ?? "[]");
 
     // ---- core.FieldsList --------------------------------------------------------------------------------------------
 
     internal static readonly JsClass<List<Field>> FieldsListClass = new JsClass<List<Field>>("FieldsList")
-        .ArrayOf(l => l)
+        .SliceOf(l => l, SliceKind.Of("core.Field", v => v as Field) with { List = l => (List<Field>)l })
         .Action("add", 0, (c, l) =>
         {
             for (var i = 0; i < c.Count; i++) Add(l, -1, FieldArg(c.Any(i)));
-            Refill(c, l);
         })
         .Action("addAt", 1, (c, l) =>
         {
             var pos = (int)Math.Clamp(c.Int(0), 0, int.MaxValue);
             for (var i = 1; i < c.Count; i++) Add(l, pos + i - 1, FieldArg(c.Any(i)));
-            Refill(c, l);
         })
         .Action("addMarshaledJSON", 1, (c, l) =>
         {
             foreach (var f in FieldsFromJson(Bytes(c.Any(0)))) Add(l, -1, f);
-            Refill(c, l);
         })
         .Action("addMarshaledJSONAt", 2, (c, l) =>
         {
             var pos = (int)Math.Clamp(c.Int(0), 0, int.MaxValue);
             var i = 0;
             foreach (var f in FieldsFromJson(Bytes(c.Any(1)))) Add(l, pos + i++, f);
-            Refill(c, l);
         })
         .Method("getById", 1, (c, l) =>
         {
@@ -123,13 +127,11 @@ internal static class CollectionBinds
         {
             var id = c.String(0);
             l.RemoveAll(f => f.Id == id);
-            Refill(c, l);
         })
         .Action("removeByName", 1, (c, l) =>
         {
             var name = c.String(0);
             l.RemoveAll(f => f.Name == name);
-            Refill(c, l);
         })
         .Method("fieldNames", 0, (c, l) => c.Return(l.Select(f => f.Name).ToList()))
         .Method("asMap", 0, (c, l) => c.Return(l.GroupBy(f => f.Name).ToDictionary(g => g.Key, g => (object?)g.Last())))
@@ -148,7 +150,6 @@ internal static class CollectionBinds
         var fields = FieldsFromJson(SecurityBinds.Bytes(c.Vm, [c[0]], 0)).ToList();
         l.Clear();
         foreach (var f in fields) Add(l, -1, f);
-        Refill(c, l);
     }
 
     // ---- fields -----------------------------------------------------------------------------------------------------
@@ -191,7 +192,10 @@ internal static class CollectionBinds
     static readonly Dictionary<string, JsClass<Field>> FieldClasses = GoTypeNames.ToDictionary(p => p.Key, p =>
     {
         var cls = new JsClass<Field>(p.Value, FieldBase, register: false);
-        foreach (var name in TypeProperties[p.Key]) cls.Value(name, f => GetProperty(f, name), (f, v) => SetProperty(f, name, v));
+        foreach (var name in TypeProperties[p.Key])
+            if (name is "values" or "mimeTypes" or "thumbs" or "onlyDomains" or "exceptDomains")
+                cls.List(name, SliceKind.Strings, f => GetProperty(f, name)!, (f, v) => SetProperty(f, name, v));
+            else cls.Value(name, f => GetProperty(f, name), (f, v) => SetProperty(f, name, v));
         TypeMethods(cls, p.Key);
         return cls.Json(FieldJson);
     }, StringComparer.Ordinal);
@@ -286,8 +290,19 @@ internal static class CollectionBinds
             {
                 if (RecordValidation.PlainTextError(f, c.String(0)) is { } error) throw new GoError(GoErrorText.Raw(error));
             });
-        // the field's part in a save, which only the model layer runs
-        if (type is "text" or "autodate" or "password" or "file") cls.UnsupportedMethod("intercept", 4);
+        // the field's part in a step of a save, around the given function
+        if (type is "text" or "autodate" or "password" or "file")
+            cls.Action("intercept", 4, (c, f) =>
+            {
+                var app = AppArg(c);
+                var record = AppBinds.RecordArg(c, 1);
+                var next = CommandBinds.FunctionArg(c, 3, "func() error") ?? throw new GoPanicException(GoStructs.NilPanic);
+                CoreBinds.Wait(app.InterceptAsync(f, record, c.String(2), () =>
+                {
+                    next.CallPlain();
+                    return Task.CompletedTask;
+                }));
+            });
     }
 
     static object? GetProperty(Field f, string name) => name switch
@@ -435,34 +450,46 @@ internal static class CollectionBinds
     internal static readonly JsClass<AuthAlertView> AuthAlertClass = new JsClass<AuthAlertView>("AuthAlertConfig")
         .Value("enabled", v => v.A.AuthAlertEnabled, (v, x) => v.A.AuthAlertEnabled = GoCast.ToBool(x))
         .Value("emailTemplate", v => v.A.AuthAlertTemplate, (v, x) => v.A.AuthAlertTemplate = Template(x, v.A.AuthAlertTemplate))
+        .JsonFields()
         .Method("validate", 0, (_, v) => Check(v.A, "authAlert"));
 
     internal static readonly JsClass<OAuth2View> OAuth2Class = new JsClass<OAuth2View>("OAuth2Config")
-        .Value("enabled", v => v.A.OAuth2Enabled, (v, x) => v.A.OAuth2Enabled = GoCast.ToBool(x))
+        .List("providers", SliceKind.Of("core.OAuth2ProviderConfig", v => v is null ? new OAuth2Provider() : ProviderOf(v)?.Clone(), () => new OAuth2Provider()),
+            v => v.A.Providers, (v, x) => v.A.Providers = Providers(x))
         .Value("mappedFields", v => new MappedFieldsView(v.A))
-        .Value("providers", v => v.A.Providers, (v, x) => v.A.Providers = Providers(x))
+        .Value("enabled", v => v.A.OAuth2Enabled, (v, x) => v.A.OAuth2Enabled = GoCast.ToBool(x))
+        .JsonFields()
         .Method("validate", 0, (_, v) => Check(v.A, "oauth2"))
+        .Action("unmarshalJSON", 1, (c, v) =>
+        {
+            using var doc = ModelBinds.DecodeJson(SecurityBinds.Bytes(c.Vm, c.Args, 0), CollectionJson.OAuth2Form);
+            v.A.MergeOAuth2(doc.RootElement);
+        })
         .Method("getProviderConfig", 1, (c, v) =>
         {
             var name = c.String(0);
-            return c.Return(v.A.Providers.FirstOrDefault(p => p.Name == name));
+            var found = v.A.Providers.FirstOrDefault(p => p.Name == name);
+            return c.Return(new List<object?> { found ?? new OAuth2Provider(), found is not null });
         });
 
     internal static readonly JsClass<MappedFieldsView> MappedFieldsClass = new JsClass<MappedFieldsView>("OAuth2KnownFields")
         .Value("id", v => v.A.MappedId, (v, x) => v.A.MappedId = GoCast.ToString(x))
         .Value("name", v => v.A.MappedName, (v, x) => v.A.MappedName = GoCast.ToString(x))
         .Value("username", v => v.A.MappedUsername, (v, x) => v.A.MappedUsername = GoCast.ToString(x))
-        .Value("avatarURL", v => v.A.MappedAvatarUrl, (v, x) => v.A.MappedAvatarUrl = GoCast.ToString(x));
+        .Value("avatarURL", v => v.A.MappedAvatarUrl, (v, x) => v.A.MappedAvatarUrl = GoCast.ToString(x))
+        .JsonFields();
 
     internal static readonly JsClass<PasswordAuthView> PasswordAuthClass = new JsClass<PasswordAuthView>("PasswordAuthConfig")
         .Value("enabled", v => v.A.PasswordEnabled, (v, x) => v.A.PasswordEnabled = GoCast.ToBool(x))
-        .Value("identityFields", v => v.A.IdentityFields, (v, x) => v.A.IdentityFields = Strings(x))
+        .List("identityFields", SliceKind.Strings, v => v.A.IdentityFields, (v, x) => v.A.IdentityFields = Strings(x))
+        .JsonFields()
         .Method("validate", 0, (_, v) => Check(v.A, "passwordAuth"));
 
     internal static readonly JsClass<MfaView> MfaClass = new JsClass<MfaView>("MFAConfig")
         .Value("enabled", v => v.A.MfaEnabled, (v, x) => v.A.MfaEnabled = GoCast.ToBool(x))
         .Value("duration", v => v.A.MfaDuration, (v, x) => v.A.MfaDuration = GoCast.ToInt64(x))
         .Value("rule", v => v.A.MfaRule, (v, x) => v.A.MfaRule = GoCast.ToString(x))
+        .JsonFields()
         .Method("durationTime", 0, (c, v) => Seconds(c, v.A.MfaDuration))
         .Method("validate", 0, (_, v) => Check(v.A, "mfa"));
 
@@ -471,18 +498,21 @@ internal static class CollectionBinds
         .Value("duration", v => v.A.OtpDuration, (v, x) => v.A.OtpDuration = GoCast.ToInt64(x))
         .Value("length", v => v.A.OtpLength, (v, x) => v.A.OtpLength = GoCast.ToInt64(x))
         .Value("emailTemplate", v => v.A.OtpTemplate, (v, x) => v.A.OtpTemplate = Template(x, v.A.OtpTemplate))
+        .JsonFields()
         .Method("durationTime", 0, (c, v) => Seconds(c, v.A.OtpDuration))
         .Method("validate", 0, (_, v) => Check(v.A, "otp"));
 
     internal static readonly JsClass<TokenConfig> TokenConfigClass = new JsClass<TokenConfig>("TokenConfig")
         .Value("secret", t => t.Secret, (t, v) => t.Secret = GoCast.ToString(v))
         .Value("duration", t => t.Duration, (t, v) => t.Duration = GoCast.ToInt64(v))
+        .JsonFields()
         .Method("durationTime", 0, (c, t) => Seconds(c, t.Duration))
         .Method("validate", 0, (_, t) => Check(NewOptions(o => o.AuthToken = t), "authToken"));
 
     internal static readonly JsClass<EmailTemplate> EmailTemplateClass = new JsClass<EmailTemplate>("EmailTemplate")
         .Value("subject", t => t.Subject, (t, v) => t.Subject = GoCast.ToString(v))
         .Value("body", t => t.Body, (t, v) => t.Body = GoCast.ToString(v))
+        .JsonFields()
         .Method("validate", 0, (_, t) => Check(NewOptions(o => o.VerificationTemplate = t), "verificationTemplate"))
         // EmailTemplate.Resolve: each placeholder replaced in the subject and the body
         .Method("resolve", 1, (c, t) =>
@@ -509,7 +539,8 @@ internal static class CollectionBinds
         .Value("userInfoURL", p => p.UserInfoUrl, (p, v) => p.UserInfoUrl = GoCast.ToString(v))
         .Value("displayName", p => p.DisplayName, (p, v) => p.DisplayName = GoCast.ToString(v))
         .Value("extra", p => p.Extra is null ? null : GoCast.Plain(Json.Parse(p.Extra).RootElement),
-            (p, v) => p.Extra = v is null ? null : GoJsonWriter.TryMarshal(v));
+            (p, v) => p.Extra = v is null ? null : GoJsonWriter.TryMarshal(v))
+        .JsonFields();
 
     /// <summary>Makes sure the classes above are registered.</summary>
     public static void Init()
@@ -601,8 +632,6 @@ internal static class CollectionBinds
         w.WriteEndArray();
     });
 
-    static void Refill(JsCall c, List<Field> l) => JsRuntime.Of(c.Vm).FillArray(c.This, l);
-
     static string? Rule(object? v) => v is null ? null : GoCast.ToString(v);
 
     static List<string> Strings(object? v) => v switch
@@ -650,32 +679,30 @@ internal static class CollectionBinds
         var result = new List<OAuth2Provider>();
         if (v is not System.Collections.IEnumerable items || v is string) return result;
         foreach (var item in items)
-        {
-            switch (item)
-            {
-                case OAuth2Provider p:
-                    result.Add(p);
-                    break;
-                case Dictionary<string, object?> map:
-                    var provider = new OAuth2Provider();
-                    foreach (var (key, value) in map)
-                        switch (key)
-                        {
-                            case "pkce": provider.Pkce = value is null ? null : GoCast.ToBool(value); break;
-                            case "name": provider.Name = GoCast.ToString(value); break;
-                            case "clientId": provider.ClientId = GoCast.ToString(value); break;
-                            case "clientSecret": provider.ClientSecret = GoCast.ToString(value); break;
-                            case "authURL": provider.AuthUrl = GoCast.ToString(value); break;
-                            case "tokenURL": provider.TokenUrl = GoCast.ToString(value); break;
-                            case "userInfoURL": provider.UserInfoUrl = GoCast.ToString(value); break;
-                            case "displayName": provider.DisplayName = GoCast.ToString(value); break;
-                            case "extra": provider.Extra = value is null ? null : GoJsonWriter.TryMarshal(value); break;
-                        }
-                    result.Add(provider);
-                    break;
-            }
-        }
+            if (ProviderOf(item) is { } p) result.Add(p);
         return result;
+    }
+
+    // A provider, or one made from a plain object's fields; null for anything else
+    static OAuth2Provider? ProviderOf(object? item)
+    {
+        if (item is OAuth2Provider p) return p;
+        if (item is not Dictionary<string, object?> map) return null;
+        var provider = new OAuth2Provider();
+        foreach (var (key, value) in map)
+            switch (key)
+            {
+                case "pkce": provider.Pkce = value is null ? null : GoCast.ToBool(value); break;
+                case "name": provider.Name = GoCast.ToString(value); break;
+                case "clientId": provider.ClientId = GoCast.ToString(value); break;
+                case "clientSecret": provider.ClientSecret = GoCast.ToString(value); break;
+                case "authURL": provider.AuthUrl = GoCast.ToString(value); break;
+                case "tokenURL": provider.TokenUrl = GoCast.ToString(value); break;
+                case "userInfoURL": provider.UserInfoUrl = GoCast.ToString(value); break;
+                case "displayName": provider.DisplayName = GoCast.ToString(value); break;
+                case "extra": provider.Extra = value is null ? null : GoJsonWriter.TryMarshal(value); break;
+            }
+        return provider;
     }
 
     static List<Field> FieldList(object? v)

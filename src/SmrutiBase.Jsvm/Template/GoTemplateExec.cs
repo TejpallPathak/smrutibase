@@ -130,6 +130,13 @@ internal sealed class TextTemplate
     public string Execute(GoValue data, IGoHostResolver? hosts)
     {
         var sb = new StringBuilder();
+        Execute(data, hosts, sb);
+        return sb.ToString();
+    }
+
+    /// <summary>Execute into a buffer, which keeps what was written before an error.</summary>
+    public void Execute(GoValue data, IGoHostResolver? hosts, StringBuilder sb)
+    {
         var state = new TemplateState(this, sb, hosts);
         state.Vars.Add(("$", data));
         var saved = TemplateBuiltins.CurrentHosts;
@@ -138,7 +145,6 @@ internal sealed class TextTemplate
         {
             if (Tree is null || Root is null) state.Errorf(GoQuote.Quote(Name) + " is an incomplete or empty template");
             state.Walk(data, Root!);
-            return sb.ToString();
         }
         finally
         {

@@ -63,6 +63,7 @@ internal static partial class RecordsApi
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         cts.CancelAfter(TimeSpan.FromSeconds(30));
         provider.RedirectUrl = redirectUrl;
+        provider.Context = GoContext.Background.WithTimeout(30);
 
         OAuth2Token token;
         try { token = await OAuth2Client.ExchangeAsync(provider, code, provider.Pkce ? codeVerifier : null, cts.Token); }
@@ -85,7 +86,7 @@ internal static partial class RecordsApi
         else if (fallback is not null) rec = fallback;
         else if (user.Email.Length > 0) rec = FindByEmail(s, c, user.Email);
 
-        var oauth2Event = new RecordAuthWithOAuth2RequestEvent(e, c, providerName, new OAuth2User(user), rec, createData);
+        var oauth2Event = new RecordAuthWithOAuth2RequestEvent(e, c, providerName, new OAuth2User(user), rec, createData, provider);
         await s.App.RecordAuthWithOAuth2RequestHook.Trigger(oauth2Event, async oe =>
         {
             var oauth2User = oe.OAuth2User.Inner;

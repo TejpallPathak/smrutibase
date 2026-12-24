@@ -34,6 +34,29 @@ internal sealed class ActivityLog : IAsyncDisposable
     private const int BatchSize = 200, FlushMs = 3_000, MinPauseMs = 1_000;
     private const long Much = 4 << 20, MaxBatchBytes = 8 << 20;
 
+    // BatchHandler.SetLevel: a level a script set, until the settings are loaded again
+    private sealed record SetLevelOf(AppSettings Settings, long Level);
+    private volatile SetLevelOf? _setLevel;
+    private volatile bool _writeNow;
+
+    /// <summary>The lowest level that is kept: the settings' logs.minLevel, or the one a script gave the logger's handler.</summary>
+    internal long MinLevel
+    {
+        get
+        {
+            var settings = _settings.Current;
+            return _setLevel is { } set && ReferenceEquals(set.Settings, settings) ? set.Level : settings.Logs.MinLevel;
+        }
+        set => _setLevel = new SetLevelOf(_settings.Current, value);
+    }
+
+    /// <summary>BatchHandler.WriteAll: what waits is written now, in the background.</summary>
+    internal void WriteSoon()
+    {
+        _writeNow = true;
+        _wake.Release();
+    }
+
     private readonly Lock _roomGate = new();
     private TaskCompletionSource? _room; // completed once there is room again
 
@@ -117,7 +140,7 @@ internal sealed class ActivityLog : IAsyncDisposable
         var status = e.Status is > 0 and var written ? written : api?.Status ?? 0;
         // PocketBase 0.43 logs an error, an answer of 400 or more, and a request that wrote nothing as errors.
         var level = error is not null || status == 0 || status >= 400 ? 8 : 0;
-        if (level < options.MinLevel && !PrintToConsole) return Task.CompletedTask;
+        if (level < MinLevel && !PrintToConsole) return Task.CompletedTask;
         var req = ctx.Request;
         var execMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
         var auth = Req.Auth(ctx);
@@ -225,7 +248,7 @@ internal sealed class ActivityLog : IAsyncDisposable
     {
         if (PrintToConsole) Print(level, Encoding.UTF8.GetString(message), Encoding.UTF8.GetString(data));
         var options = _settings.Current.Logs;
-        if (options.MaxDays == 0 || level < options.MinLevel) return;
+        if (options.MaxDays == 0 || level < MinLevel) return;
         var (count, bytes) = _queue.Add(level, message, data);
         // the writer sleeps until one of these is reached
         if (count == BatchSize || (bytes >= Much && bytes - message.Length - data.Length - 64 < Much)) _wake.Release();
@@ -292,7 +315,7 @@ internal sealed class ActivityLog : IAsyncDisposable
     public void AddApp(int level, string message, params (string Key, string Value)[] data)
     {
         var options = _settings.Current.Logs;
-        if ((options.MaxDays == 0 || level < options.MinLevel) && !PrintToConsole) return;
+        if ((options.MaxDays == 0 || level < MinLevel) && !PrintToConsole) return;
         var json = Json.Write(w =>
         {
             w.WriteStartObject();
@@ -306,13 +329,29 @@ internal sealed class ActivityLog : IAsyncDisposable
     internal void AddAppJson(int level, string message, string data) => Enqueue(level, message, data);
 
     /// <summary>
+    /// BatchHandler.Handle: an entry of any level (dev mode keeps only those at the minimum or above), with a time of its
+    /// own; without one its <c>created</c> is empty, as Go's zero time.
+    /// </summary>
+    internal void AddRecord(int level, string message, string data, DateTime? created)
+    {
+        if (PrintToConsole)
+        {
+            Print(level, message, data);
+            if (level < MinLevel) return;
+        }
+        if (_settings.Current.Logs.MaxDays == 0) return;
+        var (count, _) = _queue.Add(level, Encoding.UTF8.GetBytes(message), Encoding.UTF8.GetBytes(data), created?.Ticks ?? 0);
+        if (count == BatchSize) _wake.Release();
+    }
+
+    /// <summary>
     /// An app log entry whose one data value is a map of texts, as Go's slog writes a map[string]error: an object of
     /// the error texts, keys sorted.
     /// </summary>
     public void AddAppMap(int level, string message, string key, IEnumerable<(string Key, string Value)> map)
     {
         var options = _settings.Current.Logs;
-        if ((options.MaxDays == 0 || level < options.MinLevel) && !PrintToConsole) return;
+        if ((options.MaxDays == 0 || level < MinLevel) && !PrintToConsole) return;
         var json = Json.Write(w =>
         {
             w.WriteStartObject();
@@ -327,7 +366,7 @@ internal sealed class ActivityLog : IAsyncDisposable
     // How long until the next batch is written, in milliseconds.
     private long Due(long lastWrite)
     {
-        if (_stopped || _queue.Bytes >= Much) return 0;
+        if (_stopped || _writeNow || _queue.Bytes >= Much) return 0;
         return lastWrite + (_queue.Count >= BatchSize ? MinPauseMs : FlushMs) - Environment.TickCount64;
     }
 
@@ -343,6 +382,7 @@ internal sealed class ActivityLog : IAsyncDisposable
             // Asleep until a batch is due, not woken for each entry.
             while (Due(lastWrite) is > 0 and var wait) await _wake.WaitAsync((int)wait);
             var stopping = _stopped; // read before the queue: what was queued before the stop is written
+            _writeNow = false;
             if (_queue.Count > 0) await WriteAsync();
             if (stopping && _queue.Count == 0) return;
             lastWrite = Environment.TickCount64;
@@ -409,10 +449,11 @@ internal sealed class ActivityLog : IAsyncDisposable
 
         public void Run(in LogQueue.Entry e)
         {
-            if (e.Created / TimeSpan.TicksPerMillisecond != _createdMs)
+            var time = e.Created > 0 ? e.Created : DateTime.UtcNow.Ticks;
+            if (time / TimeSpan.TicksPerMillisecond != _createdMs)
             {
-                _createdMs = e.Created / TimeSpan.TicksPerMillisecond;
-                var created = new DateTime(e.Created, DateTimeKind.Utc);
+                _createdMs = time / TimeSpan.TicksPerMillisecond;
+                var created = new DateTime(time, DateTimeKind.Utc);
                 Encoding.ASCII.GetBytes(Ids.Format(created), _created);
                 Base36(new DateTimeOffset(created).ToUnixTimeMilliseconds(), _id.AsSpan(0, 9));
             }
@@ -421,7 +462,7 @@ internal sealed class ActivityLog : IAsyncDisposable
             {
                 using var cmd = Db.Command(_conn, _tx, Sql);
                 cmd.Parameters.AddWithValue("$i", Encoding.ASCII.GetString(_id));
-                cmd.Parameters.AddWithValue("$c", Encoding.ASCII.GetString(_created));
+                cmd.Parameters.AddWithValue("$c", e.Created > 0 ? Encoding.ASCII.GetString(_created) : "");
                 cmd.Parameters.AddWithValue("$l", e.Level);
                 cmd.Parameters.AddWithValue("$m", Encoding.UTF8.GetString(e.Message));
                 cmd.Parameters.AddWithValue("$d", Encoding.UTF8.GetString(e.Data));
@@ -429,7 +470,7 @@ internal sealed class ActivityLog : IAsyncDisposable
                 return;
             }
             Check(SQLitePCL.raw.sqlite3_bind_text(_statement, 1, _id));
-            Check(SQLitePCL.raw.sqlite3_bind_text(_statement, 2, _created));
+            Check(SQLitePCL.raw.sqlite3_bind_text(_statement, 2, e.Created > 0 ? _created : []));
             Check(SQLitePCL.raw.sqlite3_bind_int(_statement, 3, e.Level));
             Check(SQLitePCL.raw.sqlite3_bind_text(_statement, 4, e.Message));
             Check(SQLitePCL.raw.sqlite3_bind_text(_statement, 5, e.Data));

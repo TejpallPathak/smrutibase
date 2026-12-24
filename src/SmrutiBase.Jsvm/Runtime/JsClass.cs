@@ -80,6 +80,9 @@ internal abstract class JsClass(string name, Type type, JsClass? parent)
     /// </summary>
     public Func<object, System.Collections.IEnumerable>? Items { get; protected set; }
 
+    /// <summary>For a list type whose objects show the .NET list itself (<see cref="Binds.LiveViews"/>): its element type.</summary>
+    public Binds.SliceKind? Slice { get; protected set; }
+
     /// <summary>
     /// Picks another class for an object of this type (a subclass of this one), as Go has a type per field kind where
     /// .NET has one <c>Field</c> class; null keeps this class.
@@ -133,7 +136,7 @@ internal sealed class JsClass<T> : JsClass
         if (register) Register(this);
     }
 
-    static T Self(JsVm vm, JSValue thisValue, string member) => (vm.GetHost(thisValue) ?? vm.GetGoValue(thisValue)) switch
+    static T Self(JsVm vm, JSValue thisValue, string member) => (vm.GetHost(thisValue) ?? vm.GetGoValue(thisValue) ?? vm.ProxyGoValue(thisValue)) switch
     {
         T self => self,
         IJsProxy { Target: T target } => target,
@@ -145,6 +148,40 @@ internal sealed class JsClass<T> : JsClass
     {
         Items = o => items((T)o);
         return this;
+    }
+
+    /// <summary>As <see cref="ArrayOf"/>, but the object shows the .NET list itself, so a script can change it in place.</summary>
+    public JsClass<T> SliceOf(Func<T, System.Collections.IEnumerable> items, Binds.SliceKind kind)
+    {
+        Slice = kind;
+        return ArrayOf(items);
+    }
+
+    /// <summary>A property holding a list that a script can change in place, or replace as with <see cref="Value(string, Func{T, object}, Action{T, object})"/>.</summary>
+    public JsClass<T> List(string name, Binds.SliceKind kind, Func<T, object> get, Action<T, object?> set) =>
+        Property(name, (vm, self) => Binds.LiveViews.NewList(vm, new Binds.SliceField((System.Collections.IList)get(self)), kind), (vm, self, v) => set(self, JsConvert.Export(vm, v)));
+
+    /// <summary>
+    /// JSON.stringify as goja writes a Go struct without a MarshalJSON method: an object of the properties defined so far, in
+    /// their order (the struct's).
+    /// </summary>
+    public JsClass<T> JsonFields()
+    {
+        string[] names = [.. Members.Where(m => m.Getter is not null).Select(m => m.Name)];
+        return Method("toJSON", 1, (c, _) =>
+        {
+            var copy = c.Vm.NewObject();
+            try
+            {
+                foreach (var name in names) c.Vm.Set(copy, name, c.Vm.Get(c.This, name));
+                return copy;
+            }
+            catch
+            {
+                c.Vm.Free(copy);
+                throw;
+            }
+        });
     }
 
     /// <summary>A method. Throwing a .NET exception throws it into JavaScript, as goja throws a Go method's error.</summary>
@@ -212,6 +249,20 @@ internal sealed class JsClass<T> : JsClass
         Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) => set(self, JsConvert.Export(vm, v)));
 
     /// <summary>
+    /// A field of an immutable .NET value: setting it gives the object a new value, which <paramref name="with"/> makes from
+    /// the old one.
+    /// </summary>
+    public JsClass<T> Replaced(string name, Func<T, JSValue> get, Func<JsVm, T, JSValue, T> with)
+    {
+        Members.Add(new(name, 0, null, (vm, th, _) => get(Self(vm, th, name)), (vm, th, args) =>
+        {
+            vm.SetHost(th, with(vm, Self(vm, th, name), JsVm.Arg(args, 0))!);
+            return JSValue.Undefined;
+        }));
+        return this;
+    }
+
+    /// <summary>
     /// The object's JSON for JSON.stringify, as goja writes a Go value with a MarshalJSON method: <paramref name="json"/>
     /// gives the JSON text (null for JSON's null).
     /// </summary>
@@ -239,6 +290,12 @@ internal interface IJsProxy
 internal sealed class JsErrorException(JsErrorKind kind, string message) : Exception(message)
 {
     public JsErrorKind Kind { get; } = kind;
+}
+
+/// <summary>What a Proxy stands for when that isn't the .NET value itself: the value to export.</summary>
+internal interface IGoValueView
+{
+    object GoValue { get; }
 }
 
 /// <summary>goja's conversions between JavaScript values and Go's types.</summary>

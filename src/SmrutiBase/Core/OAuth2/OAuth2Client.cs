@@ -17,6 +17,8 @@ internal sealed class OAuth2Token
     public string AccessToken = "", TokenType = "", RefreshToken = "";
     /// <summary>Null is Go's zero time (no expiry).</summary>
     public DateTime? Expiry;
+    /// <summary>The response's expires_in, in seconds.</summary>
+    public long ExpiresIn;
     /// <summary>The JSON response (an object or null), or the form values of a form-encoded response.</summary>
     public JsonElement RawJson;
     public Dictionary<string, List<string>>? RawForm;
@@ -141,7 +143,7 @@ internal static class OAuth2Client
         }
         var res = await SendAsync(req, TokenBodyLimit, ct);
         var failureStatus = res.Status is < 200 or > 299;
-        var retrieveError = $"oauth2: cannot fetch token: {res.Status}\nResponse: {Encoding.UTF8.GetString(res.Body)}";
+        var retrieveError = $"oauth2: cannot fetch token: {res.Status}{(res.Reason.Length > 0 ? " " + res.Reason : "")}\nResponse: {Encoding.UTF8.GetString(res.Body)}";
         var token = new OAuth2Token();
         string errorCode;
         if (MediaType(res.ContentType) is "application/x-www-form-urlencoded" or "text/plain")
@@ -149,14 +151,14 @@ internal static class OAuth2Client
             var values = GoJson.ParseQuery(Encoding.UTF8.GetString(res.Body), out var parseError);
             if (parseError is not null) throw new OAuth2Exception(failureStatus ? retrieveError : "oauth2: cannot parse response: " + parseError);
             string Get(string key) => values.TryGetValue(key, out var list) && list.Count > 0 ? list[0] : "";
-            errorCode = Get("error");
+            errorCode = ErrorText(Get("error"), Get("error_description"), Get("error_uri"));
             token.AccessToken = Get("access_token");
             token.TokenType = Get("token_type");
             token.RefreshToken = Get("refresh_token");
             token.RawForm = values;
             // strconv.Atoi: anything but a plain integer is 0
             var expires = Get("expires_in");
-            if (GoAtoi(expires) is var secs && secs != 0) token.Expiry = DateTime.UtcNow.AddSeconds(secs);
+            if (GoAtoi(expires) is var secs && secs != 0) (token.ExpiresIn, token.Expiry) = (secs, DateTime.UtcNow.AddSeconds(secs));
         }
         else
         {
@@ -171,10 +173,14 @@ internal static class OAuth2Client
                 throw new OAuth2Exception(failureStatus ? retrieveError : "oauth2: cannot parse json: " + ex.Message);
             }
         }
-        if (failureStatus || errorCode.Length > 0) throw new OAuth2Exception(errorCode.Length > 0 ? $"oauth2: \"{errorCode}\"" : retrieveError);
+        if (failureStatus || errorCode.Length > 0) throw new OAuth2Exception(errorCode.Length > 0 ? "oauth2: " + errorCode : retrieveError);
         if (token.AccessToken.Length == 0) throw new OAuth2Exception("oauth2: server response missing access_token");
         return token;
     }
+
+    // RetrieveError.Error(): the code, the description and the link, each quoted, those there are
+    private static string ErrorText(string code, string description, string uri) => code.Length == 0 ? ""
+        : Go.Quote(code) + (description.Length > 0 ? " " + Go.Quote(description) : "") + (uri.Length > 0 ? " " + Go.Quote(uri) : "");
 
     private static long GoAtoi(string s)
     {
@@ -229,8 +235,8 @@ internal static class OAuth2Client
         token.AccessToken = S("access_token");
         token.TokenType = S("token_type");
         token.RefreshToken = S("refresh_token");
-        if (expiresIn != 0) token.Expiry = DateTime.UtcNow.AddSeconds(expiresIn);
-        errorCode = S("error");
+        if (expiresIn != 0) (token.ExpiresIn, token.Expiry) = (expiresIn, DateTime.UtcNow.AddSeconds(expiresIn));
+        errorCode = ErrorText(S("error"), S("error_description"), S("error_uri"));
     }
 
     private static bool IsJsonNumber(string s) =>
@@ -243,16 +249,21 @@ internal static class OAuth2Client
         return (semi < 0 ? contentType : contentType[..semi]).Trim().ToLowerInvariant();
     }
 
-    internal readonly record struct Response(int Status, string? ContentType, byte[] Body);
+    internal readonly record struct Response(int Status, string Reason, string? ContentType, byte[] Body);
+
+    /// <summary>url.Error's Op: "Get", "Post".</summary>
+    internal static string Op(HttpRequestMessage req) => req.Method.Method[..1] + req.Method.Method[1..].ToLowerInvariant();
 
     /// <summary>A GET or POST made with the token, as oauth2.Config.Client sends it.</summary>
     public static async Task<Response> SendWithTokenAsync(Provider p, OAuth2Token token, HttpRequestMessage req, CancellationToken ct)
     {
         if (token.Expired)
         {
-            if (token.RefreshToken.Length == 0) throw new OAuth2Exception("oauth2: token expired and refresh token is not set");
-            var refreshed = await RetrieveTokenAsync(p, new(StringComparer.Ordinal) { ["grant_type"] = "refresh_token", ["refresh_token"] = token.RefreshToken }, ct);
-            token = refreshed;
+            // the client's transport asks for the token, so its error comes inside the request's
+            var prefix = $"{Op(req)} \"{req.RequestUri}\": ";
+            if (token.RefreshToken.Length == 0) throw new OAuth2Exception(prefix + "oauth2: token expired and refresh token is not set");
+            try { token = await RetrieveTokenAsync(p, new(StringComparer.Ordinal) { ["grant_type"] = "refresh_token", ["refresh_token"] = token.RefreshToken }, ct); }
+            catch (OAuth2Exception ex) { throw new OAuth2Exception(prefix + ex.Message); }
         }
         req.Headers.TryAddWithoutValidation("Authorization", token.Type() + " " + token.AccessToken);
         return await SendAsync(req, BodyLimit, ct);
@@ -263,7 +274,7 @@ internal static class OAuth2Client
     {
         var url = req.RequestUri?.ToString() ?? "";
         if (req.RequestUri is { Scheme: "https" } && S3.S3Client.TlsProblem.Value is { } problem)
-            throw new OAuth2Exception($"{req.Method} \"{url}\": {problem}");
+            throw new OAuth2Exception($"{Op(req)} \"{url}\": {problem}");
         req.Headers.UserAgent.ParseAdd("SmrutiBase");
         try
         {
@@ -278,11 +289,11 @@ internal static class OAuth2Client
                 if (buffer.Length >= limit) break;
             }
             var contentType = res.Content.Headers.TryGetValues("Content-Type", out var types) ? types.FirstOrDefault() : null;
-            return new Response((int)res.StatusCode, contentType, buffer.ToArray());
+            return new Response((int)res.StatusCode, res.ReasonPhrase ?? "", contentType, buffer.ToArray());
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or InvalidOperationException)
         {
-            throw new OAuth2Exception($"{req.Method} \"{url}\": " + (ex is OperationCanceledException ? "context deadline exceeded" : ex.Message));
+            throw new OAuth2Exception($"{Op(req)} \"{url}\": " + (ex is OperationCanceledException ? "context deadline exceeded" : ex.Message));
         }
     }
 }

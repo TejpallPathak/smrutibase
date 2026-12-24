@@ -53,7 +53,7 @@ public sealed class AppLogger
     /// Whether an entry at <paramref name="level"/> is handled: at the settings' logs.minLevel or above, or any level in
     /// dev mode (the entry is printed then, and kept only at logs.minLevel or above).
     /// </summary>
-    public bool Enabled(int level) => _app.IsBootstrapped() && (_app.IsDev() || level >= _app.State.Settings.Current.Logs.MinLevel);
+    public bool Enabled(int level) => _app.IsBootstrapped() && (_app.IsDev() || level >= _app.State.Logs.MinLevel);
 
     /// <summary>Logs at any level.</summary>
     public void Log(int level, string message, params object?[] args)
@@ -69,23 +69,33 @@ public sealed class AppLogger
         return attrs.Count == 0 ? this : new AppLogger(_app, this, attrs);
     }
 
+    /// <summary>slog's Handler.WithAttrs.</summary>
+    internal AppLogger WithAttrs(List<LogAttr> attrs) => attrs.Count == 0 ? this : new AppLogger(_app, this, attrs);
+
+    /// <summary>BatchHandler.Handle of a slog.Record: whatever its level, with its own time (Go's zero time when null).</summary>
+    internal void HandleRecord(int level, string message, List<LogAttr> attrs, DateTime? time) => Handle(level, message, attrs, json => _app.State.Logs.AddRecord(level, message, json, time));
+
+    internal ActivityLog Queue => _app.State.Logs;
+
     /// <summary>A logger that puts every entry's attributes under <paramref name="name"/> (slog's Logger.WithGroup).</summary>
     public AppLogger WithGroup(string name) => name.Length == 0 ? this : new AppLogger(_app, this, group: name);
 
     // BatchHandler.Handle: a group wraps the attributes gathered so far, With adds its own after the entry's.
-    private void Handle(int level, string message, List<LogAttr> attrs)
+    private void Handle(int level, string message, List<LogAttr> attrs, Action<string>? add = null)
     {
         if (_group is not null) attrs = [new LogAttr(_group, new LogGroup([.. _attrs ?? [], .. attrs]))];
         else if (_attrs is not null) attrs = [.. attrs, .. _attrs];
         if (_parent is not null)
         {
-            _parent.Handle(level, message, attrs);
+            _parent.Handle(level, message, attrs, add);
             return;
         }
         var data = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var a in attrs) LogAttrs.Resolve(data, a);
         if (!_app.IsBootstrapped()) return;
-        if (GoJsonWriter.TryMarshal(data) is { } json) _app.State.Logs.AddAppJson(level, message, json); // a value Go can't write loses the entry
+        if (GoJsonWriter.TryMarshal(data) is not { } json) return; // a value Go can't write loses the entry
+        if (add is null) _app.State.Logs.AddAppJson(level, message, json);
+        else add(json);
     }
 }
 

@@ -134,6 +134,10 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
         Rec => "*core.Record",
         Collection => "*core.Collection",
         SmrutiApp => "*pocketbase.PocketBase",
+        GoCommand => "*cobra.Command",
+        GoCommandGroup => "*cobra.Group",
+        GoFlagSet => "*pflag.FlagSet",
+        GoFlag => "*pflag.Flag",
         _ => "*" + host.GetType().Name,
     }, SmrutiBase.Jsvm.Template.GoKind.Pointer);
 
@@ -176,7 +180,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
             try
             {
                 // a Go method's result has its declared type: Get and GetRaw return any, the others a concrete type
-                var result = GoValue.FromExport(vm.Export(r, markFunctions: true), this);
+                var result = Typed(host, GoValue.FromExport(vm.Export(r, markFunctions: true), this));
                 return result.IsValid && name is not ("get" or "getRaw") ? result : GoValue.Iface(GoTType.EmptyInterface, result);
             }
             finally
@@ -191,6 +195,10 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
             vm.Free(obj);
         }
     }
+
+    // cobra's and pflag's numbers are Go ints, which the usage template's rpad takes
+    static GoValue Typed(object host, GoValue value) =>
+        host is GoCommand or GoCommandGroup or GoFlagSet or GoFlag && value is { IsValid: true, Data: long n } && value.Type == GoTType.Int64 ? GoValue.Of(GoTType.Int, n) : value;
 
     // a method's argument as the script gets it: Go's time values as the bound Go values, the rest as goja exports them
     static object? ArgOf(GoValue v)
@@ -215,7 +223,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
             try
             {
                 if (v.IsUndefined || vm.IsFunction(v)) return false;
-                value = GoValue.FromExport(vm.Export(v, markFunctions: true), this);
+                value = Typed(host, GoValue.FromExport(vm.Export(v, markFunctions: true), this));
                 return true;
             }
             finally
@@ -249,6 +257,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
     public string? Text(object host) => host switch
     {
         GoErrorValue e => e.Text,
+        GoInstant t => GoDate.Format(t),
         Exception e => e.Message,
         _ => null,
     };
