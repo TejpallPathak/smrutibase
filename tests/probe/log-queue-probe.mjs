@@ -40,7 +40,9 @@ try {
   await new Promise((r) => setTimeout(r, 4500)); // the batch is written, and fails
   console.log('table back:', (await send('POST', '/table/back')).status);
   for (let i = 0; i < 5; i++) await send('GET', `/api/health?after=${i}`);
-  console.log('after a failed write:', await settled('after'), 'of 5; the failed batch:', await count('failed'), 'of 5');
+  const after = await settled('after');
+  console.log('after a failed write:', after, 'of 5; the failed batch:', await count('failed'), 'of 5');
+  if (after !== 5) process.exitCode = 1;
   console.log('the server said:', server.stderr().split('\n').filter((l) => /log/i.test(l)).map((l) => l.replace(/^\S+ \S+ /, '')).slice(0, 1).join('') || '(nothing)');
 
   let next = 0;

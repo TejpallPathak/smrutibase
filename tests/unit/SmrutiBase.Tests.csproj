@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The unit tests: the library's own parts, tested without a server. PocketBase's behaviour over HTTP is compared by the
+       other suites (docs/TESTING.md). Run them with "dotnet test" in this folder. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SmrutiBase.Tests</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- The tests are short, so they don't pass the test run's cancellation token on. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" Version="4.0.4" />
+    <Using Include="Xunit" />
+    <Content Include="vectors/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/SmrutiBase/SmrutiBase.csproj" />
+    <ProjectReference Include="../../src/SmrutiBase.Jsvm/SmrutiBase.Jsvm.csproj" />
+  </ItemGroup>
+
+</Project>

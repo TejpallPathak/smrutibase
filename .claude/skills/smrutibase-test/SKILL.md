@@ -1,6 +1,6 @@
 ---
 name: smrutibase-test
-description: Run SmrutiBase's test suites (crypto, PocketBase SDK compatibility, custom routes and request hooks, migrations, admin UI, five frontend frameworks) against real PocketBase, read the results, and clean up. Use after any code change, before reporting work as done, or when asked to test, verify or check SmrutiBase.
+description: Run SmrutiBase's test suites (unit tests, the probe of every feature, PocketBase SDK compatibility, custom routes and request hooks, migrations, admin UI, five frontend frameworks) against real PocketBase, read the results, and clean up. Use after any code change, before reporting work as done, or when asked to test, verify or check SmrutiBase.
 ---
 
 # Test SmrutiBase
@@ -10,10 +10,11 @@ Every test starts its own throwaway servers on free `127.0.0.1` ports, with temp
 ## Run
 
 ```sh
-node tools/check.mjs --pr                    # before a pull request (D24): every C# project built, then what PR CI runs, in parallel
-node tools/check.mjs                         # build + all local tests, stops at the first failure
+node tools/check.mjs --pr                    # before every push (D24): the guard, the build, then everything CI runs, in parallel
+node tools/check.mjs                         # build + the same tests one by one, stops at the first failure
 node tools/check.mjs --no-build              # tests only, on the existing build
-node tools/check.mjs --only=crypto,compat    # chosen steps: pocketbase, admin-ui, quickjs, publish, crypto, mimetype, hooks, jsvm, compat, routes, jshooks, concurrency, migrations, sample, admin, frontends
+node tools/check.mjs --only=unit,compat      # chosen steps: pocketbase, admin-ui, quickjs, sqlite, publish, unit, jsvm, compat, routes, jshooks, migrations, skill, probes, sample, admin, frontends
+node tests/probe/run.mjs --only=dbx,views    # chosen probes (--list shows them all)
 ```
 
 To test another binary, set `SMRUTIBASE_EXE=<path>`. To test another PocketBase, set `POCKETBASE_EXE=<path>`.
@@ -22,20 +23,27 @@ To test another binary, set `SMRUTIBASE_EXE=<path>`. To test another PocketBase,
 
 | Step | Pass | Notes |
 |---|---|---|
-| crypto | `<rid>: all checks passed` | Test vectors plus 5,000 random comparisons with the platform crypto, and the OAuth2 signature checks (platform-made RSA signatures, RFC 8032 Ed25519 vectors) |
-| mimetype | `all checks passed (278 detection cases)` | The Go library's own test vectors |
-| hooks | `all checks passed (120 checks)` | PocketBase's own `tools/hook` and `tools/cron` tests, and the checks of grouped writes, the read connections and the log queue (`tests/hookcheck`). The cron start/stop check runs in real time (about 3 s) |
+| unit | `failed: 0` | `tests/unit` (xUnit v3): PocketBase's own Go test tables on the ports, crypto against published vectors and the platform, hooks and cron, file types, the database layer, one version number, and that documents and skills name what exists. One class: `dotnet test --project tests/unit -c Release --filter-class "*PickerTests"` |
+| probes | `Probes: all 70 passed` | `tests/probe/run.mjs`: every probe on both servers, compared line by line. Both outputs of a failing one are in `artifacts/probes/` |
 | compat | `Identical: 487/487; known gaps: 0; same status code: 487/487` | No known gaps. Any difference is a bug, unless you add it to `knownGaps` in `tests/compat/compat.mjs` with its reason |
-| routes | `Identical: 169/169; same status code: 169/169` | `tests/hooks/hooks.mjs`: the same custom routes, middlewares, request hooks, `OnRecordEnrich`, bootstrap/terminate hooks, cron jobs and App/record API calls as a `pb_hooks` file on PocketBase and as a C# host (`tests/hooks/host`) on SmrutiBase. The terminate step runs only off Windows (SIGTERM); on Windows use `tests/probe/terminate-probe.mjs` |
-| jsvm | `jsvm: all checks passed (189 checks)` | `tests/jsvm/jsvm.mjs`: builds QuickJS-ng from the pinned source (`tools/build-quickjs.mjs`), publishes `tests/jsvm` with Native AOT (any IL/AOT warning fails it) and runs the binding checks: values and strings both ways, host functions and objects, exceptions both ways, deep recursion on every kind of thread (a RangeError, never a crash), the time and memory limits, `Interrupt()`, threads, a 3,000-round leak check, and that a hooks VM with the whole JS API lets go of everything when it ends (a new binding that keeps a value must free it with the VM: `JsRuntime.Item`). It prints a stack table and timings; a changed recursion depth on a target needs a look before the numbers in the docs change |
-| jshooks | `Identical: 196/197; known differences: 1; same status code: 197/197` (193 rows off Windows) | `tests/jshooks/jshooks.mjs`: the same `pb_hooks` files (`tests/jshooks/hooks/`) on both servers, then load cases (also JS migration files) and the watcher. `--scenario-only` or `--load-only` for a quicker run. Ids and dates are masked, also inside longer texts; where PocketBase's random load order (Go maps) decides the output, the case leaves it out. Each step compares the answer and what the server printed; then the request logs. The engines' own error messages are masked and their positions kept (a compile error's "file: Line 3:2", a runtime error's " at <frame>"). The known difference (a second answer in one request) is counted apart, with its reason in `KNOWN`. A test hook that opens a file reader must close it: PocketBase prints Go's "A blob.Reader ... was never closed" to stderr whenever its garbage collector finds one, so the line lands in some later step |
-| concurrency | every line says `ok` (36 checks) | `tests/probe/concurrent-updates-probe.mjs sb`: updates of one record at the same time, on a plain collection and on one with a validate hook. With `pb` most lines say `lost`: PocketBase loses updates (C7) |
+| routes | `Identical: 186/186; same status code: 186/186` | `tests/hooks/hooks.mjs`: the same custom routes, middlewares, request hooks, `OnRecordEnrich`, bootstrap/terminate hooks, cron jobs and App/record API calls as a `pb_hooks` file on PocketBase and as a C# host (`tests/hooks/host`) on SmrutiBase. The terminate step runs only off Windows (SIGTERM); on Windows use `tests/probe/terminate-probe.mjs` |
+| jsvm | `jsvm: all checks passed (218 checks)` | `tests/jsvm/jsvm.mjs`: builds QuickJS-ng from the pinned source (`tools/build-quickjs.mjs`), publishes `tests/jsvm` with Native AOT (any IL/AOT warning fails it) and runs the binding checks: values and strings both ways, host functions and objects, exceptions both ways, deep recursion on every kind of thread (a RangeError, never a crash), the time and memory limits, `Interrupt()`, threads, a 3,000-round leak check, and that a hooks VM with the whole JS API lets go of everything when it ends (a new binding that keeps a value must free it with the VM: `JsRuntime.Item`). It prints a stack table and timings; a changed recursion depth on a target needs a look before the numbers in the docs change |
+| jshooks | `Identical: 197/198; known differences: 1; same status code: 198/198` (194 rows off Windows) | `tests/jshooks/jshooks.mjs`: the same `pb_hooks` files (`tests/jshooks/hooks/`) on both servers, then load cases (also JS migration files) and the watcher. `--scenario-only` or `--load-only` for a quicker run. Ids and dates are masked, also inside longer texts; where PocketBase's random load order (Go maps) decides the output, the case leaves it out. Each step compares the answer and what the server printed; then the request logs. The engines' own error messages are masked and their positions kept (a compile error's "file: Line 3:2", a runtime error's " at <frame>"). The known difference (a second answer in one request) is counted apart, with its reason in `KNOWN`. A test hook that opens a file reader must close it: PocketBase prints Go's "A blob.Reader ... was never closed" to stderr whenever its garbage collector finds one, so the line lands in some later step |
 | migrations | `Identical: 42/42` twice (the C# host; the `.js` files on the published `smrutibase`), then `21/21` (`--automigrate`, `migrate collections`, `types.d.ts`) | `tests/migrations/migrations.mjs` (`--only=host|js|auto`): the `migrate` command (up, down with its prompt, history-sync, create) and `serve` with pending migrations, on PocketBase's `pb_migrations/*.js` and on a C# host (`tests/migrations/host`) whose `migrations/*.cs` do the same. Each migration is switched on per step by `MIG_CASES` (C#) or by copying its `.js` file. To add a case, write both files with the same base name, add it to `CASES` in `migrations.mjs`, then use it in a step |
+| skill | `Skill: all 44 checks passed` | `tests/skill/skill.mjs`: the skill for app builders (`skills/smrutibase/`). It runs the skill's examples in a project of their own and compares its commands, flags and `$` members with the program. A failure means that the skill or the program is wrong: correct the one that is, never the check |
 | sample | `Sample: 12/12 steps passed (<rid>)` | `tests/sample/sample.mjs`: packs the library, publishes `samples/custom-server` from the package with Native AOT (any IL/AOT warning fails it), then checks its migration, hooks, rules, route, cron job and admin UI through the SDK. `--jit` checks the JIT path, `--static-sqlite=<dir>` the one-file Linux build, `--no-build` an existing binary |
 | admin | Every walk-through row says `pass`, and console errors are `none` | Chrome headless; `BROWSER_CHANNEL=msedge` for Edge |
 | frontends | Every `.NET` row is 16/16 | PocketBase's plain-HTML same-origin run fails on Windows (`.mjs` MIME from the registry); that is expected |
 
-If a feature adds compat steps, the expected counts change. Update them in `CLAUDE.md` §4, `docs/TESTING.md`, `docs/RESULTS.md` §2 and the `smrutibase-test` skill.
+If a feature adds compat steps, the expected counts change. Update them in `CLAUDE.md` §4, `docs/TESTING.md`, `docs/RESULTS.md` §2 and this skill (`tests/unit/Repository` compares this skill with `CLAUDE.md`).
+
+## Reading a probe failure
+
+- The runner prints each differing line twice: what PocketBase printed, and below it what SmrutiBase printed.
+- Run the probe by hand to see the whole output: `node tests/probe/<name>-probe.mjs pb` and `... sb`.
+- PocketBase itself is random in places (Go's map order, goroutines that log). Sort or mask that in the probe, on both sides the same. Don't run the suite again and hope.
+- `known/<name>.txt` holds the exact lines of the known differences. `--accept` rewrites it: use it only for a difference somebody decided on, read its diff, and write the reason in `expected.mjs`. A known difference that is gone fails too, so the file never holds old lines.
+- A difference that exists on one system only: take `artifacts/probes/known/` from the failed CI job and add the file as `known/<name>.<windows|linux|macos>.txt`, after the same reading.
 
 ## Reading a compat failure
 
@@ -44,6 +52,11 @@ If a feature adds compat steps, the expected counts change. Update them in `CLAU
 - Match PocketBase's status code, JSON shape, field order, error `code` and `message` exactly. Error `data` is validation-shaped (`{field: {code, message}}`), and nested for nested objects.
 
 ## Adding tests
+
+Every change needs one (D26). `docs/TESTING.md`, "Which test for which change", says where it goes. See it fail before the change, or against an older build (`SMRUTIBASE_EXE=<old smrutibase.exe>`).
+
+- **Unit:** a class in `tests/unit/<Area>/`. A test that measures time joins the collection `Timing.Alone`. For a port of Go code that PocketBase tests with a table, add the test's name to `tools/gen-go-tests.mjs`, run it, and write the C# side in `tests/unit/PocketBase/`.
+- **Probe:** `tests/probe/<feature>-probe.mjs <pb|sb>` prints one line per case, the same every time: mask ids, dates and ports, number random values in the order they appear. `run.mjs` finds it by its name. A probe that checks SmrutiBase alone exits with code 1 on a failure and gets `check: true` in `expected.mjs`.
 
 - **Compat:** add steps to `tests/compat/compat.mjs` that call the official SDK. Each step runs against both servers automatically. A step whose difference is a not-yet-built feature goes into `knownGaps` with the reason, never hidden. Steps that need an outside service start a fake per server (`startS3`, `startOAuth2`) and stop it in a `finally`; replace its address with a placeholder before returning (the OAuth2 steps' `unfake`). Check that a new success-path step really returns 200 on both servers: a step that fails the same way on both still counts as identical. To see that new steps catch the change, run the suite once against the previous build (`SMRUTIBASE_EXE=<old smrutibase.exe> node tests/compat/compat.mjs`): they should differ there. Put setup calls that the change could break (a deleted superuser, a revoked token) before the steps, so that run finishes.
 - **Timing:** PocketBase writes each request log from a goroutine, so two requests in a row can be logged in either order. A step that compares log order needs a short pause between the requests it compares.

@@ -42,7 +42,7 @@ const check = (step, ok, detail) => rows.push({ step, ok: !!ok, detail });
 
 // --- 1 and 2: pack, then publish the sample from the package ---------------------------------------------------
 if (!noBuild) {
-  const libVersion = readFileSync(join(root, 'src', 'SmrutiBase', 'SmrutiBase.csproj'), 'utf8').match(/<Version>([^<]+)<\/Version>/)[1];
+  const libVersion = readFileSync(join(root, 'src', 'Directory.Build.props'), 'utf8').match(/<Version>([^<]+)<\/Version>/)[1];
   const sampleVersion = readFileSync(join(sampleDir, 'CustomServer.csproj'), 'utf8').match(/Include="SmrutiBase" Version="([^"]+)"/)[1];
   if (libVersion !== sampleVersion) throw new Error(`the sample references SmrutiBase ${sampleVersion}, the library is ${libVersion}: update samples/custom-server/CustomServer.csproj`);
 

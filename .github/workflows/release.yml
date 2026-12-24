@@ -47,18 +47,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          lib=$(grep -oP '<Version>\K[^<]+' src/SmrutiBase/SmrutiBase.csproj)
+          lib=$(grep -oP '<Version>\K[^<]+' src/Directory.Build.props)
           sample=$(grep -oP 'Include="SmrutiBase" Version="\K[^"]+' samples/custom-server/CustomServer.csproj)
-          echo "SmrutiBase.csproj: $lib; the sample's reference: $sample"
+          echo "src/Directory.Build.props: $lib; the sample's reference: $sample"
           if [ "$lib" != "$sample" ]; then echo "::error::the sample references SmrutiBase $sample, the library is $lib"; exit 1; fi
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag=$GITHUB_REF_NAME
             if ! echo "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::the tag $tag isn't vMAJOR.MINOR.PATCH"; exit 1; fi
-            if [ "${tag#v}" != "$lib" ]; then echo "::error::the tag $tag doesn't match <Version>$lib</Version> in src/SmrutiBase/SmrutiBase.csproj"; exit 1; fi
+            if [ "${tag#v}" != "$lib" ]; then echo "::error::the tag $tag doesn't match <Version>$lib</Version> in src/Directory.Build.props"; exit 1; fi
             git fetch --no-tags origin main
             if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then echo "::error::the tagged commit $GITHUB_SHA isn't on main"; exit 1; fi
-            # The newest CI run on main at or before the tagged commit must have passed. CI skips a push that only
-            # changes docs and images (its paths-ignore), so anything changed since that run must be such files.
+            # The newest CI run on main at or before the tagged commit must have passed. Every push to main has a run;
+            # when the tagged commit has none (a run that was deleted), only documents and images may differ since.
             found=""
             while read -r sha conclusion; do
               if git merge-base --is-ancestor "$sha" "$GITHUB_SHA" 2> /dev/null; then found="$sha $conclusion"; break; fi
@@ -66,7 +66,7 @@ jobs:
             if [ -z "$found" ]; then echo "::error::no CI run on main reaches $GITHUB_SHA"; exit 1; fi
             set -- $found
             if [ "$2" != success ]; then echo "::error::CI on main for $1 is '$2': wait for it to pass, or fix main first"; exit 1; fi
-            other=$(git diff --name-only "$1" "$GITHUB_SHA" | grep -vE '\.md$|^docs/|\.(png|jpg|svg)$' || true)
+            other=$(git diff --name-only "$1" "$GITHUB_SHA" | grep -vE '^[^/]*\.md$|^(src|tests|\.claude)/.*\.md$|^docs/|\.(png|jpg|svg)$' || true)
             if [ -n "$other" ]; then echo "::error::these files changed after the last passing CI run on main ($1), so CI must run first:"; echo "$other"; exit 1; fi
             echo "CI passed on main for $1$([ "$1" != "$GITHUB_SHA" ] && echo ", and only docs changed since")."
             echo "release=true" >> "$GITHUB_OUTPUT"
@@ -385,6 +385,9 @@ jobs:
         run: |
           cat > notes.md <<EOF
           SmrutiBase $VERSION, an open-source alternative to PocketBase, built with .NET.
+
+          **SmrutiBase is not production ready yet.** Use it for development, prototypes and trying things out, test it with
+          your own app, and keep backups.
 
           **Edit these notes before publishing: say what changed since the last release.**
 

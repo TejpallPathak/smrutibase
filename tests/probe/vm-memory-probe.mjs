@@ -1,7 +1,8 @@
 // The server's memory while more JavaScript handlers run at once than the pool has VMs (--hooksPool): each call that
 // finds every VM busy gets a one-off VM, which must be let go when the call ends. The memory has to level off, not grow
 // with the requests. Prints the server's private memory after each round (its resident memory on Linux and macOS).
-// Usage: node tests/probe/vm-memory-probe.mjs [pb|sb] [requests a round]   (default sb, 4,000; 4 rounds, 8 at a time)
+// Usage: node tests/probe/vm-memory-probe.mjs [pb|sb] [requests a round] [--most=30]   (default sb, 4,000; 4 rounds, 8
+// at a time). --most: exit code 1 when the memory grows by more than that many MB after the first round.
 // SMRUTIBASE_EXE measures another build. Run it on a machine that is otherwise idle.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,6 +24,8 @@ function memoryMB() {
   return Math.round(bytes / 1048576);
 }
 
+const most = Number(process.argv.find((a) => a.startsWith('--most='))?.slice(7) ?? 0);
+let first = 0, last = 0;
 try {
   console.log(`start: ${memoryMB()} MB`);
   for (let i = 1; i <= 4; i++) {
@@ -34,10 +37,16 @@ try {
         if (res.status !== 200) throw new Error(`${res.status} ${text}`);
       }
     }));
-    console.log(`after ${i * round} requests: ${memoryMB()} MB`);
+    last = memoryMB();
+    if (i === 1) first = last;
+    console.log(`after ${i * round} requests: ${last} MB`);
   }
 } finally {
   await srv.stop();
   rmSync(dir, { recursive: true, force: true });
+}
+if (most && last - first > most) {
+  console.log(`FAIL the memory grew by ${last - first} MB after the first round, at most ${most} MB is expected`);
+  process.exit(1);
 }
 process.exit(0);

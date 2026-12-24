@@ -2,11 +2,8 @@
 // and what each step sends to S3. Uses the fake S3 server in tests/lib/s3.mjs (signatures checked on every request).
 // Prints one line per case and per S3 request, so `pb` and `sb` outputs can be diffed.
 // Usage: node tests/probe/s3-probe.mjs [pb|sb]
-// Expected differences in the diff (last checked 2026-12-22):
-//  - multipart parts go up 5 at a time, so their order in the log varies between runs;
-//  - a deleted record's folder is removed in the background after the answer, in both servers, so its first request
-//    (the list of the record's prefix) is logged under "delete record" or "after delete" depending on timing;
-//  - backup zips differ in size, because the two servers' data.db files differ.
+// Multipart parts go up 5 at a time, in any order: they are printed by number.
+// Expected difference: backup zips differ in size, because the two servers' data.db files differ.
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
 import { makePng, pngSize, startServer } from '../lib/servers.mjs';
 import { startS3 } from '../lib/s3.mjs';
@@ -26,8 +23,17 @@ const norm = (x) => (typeof x === 'string' ? x : JSON.stringify(x))
   .replace(/"continuation-token":"[^"]+"/g, '"continuation-token":"<token>"')
   .replace(/[a-z0-9]{11}_<rand>/g, '<short>_<rand>'); // names under 3 characters get a random stem
 const sorted = (o) => Object.fromEntries(Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)));
-const s3log = (label) => {
-  for (const e of s3.log.splice(0)) {
+const s3log = async (label) => {
+  // A deleted record's folder is removed after the answer: wait until S3 has been quiet for a moment.
+  for (let seen = -1; seen !== s3.log.length;) { seen = s3.log.length; await new Promise((r) => setTimeout(r, 150)); }
+  const entries = s3.log.splice(0), part = (e) => Number(e.query?.partNumber ?? 0);
+  for (let i = 0; i < entries.length; i++) {
+    let end = i;
+    while (end < entries.length && part(entries[end])) end++;
+    if (end - i > 1) entries.splice(i, end - i, ...entries.slice(i, end).sort((a, b) => part(a) - part(b)));
+    i = Math.max(i, end - 1);
+  }
+  for (const e of entries) {
     // Thumbs are compared by their dimensions (PNG compression differs between Go's and .NET's encoders).
     const size = (e.key ?? '').includes('/thumbs_') && e.method === 'PUT' ? '<thumb>' : e.size;
     console.log(`  s3 ${label}: ${e.method} ${norm(e.bucket ?? '')}/${norm(e.key ?? '')} ${norm(e.query ?? {})} ${norm(sorted(e.headers))} size=${size} -> ${e.status}`);
@@ -40,7 +46,7 @@ try {
   const show = async (label, fn) => {
     try { console.log(`${label}: ${norm(await fn())}`); }
     catch (e) { console.log(`${label}: error ${e.status} ${norm(e.response ?? String(e))}`); }
-    s3log(label);
+    await s3log(label);
   };
   const s3settings = (extra = {}) => ({ enabled: true, bucket: 'files', region: s3.region, endpoint: s3.url, accessKey: s3.accessKey, secret: s3.secret, forcePathStyle: true, ...extra });
   const raw = async (path, init = {}) => {
@@ -144,11 +150,11 @@ try {
   upd.append('docs-', photo);
   await show('update add+remove', async () => (rec = await su.collection('s3files').update(rec.id, upd)));
   await new Promise((r) => setTimeout(r, 300));
-  s3log('after update');
+  await s3log('after update');
   for (const k of s3.keys('files')) console.log(`  key ${norm(k)}`);
   await show('delete record', () => su.collection('s3files').delete(rec.id));
   await new Promise((r) => setTimeout(r, 500));
-  s3log('after delete');
+  await s3log('after delete');
   console.log(`  keys left: ${norm(s3.keys('files'))}`);
 
   // S3 failing during uploads and downloads
@@ -174,7 +180,7 @@ try {
   await show('test backups', () => su.settings.testS3('backups'));
   await show('backup create', () => su.backups.create('probe_s3.zip'));
   await new Promise((r) => setTimeout(r, 300));
-  s3log('after backup');
+  await s3log('after backup');
   for (const k of s3.keys('backups')) {
     const o = s3.object('backups', k);
     console.log(`  object ${k}: type=${o.type} meta=${norm(o.meta)}`);

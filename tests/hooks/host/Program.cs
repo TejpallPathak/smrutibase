@@ -47,6 +47,8 @@ app.OnServe().BindFunc(se =>
     r.Get("/x/auth", e => e.Json(200, new JsonObject { ["collection"] = e.Auth!.Collection.Name })).Bind(Apis.RequireAuth());
     r.Get("/x/users-only", e => e.Json(200, new JsonObject { ["ok"] = true })).Bind(Apis.RequireAuth("users"));
     r.Get("/x/superuser", e => e.Json(200, new JsonObject { ["ok"] = e.HasSuperuserAuth() })).Bind(Apis.RequireSuperuserAuth());
+    r.Get("/x/owner/{id}", e => e.Json(200, new JsonObject { ["ok"] = e.PathValue("id").Length })).Bind(Apis.RequireSuperuserOrOwnerAuth());
+    r.Get("/x/owner/{id}/{member}", e => e.Json(200, new JsonObject { ["ok"] = e.PathValue("member").Length })).Bind(Apis.RequireSuperuserOrOwnerAuth("member"));
     r.Get("/x/guest", e => e.String(200, "guest")).Bind(Apis.RequireGuestOnly());
     r.Post("/x/echo", async e =>
     {

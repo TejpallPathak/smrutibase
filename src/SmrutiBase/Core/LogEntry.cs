@@ -90,7 +90,7 @@ internal sealed class LogEntry : IModel, IGoJsonMarshaler
             if (!r.Read()) break;
             var start = (int)r.TokenStartIndex;
             if (!r.TrySkip()) break;
-            using var doc = JsonDocument.Parse(cut[start..(int)r.BytesConsumed].ToArray(), new JsonDocumentOptions { MaxDepth = 10_000 });
+            using var doc = Json.Parse(cut[start..(int)r.BytesConsumed].ToArray());
             members[name] = GoCast.Plain(doc.RootElement);
         }
         return members;

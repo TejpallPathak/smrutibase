@@ -1049,6 +1049,19 @@ routerAdd("POST", "/js/api/rare", (e) => {
     hook: [length, hook.length(), seen], files: [failed, events],
   })
 })
+// a Go value's fields and methods as the object's own properties (B28)
+routerAdd("POST", "/js/api/keys", (e) => {
+  const rec = new Record($app.findCollectionByNameOrId("jsrec"), { title: "keys" }), { getString, collection, id } = rec, { json, requestInfo } = e
+  const copy = { ...rec }, names = [], { type, ...rest } = collection()
+  for (const k in rec) names.push(k)
+  let refused
+  try { rec.tittle = "a typo" } catch (err) { refused = String(err) }
+  return json(200, {
+    record: Object.keys(rec), same: names.join() === Object.keys(copy).join(), event: Object.keys(e), app: [Object.keys($app).length, Object.keys(e.app).length], date: Object.keys(new DateTime()),
+    calls: [getString("title"), copy.getString("title"), ["title"].map(rec.getString), id === rec.id, requestInfo().method, type, rest.isAuth(), rest.fields.length === rec.collection().fields.length],
+    refused, own: [rec.hasOwnProperty("get"), "title" in rec, rec.baseModel.id === rec.id], stringified: JSON.stringify(rec.baseModel),
+  })
+})
 routerAdd("POST", "/js/api/xml", (e) => {
   const data = new DynamicModel({ name: "", n: 0, ok: false })
   e.bindBody(data)

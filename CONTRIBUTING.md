@@ -17,6 +17,15 @@ Thank you for looking at SmrutiBase. For now, the best way to help is an **issue
 
 Check first whether it is one of the [known differences](docs/RESULTS.md#8-what-pocketbase-has-that-smrutibase-doesnt-yet) or an open item in [docs/TASKS.md](docs/TASKS.md).
 
+## How every change is tested
+
+The same steps hold for the maintainer, for coding agents, and for every pull request once they are open:
+
+1. **Write a test that fails without your change.** [docs/TESTING.md](docs/TESTING.md#which-test-for-which-change) says where it goes. The real PocketBase is the specification: most tests run the same thing on both servers and compare.
+2. **Run everything:** `node tools/check.mjs --pr` must end with "Ready for a pull request".
+3. **GitHub runs the same tests** on the pull request. Its check "Tests passed" must be green, or nothing is merged.
+4. A change without a test needs its reason in the pull request's text, on a line of its own: `No test needed: <reason>`.
+
 ## Reporting a security problem
 
 Not in an issue, please: see [SECURITY.md](SECURITY.md).

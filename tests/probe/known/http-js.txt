@@ -1,0 +1,2 @@
+- result writes in strict mode: object array ["ok","ok","ok","TypeError: Cannot assign to property extra of a host object","TypeError: Cannot delete property raw from a Go type",0,"string \"5\"","undefined"]
++ result writes in strict mode: object array ["ok","ok","ok","TypeError: Cannot assign to property extra of a host object","TypeError: could not delete property",0,"string \"5\"","undefined"]

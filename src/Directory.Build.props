@@ -1,0 +1,9 @@
+<Project>
+
+  <!-- The version of SmrutiBase, for the library, the package and the `smrutibase` program, which prints it with its version flag.
+       The sample's package reference must name the same one: samples/custom-server/CustomServer.csproj. -->
+  <PropertyGroup>
+    <Version>0.1.1</Version>
+  </PropertyGroup>
+
+</Project>

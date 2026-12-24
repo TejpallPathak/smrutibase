@@ -73,7 +73,7 @@ internal static class HttpBinds
         .Value("host", r => r.Request.Host.Value ?? "")
         .Value("remoteAddr", r => RemoteAddr(r.Request.HttpContext))
         .Value("requestURI", r => RawTarget(r.Request))
-        .Value("pattern", r => "")
+        .Value("pattern", r => r.Event.State.Pattern)
         .Method("pathValue", 1, (c, r) => c.Vm.NewString(r.Event.PathValue(c.String(0))))
         .Action("setPathValue", 2, (c, r) => r.Request.RouteValues[c.String(0)] = c.String(1))
         .Method("userAgent", 0, (c, r) => c.Vm.NewString(First(r.Request.Headers.UserAgent)))
@@ -97,10 +97,10 @@ internal static class HttpBinds
         // what net/http leaves empty on a server's request over plain HTTP
         .Value("close", r => r.Request.Headers.Connection.Any(v => string.Equals(v, "close", StringComparison.OrdinalIgnoreCase)))
         .Value("transferEncoding", r => r.Request.Headers.TransferEncoding.Select(x => (object?)x).ToList())
-        .Value("trailer", _ => new Dictionary<string, object?>())
+        .Value("trailer", _ => new HeaderView(new HeaderDictionary(), request: false))
         .Value("tls", _ => null)
         .Value("response", _ => null)
-        .Value("cancel", _ => null)
+        .Property("cancel", (vm, _) => vm.NewObject()) // Go's nil channel
         .Value("getBody", _ => null)
         .Method("context", 0, (c, r) => c.Return(r.Context))
         .Method("withContext", 1, (c, r) => c.Return(new HttpRequestView(r.Event) { Context = ContextArg(c), Headers = r.Headers, Url = r.Url }))
@@ -235,6 +235,7 @@ internal static class HttpBinds
         .Method("written", 0, (_, r) => JSValue.Bool(r.Event.Written))
         .Method("status", 0, (_, r) => JSValue.Int32(r.Event.Status))
         // the writer PocketBase's wraps: the same answer
+        .Embedded("responseWriter", () => HttpResponseClass!)
         .Method("unwrap", 0, (c, r) => c.Return(new ResponseView(r.Event)))
         .Method("readFrom", 1, (c, r) =>
         {
@@ -247,6 +248,8 @@ internal static class HttpBinds
         // HTTP/2 server push: Go's http.ErrNotSupported over HTTP/1.1
         .Action("push", 2, (_, _) => throw new GoHttp.GoNetError("feature not supported"))
         .UnsupportedMethods("hijack");
+
+    static readonly JsClass<ResponseView> HttpResponseClass = ResponseClass.View("HttpResponse");
 
     /// <summary>Makes sure the classes above are registered.</summary>
     public static void Init() => GC.KeepAlive(RequestClass);

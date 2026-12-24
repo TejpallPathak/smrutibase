@@ -58,7 +58,7 @@ node tests/sample/sample.mjs                                                # pa
 - The package's build file, `src/SmrutiBase/buildTransitive/SmrutiBase.targets`, links SQLite in and adds the osx-x64 linker flag. `src/SmrutiBase.Server` imports the same file, so change linking there, never in the server project.
 - The public API is recorded in `src/SmrutiBase/PublicAPI.*.txt`. A new public member fails the build (RS0016) until it is listed. Prefer `internal`. If a program really needs the member, run `dotnet format analyzers src/SmrutiBase/SmrutiBase.csproj --diagnostics RS0016 --severity warn` and review the diff.
 - The sample uses its own NuGet cache (`artifacts/sample-packages`) and never the global one, so a re-packed 0.x version is always picked up.
-- The version is `<Version>` in `src/SmrutiBase/SmrutiBase.csproj`. `samples/custom-server/CustomServer.csproj` must reference the same version; `sample.mjs` checks it.
+- The version is `<Version>` in `src/Directory.Build.props`, for the library, the package and `smrutibase --version`. `samples/custom-server/CustomServer.csproj` must reference the same version; `sample.mjs` checks it.
 
 ## SQLite (linked in on Windows, and in Linux releases)
 

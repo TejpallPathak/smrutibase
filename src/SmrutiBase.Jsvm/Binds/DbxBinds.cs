@@ -112,6 +112,7 @@ internal static class DbxBinds
 
     // dbx's SqliteQueryBuilder: its embedded *BaseQueryBuilder is its one exported field, whose db isn't exported.
     static readonly JsClass<QueryBuilderRef> QueryBuilderClass = new JsClass<QueryBuilderRef>("QueryBuilder")
+        .Embedded("baseQueryBuilder", () => BaseQueryBuilderClass!)
         .Method("db", 0, (c, q) => c.Return(Raw(q.Builder)))
         .Method("buildSelect", 3, (c, _) => c.Vm.NewString(DbxQueryBuilder.BuildSelect(StringSlice(c, 0), c.Bool(1), c.String(2))))
         .Method("buildFrom", 1, (c, _) => c.Vm.NewString(DbxQueryBuilder.BuildFrom(StringSlice(c, 0))))
@@ -251,6 +252,7 @@ internal static class DbxBinds
         .Json(_ => "{\"locker\":{\"mutex\":{}}}");
 
     static readonly JsClass<DbxRows> RowsClass = new JsClass<DbxRows>("Rows")
+        .Embedded("rows", () => SqlRowsClass!)
         .Method("next", 0, (_, r) => JSValue.Bool(r.Next()))
         .Action("scan", 0, (c, r) => DbxScan.ScanTargets(r, Targets(c, 0)))
         .Action("scanStruct", 1, (c, r) => DbxScan.ScanStruct(r, c.Any(0)))
@@ -261,6 +263,10 @@ internal static class DbxBinds
         .Method("err", 0, (c, r) => r.IterError is { } e ? c.Return(new DbxError(e)) : JSValue.Null)
         .Method("nextResultSet", 0, (_, _) => JSValue.Bool(false))
         .Method("columnTypes", 0, DbxHookBinds.ColumnTypes);
+
+    static readonly JsClass<DbxRows> SqlRowsClass = RowsClass.View("SqlRows");
+
+    static readonly JsClass<QueryBuilderRef> BaseQueryBuilderClass = QueryBuilderClass.View("BaseQueryBuilder");
 
     // ---- scan targets -----------------------------------------------------------------------------------------------
 
@@ -289,8 +295,37 @@ internal static class DbxBinds
             m.Map[key] = value;
         })
         .Method("string", 0, (c, m) => c.Vm.NewString(m.Json()))
+        .Method("value", 0, (c, m) => c.Vm.NewString(m.Json()))
+        .Action("scan", 1, ScanMap)
+        .MarshalJson(m => m.Json())
         .Stringer(m => m.Json())
         .Json(m => m.Json());
+
+    // JSONMap.Scan: the JSON's entries over the map's own; a map that couldn't be read is empty
+    static void ScanMap(JsCall c, GoJsonMap m)
+    {
+        var data = c.Any(0) switch
+        {
+            null => [],
+            string s => System.Text.Encoding.UTF8.GetBytes(s),
+            byte[] b => b,
+            _ => throw new GoError("failed to unmarshal JSONMap[T] value: " + CommandBinds.Sprintf("%q", c, 0)),
+        };
+        try
+        {
+            using var doc = ModelBinds.DecodeJson(data.Length == 0 ? "{}"u8.ToArray() : data, MapShape);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) m.Map = null;
+            else
+                foreach (var p in doc.RootElement.EnumerateObject()) (m.Map ??= [])[p.Name] = GoCast.Plain(p.Value);
+        }
+        catch (GoError)
+        {
+            m.Map = [];
+            throw;
+        }
+    }
+
+    static readonly GoShape MapShape = GoShape.Map(GoShape.Any, "types.JSONMap[interface {}]");
 
     // types.JSONArray[any]: an array of its items.
     static readonly JsClass<GoJsonArray> JsonArrayClass = new JsClass<GoJsonArray>("JSONArray")

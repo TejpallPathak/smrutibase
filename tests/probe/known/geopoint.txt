@@ -1,0 +1,4 @@
++ string number lon: {"loc":{"lon":0,"lat":2},"home":{"lon":1,"lat":1},"extra":{"lon":0,"lat":0}}
++ lat then bad lon: {"loc":{"lon":0,"lat":2},"home":{"lon":1,"lat":1},"extra":{"lon":0,"lat":0}}
++ whole field = text: "array,bool,default,empty string,negative zero,null,number,upper-case keys (8)"
++ sort by lon: "edges,Plovdiv,object,Sofia,precise,mp,string json,extra keys,tiny,lat only,string number lon,lat then bad lon,null lon,u2,London (15)"

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -67,22 +68,18 @@ internal static partial class GoJson
         }
     }
 
+    /// <summary>json v2's duplicate names, at any depth. Read token by token, so the depth costs no stack.</summary>
     public static void CheckDuplicates(JsonElement e)
     {
-        switch (e.ValueKind)
+        if (e.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array)) return;
+        var reader = new Utf8JsonReader(JsonMarshal.GetRawUtf8Value(e), new JsonReaderOptions { MaxDepth = Json.MaxDepth });
+        var open = new Stack<HashSet<string>>(); // the names of each open object that has any
+        while (reader.Read())
         {
-            case JsonValueKind.Object:
-                HashSet<string>? names = null;
-                foreach (var p in e.EnumerateObject())
-                {
-                    names ??= new HashSet<string>(StringComparer.Ordinal);
-                    if (!names.Add(p.Name)) throw new GoJsonException($"jsontext: duplicate object member name \"{p.Name}\"");
-                    CheckDuplicates(p.Value);
-                }
-                break;
-            case JsonValueKind.Array:
-                foreach (var item in e.EnumerateArray()) CheckDuplicates(item);
-                break;
+            if (reader.TokenType == JsonTokenType.StartObject) open.Push([]);
+            else if (reader.TokenType == JsonTokenType.EndObject) open.Pop();
+            else if (reader.TokenType == JsonTokenType.PropertyName && !open.Peek().Add(reader.GetString()!))
+                throw new GoJsonException($"jsontext: duplicate object member name \"{reader.GetString()}\"");
         }
     }
 
@@ -97,17 +94,10 @@ internal static partial class GoJson
     // float64 can't hold every JSON number (1e400): Go fails the decode.
     private static void CheckNumbers(JsonElement e)
     {
-        switch (e.ValueKind)
-        {
-            case JsonValueKind.Number when !e.TryGetDouble(out _):
+        var reader = new Utf8JsonReader(JsonMarshal.GetRawUtf8Value(e), new JsonReaderOptions { MaxDepth = Json.MaxDepth });
+        while (reader.Read())
+            if (reader.TokenType == JsonTokenType.Number && !(reader.TryGetDouble(out var d) && double.IsFinite(d)))
                 throw new GoJsonException("json: cannot unmarshal JSON number into Go float64: value out of range");
-            case JsonValueKind.Object:
-                foreach (var p in e.EnumerateObject()) CheckNumbers(p.Value);
-                break;
-            case JsonValueKind.Array:
-                foreach (var item in e.EnumerateArray()) CheckNumbers(item);
-                break;
-        }
     }
 
     /// <summary>Decoding into a Go value of the given type (json v2 rules); throws on the first mismatch.</summary>
@@ -181,38 +171,89 @@ internal static partial class GoJson
     /// A decoded Go value (map[string]any and friends) written back as JSON: numbers as float64, object members
     /// sorted by name (Go maps have no order; sorted keeps the output stable).
     /// </summary>
-    public static void WriteValue(Utf8JsonWriter w, JsonElement e)
+    public static void WriteValue(Utf8JsonWriter w, JsonElement e) => WriteMerged(w, default, e);
+
+    /// <summary>
+    /// <paramref name="value"/> as Go's json v2 decodes it into the map[string]any that already holds
+    /// <paramref name="current"/>, written as <see cref="WriteValue"/> writes it: objects merge, null clears, arrays are
+    /// replaced, and another JSON kind than the current value's is an error. A loop, so the depth costs no stack.
+    /// </summary>
+    public static void WriteMerged(Utf8JsonWriter w, JsonElement current, JsonElement value)
     {
-        switch (e.ValueKind)
+        var open = new Stack<Level>();
+        var (old, e) = (current, value);
+        while (true)
         {
-            case JsonValueKind.Object:
-                w.WriteStartObject();
-                var members = new SortedDictionary<string, JsonElement>(StringComparer.Ordinal);
-                foreach (var p in e.EnumerateObject()) members[p.Name] = p.Value;
-                foreach (var (name, value) in members)
-                {
-                    w.WritePropertyName(name);
-                    WriteValue(w, value);
-                }
+            if (e.ValueKind == JsonValueKind.Undefined) (old, e) = (default, old); // only the current map has it
+            var merge = old.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null) && e.ValueKind != JsonValueKind.Null;
+            if (merge && Sort(old) != Sort(e)) throw new GoJsonException($"json: cannot unmarshal JSON {Kind(e)} into Go {Kind(old)}");
+            switch (e.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    w.WriteStartObject();
+                    open.Push(new Level(merge ? old : default, e));
+                    break;
+                case JsonValueKind.Array:
+                    w.WriteStartArray();
+                    open.Push(new Level(e));
+                    break;
+                case JsonValueKind.Number:
+                    w.WriteRawValue(GoFloat.Json(e.GetDouble()), skipInputValidation: true);
+                    break;
+                case JsonValueKind.String:
+                    w.WriteStringValue(e.GetString());
+                    break;
+                case JsonValueKind.True or JsonValueKind.False:
+                    w.WriteBooleanValue(e.ValueKind == JsonValueKind.True);
+                    break;
+                default:
+                    w.WriteNullValue();
+                    break;
+            }
+            while (open.TryPeek(out var level) && !level.Next(w, out old, out e)) open.Pop();
+            if (open.Count == 0) return;
+        }
+        static JsonValueKind Sort(JsonElement x) => x.ValueKind == JsonValueKind.False ? JsonValueKind.True : x.ValueKind;
+    }
+
+    // An open object (its members, sorted) or array that WriteMerged is in.
+    private sealed class Level
+    {
+        private readonly List<(string Name, JsonElement Old, JsonElement New)>? _members;
+        private JsonElement.ArrayEnumerator _items;
+        private int _next;
+
+        public Level(JsonElement old, JsonElement value)
+        {
+            var members = new Dictionary<string, (JsonElement Old, JsonElement New)>(StringComparer.Ordinal);
+            if (old.ValueKind == JsonValueKind.Object)
+                foreach (var m in old.EnumerateObject()) members[m.Name] = (m.Value, default);
+            foreach (var m in value.EnumerateObject()) members[m.Name] = (members.TryGetValue(m.Name, out var o) ? o.Old : default, m.Value);
+            _members = new(members.Count);
+            foreach (var (name, (o, n)) in members) _members.Add((name, o, n));
+            _members.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+        }
+
+        public Level(JsonElement array) => _items = array.EnumerateArray();
+
+        /// <summary>The next value, its name written; false when the object or array is written to its end.</summary>
+        public bool Next(Utf8JsonWriter w, out JsonElement old, out JsonElement value)
+        {
+            (old, value) = (default, default);
+            if (_members is null)
+            {
+                if (_items.MoveNext()) value = _items.Current;
+                else w.WriteEndArray();
+                return value.ValueKind != JsonValueKind.Undefined;
+            }
+            if (_next == _members.Count)
+            {
                 w.WriteEndObject();
-                break;
-            case JsonValueKind.Array:
-                w.WriteStartArray();
-                foreach (var item in e.EnumerateArray()) WriteValue(w, item);
-                w.WriteEndArray();
-                break;
-            case JsonValueKind.Number:
-                w.WriteRawValue(GoFloat.Json(e.GetDouble()), skipInputValidation: true);
-                break;
-            case JsonValueKind.String:
-                w.WriteStringValue(e.GetString());
-                break;
-            case JsonValueKind.True or JsonValueKind.False:
-                w.WriteBooleanValue(e.ValueKind == JsonValueKind.True);
-                break;
-            default:
-                w.WriteNullValue();
-                break;
+                return false;
+            }
+            (var name, old, value) = _members[_next++];
+            w.WritePropertyName(name);
+            return true;
         }
     }
 

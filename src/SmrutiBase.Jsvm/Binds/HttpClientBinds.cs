@@ -44,7 +44,9 @@ internal static class HttpClientBinds
     internal static readonly JsClass<GoCookie> CookieClass = GoStruct(new JsClass<GoCookie>("Cookie"), DecorateCookie);
 
     // The Go errors of the client: the error value's exported fields as goja shows them (JSON.stringify(err.value)).
-    internal static readonly JsClass<GoNetError> ErrorClass = new JsClass<GoNetError>("netError").Json(e => e.ShapeJson);
+    internal static readonly JsClass<GoNetError> ErrorClass = new JsClass<GoNetError>("netError")
+        .Method("error", 0, (c, e) => c.Vm.NewString(e.Message))
+        .Json(e => e.ShapeJson);
 
     static JsClass<T> GoStruct<T>(JsClass<T> c, Action<JsRuntime, JSValue, object> decorate)
     {

@@ -579,7 +579,7 @@ internal sealed class Realtime
             // with no enrich handler the expand never waits (PrepareAsync sends the other case to PrepareEnrichedAsync)
             // PocketBase logs failed expands here at debug level only
             if (!string.IsNullOrEmpty(expand)) _ = Expander.ApplyAsync(_app, info, [clean], expand).GetAwaiter().GetResult();
-            return Build(clean, action, info.Auth, Picker.Parse(fields));
+            return BuildPicked(clean, action, info.Auth, sub, fields);
         }
 
         void Work(RealtimeClient[] chunk)
@@ -670,7 +670,7 @@ internal sealed class Realtime
             Console.Error.WriteLine($"[debug] realtime enrich error {c.Name}/{rec.Id} ({sub.Key}): {ex.Message}");
             return null;
         }
-        return Build(clean, action, info.Auth, Picker.Parse(fields));
+        return BuildPicked(clean, action, info.Auth, sub, fields);
     }
 
     /// <summary>PocketBase's realtimeCanAccessRecord: the collection rule on the stored row, then the subscription's own filter.</summary>
@@ -693,6 +693,17 @@ internal sealed class Realtime
         catch (Exception ex) when (ex is FilterException or Microsoft.Data.Sqlite.SqliteException)
         {
             return false;
+        }
+    }
+
+    // A ?fields= that can't be read, or a modifier that fails, leaves the record whole and is logged, as in PocketBase.
+    private byte[] BuildPicked(Rec rec, string action, AuthInfo? viewer, RealtimeSubscription sub, string? fields)
+    {
+        try { return Build(rec, action, viewer, Picker.Parse(fields)); }
+        catch (Exception ex) when (ex is PickerException or PickerDataException)
+        {
+            _app.App.Logger().Debug("[broadcastRecord] pick fields error", "id", rec.Id, "collectionName", rec.Collection.Name, "sub", sub.Key, "fields", fields, "error", ex.Message);
+            return Build(rec, action, viewer, null);
         }
     }
 

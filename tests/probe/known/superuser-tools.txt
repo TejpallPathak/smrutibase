@@ -1,0 +1,2 @@
+- sql the count after it: 200 {"execTime":N,"affectedRows":0,"columns":[{"name":"count(*)","type":"","nullable":true}],"rows":[["12"]]}
++ sql the count after it: 200 {"execTime":N,"affectedRows":0,"columns":[{"name":"count(*)","type":"","nullable":true}],"rows":[["13"]]}

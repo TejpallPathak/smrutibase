@@ -1,0 +1,6 @@
+- after restore: user created after the backup is gone: 1
+- 8 s later: user created after the backup is gone: 1
+- error logs after restore: ["Failed to restore backup {\"error\":\"restore is not supported on Windows\",\"key\":\"zz_backup-1.zip\"}"]
++ after restore: user created after the backup is gone: 0
++ 8 s later: user created after the backup is gone: 0
++ error logs after restore: []

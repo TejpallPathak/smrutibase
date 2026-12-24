@@ -1,12 +1,13 @@
 // Packs one platform's release archive: the program (and on macOS the SQLite library beside it), LICENSE,
-// THIRD-PARTY-NOTICES.md and a README.txt with that platform's requirements and a quick start. Linux and macOS get a
+// THIRD-PARTY-NOTICES.md, the skill for coding agents (skills/smrutibase) and a README.txt with that platform's
+// requirements and a quick start. Linux and macOS get a
 // .tar.gz (the executable bit kept), Windows a .zip; both hold one folder, smrutibase-<version>-<rid>/.
 // Usage: node tools/release/pack-archive.mjs --rid=<rid> --version=<version> --from=<publish folder> --out=<folder>
 // Prints the archive's path, size and SHA-256. Linux and Windows builds must be one file: any shared library in the
 // publish folder fails the run.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..', '..');
@@ -63,6 +64,7 @@ for (const f of [program, ...libraries]) copyFileSync(join(from, f), join(stage,
 if (!windows) chmodSync(join(stage, program), 0o755);
 copyFileSync(join(root, 'LICENSE'), join(stage, 'LICENSE'));
 copyFileSync(join(root, 'THIRD-PARTY-NOTICES.md'), join(stage, 'THIRD-PARTY-NOTICES.md'));
+cpSync(join(root, 'skills'), join(stage, 'skills'), { recursive: true });
 
 const cmd = windows ? '.\\smrutibase.exe' : './smrutibase';
 const pad = (s) => s.padEnd(26);
@@ -73,12 +75,18 @@ const readme = [
   'an embedded SQLite database and the admin UI at /_/. Call it from any frontend with the official PocketBase',
   'JavaScript SDK.',
   '',
+  'NOT PRODUCTION READY YET',
+  '  This is a young 0.x version that no real app has run in production so far. Use it for development, prototypes and',
+  '  trying things out. Test it with your own app, keep backups, and read the release notes before you update.',
+  '',
   'Files',
   `  ${pad(program)}the program`,
   ...libraries.map((l) => `  ${pad(l)}SQLite, loaded by the program: keep it beside ${program}`),
   `  ${pad('LICENSE')}MIT`,
   `  ${pad('THIRD-PARTY-NOTICES.md')}the licenses of the components inside the program`,
   `  ${pad('README.txt')}this file`,
+  `  ${pad('skills/smrutibase/')}a guide to building an app on SmrutiBase, for you and for AI coding agents: read SKILL.md,`,
+  `  ${pad('')}or copy the folder into your agent's skills folder (.claude/skills/ for Claude Code)`,
   '',
   'Requirements',
   ...platform.needs.map((l) => `  ${l}`),

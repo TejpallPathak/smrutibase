@@ -195,14 +195,16 @@ public class RequestEvent : HookEvent
         ArgumentNullException.ThrowIfNull(write);
         var picker = status is >= 200 and <= 299 ? Picker.FromQuery(Request.Query) : null;
         var buffer = new ArrayBufferWriter<byte>(512);
-        using (var w = new Utf8JsonWriter(buffer, GoJsonEncoder.Options))
+        using (var w = new Utf8JsonWriter(buffer, GoJsonEncoder.Options)) write(w);
+        if (picker is not null)
         {
-            if (picker is null) write(w);
-            else
+            var picked = new ArrayBufferWriter<byte>(512);
+            try
             {
-                using var doc = global::SmrutiBase.Json.Parse(global::SmrutiBase.Json.WriteBytes(write));
-                picker.Write(w, doc.RootElement);
+                using (var w = new Utf8JsonWriter(picked, GoJsonEncoder.Options)) picker.Write(w, buffer.WrittenSpan);
+                buffer = picked;
             }
+            catch (PickerDataException) { } // the whole value, as PocketBase answers
         }
         SetHeaderIfEmpty("Content-Type", "application/json");
         return WriteBody(status, buffer.WrittenMemory);

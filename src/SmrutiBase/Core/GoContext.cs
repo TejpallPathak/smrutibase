@@ -35,6 +35,31 @@ internal sealed class GoContext
     /// <summary>Go's context.WithTimeout; <see cref="Cancel"/> is its cancel function.</summary>
     public GoContext WithTimeout(long seconds) => new(this, Math.Clamp(seconds, -1, int.MaxValue) * 1000);
 
+    /// <summary>The context this one was made from.</summary>
+    public GoContext? Parent => _parent;
+
+    /// <summary>Whether <see cref="WithValue"/> made it.</summary>
+    public bool HasValue => _key is not null;
+
+    /// <summary>Go's String of a context made by context.Background and WithValue.</summary>
+    public override string ToString() => _parent is null ? "context.Background"
+        : _key is null ? _parent + ".WithDeadline(" + _deadline + ")"
+        : _parent + ".WithValue(" + Text(_key) + ", " + Text(_value) + ")";
+
+    // context's stringify: a string as it is, nil, or the name of the type
+    private static string Text(object? value) => value switch
+    {
+        null => "<nil>",
+        string s => s,
+        GoContext c => c.ToString(),
+        long => "int64",
+        double => "float64",
+        bool => "bool",
+        System.Collections.IDictionary => "map[string]interface {}",
+        System.Collections.IList => "[]interface {}",
+        _ => "*" + value.GetType().Name,
+    };
+
     public object? Value(object? key)
     {
         for (var c = this; c is not null; c = c._parent)

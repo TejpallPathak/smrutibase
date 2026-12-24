@@ -143,7 +143,7 @@ internal static class RequestBinds
     // ---- e.request.body -------------------------------------------------------------------------------------------
 
     // PocketBase's body reader under the body limit (*apis.maxBytesReader): its methods
-    static readonly GoType BodyType = new("maxBytesReader", [],
+    static readonly GoType BodyType = new("maxBytesReader", [new("readCloser", (vm, s) => vm.ToJs(new BodyReader((GoRequestBody)s)), (_, _, _) => { })],
     [
         new("close", 0, (_, s, _) =>
         {
@@ -162,6 +162,11 @@ internal static class RequestBinds
             return JSValue.Undefined;
         }),
     ]);
+
+    // the embedded io.ReadCloser
+    sealed record BodyReader(GoRequestBody Body);
+
+    static readonly JsClass<BodyReader> BodyReaderClass = Struct<BodyReader>(new("ReadCloser", [], [.. BodyType.Methods.Select(m => m with { Body = (vm, s, a) => m.Body(vm, ((BodyReader)s).Body, a) })]));
 
     static readonly JsClass<GoRequestBody> BodyClass = Struct<GoRequestBody>(BodyType);
 

@@ -8,7 +8,7 @@ namespace SmrutiBase;
 /// 16-byte tag appended to the ciphertext. Managed and constant-time, so it needs no OpenSSL (.NET's AesGcm loads it
 /// on Linux): the block cipher is BearSSL's bitsliced <c>aes_ct64</c> (four blocks at a time, no table lookups) and
 /// GHASH its <c>ghash_ctmul64</c> (carry-less multiplication with integer multiplies), both ported from BearSSL
-/// (MIT, Copyright (c) 2016 Thomas Pornin). Checked against the NIST vectors and the platform's AES-GCM in tests/crypto.
+/// (MIT, Copyright (c) 2016 Thomas Pornin). Checked against the NIST vectors and the platform's AES-GCM in tests/unit.
 /// </summary>
 internal sealed class ManagedAesGcm
 {

@@ -102,7 +102,7 @@ internal sealed unsafe class JsVm : IDisposable
     readonly JsVmOptions _options;
     readonly nint _rt, _ctx;
     readonly State* _state;
-    readonly uint _hostClass, _goStructClass;
+    readonly uint _hostClass, _goStructClass, _goObjectClass, _goPrototypeClass;
     readonly JSValue _global, _objectProto;
     JSValue _goErrorProto = JSValue.Undefined; // made on first use
     readonly List<JsException> _held = [];
@@ -157,12 +157,32 @@ internal sealed unsafe class JsVm : IDisposable
         }
         _goStructClass = id;
 
+        // The objects of the bound classes, which show the members on their prototype as their own (engine.c), and
+        // those prototypes, which hold the list of them. The engine finds a prototype by its class: the one after.
+        id = 0;
+        Native.JS_NewClassID(_rt, &id);
+        fixed (byte* name = "GoObject\0"u8)
+        {
+            var def = new JSClassDef { ClassName = name, Finalizer = &FinalizeHostObject, Exotic = Native.sb_js_go_object_exotic() };
+            if (Native.JS_NewClass(_rt, id, &def) != 0) throw new InvalidOperationException("QuickJS-ng couldn't register the Go object class.");
+        }
+        _goObjectClass = id;
+        id = 0;
+        Native.JS_NewClassID(_rt, &id);
+        fixed (byte* name = "GoPrototype\0"u8)
+        {
+            var def = new JSClassDef { ClassName = name, Finalizer = (delegate* unmanaged[Cdecl]<nint, JSValue, void>)Native.sb_js_go_prototype_finalizer() };
+            if (Native.JS_NewClass(_rt, id, &def) != 0 || id != _goObjectClass + 1) throw new InvalidOperationException("QuickJS-ng couldn't register the Go prototype class.");
+        }
+        _goPrototypeClass = id;
+
         _global = Native.JS_GetGlobalObject(_ctx);
         var objectCtor = Get(_global, "Object");
         _objectProto = Get(objectCtor, "prototype");
         Native.JS_FreeValue(_ctx, objectCtor);
         Native.JS_SetClassProto(_ctx, _hostClass, Native.JS_DupValue(_ctx, _objectProto));
         Native.JS_SetClassProto(_ctx, _goStructClass, Native.JS_DupValue(_ctx, _objectProto));
+        Native.JS_SetClassProto(_ctx, _goObjectClass, Native.JS_DupValue(_ctx, _objectProto));
     }
 
     /// <summary>The global object (borrowed: don't free it).</summary>
@@ -811,7 +831,7 @@ internal sealed unsafe class JsVm : IDisposable
 
     /// <summary>A JavaScript object that carries <paramref name="target"/> (owned), with the given prototype, where the
     /// methods for that kind of object live.</summary>
-    public JSValue NewHostObject(object target, JSValue prototype) => NewHostObject(target, prototype, goStruct: false);
+    public JSValue NewHostObject(object target, JSValue prototype) => NewHostObject(target, prototype, _hostClass);
 
     /// <summary>
     /// As <see cref="NewHostObject(object, JSValue)"/>; with <paramref name="goStruct"/>, the object can't get
@@ -819,9 +839,38 @@ internal sealed unsafe class JsVm : IDisposable
     /// and throws "Cannot assign to property x of a host object" in strict-mode code. Its fields are then own
     /// properties (defined, not assigned).
     /// </summary>
-    public JSValue NewHostObject(object target, JSValue prototype, bool goStruct)
+    public JSValue NewHostObject(object target, JSValue prototype, bool goStruct) => NewHostObject(target, prototype, goStruct ? _goStructClass : _hostClass);
+
+    /// <summary>
+    /// A host object that shows its prototype's members as its own, as goja shows a Go value: they are its enumerable
+    /// keys, a method read from it stays bound to it, and it refuses properties it doesn't have.
+    /// </summary>
+    /// <param name="target">The .NET object.</param>
+    /// <param name="prototype">A prototype from <see cref="NewGoPrototype"/>, or one that inherits from it.</param>
+    public JSValue NewGoObject(object target, JSValue prototype) => NewHostObject(target, prototype, _goObjectClass);
+
+    /// <summary>
+    /// A prototype (owned) for <see cref="NewGoObject"/>: its non-configurable properties, and those of the prototypes it
+    /// inherits from, are the objects' members; <paramref name="keys"/> are their keys, in order.
+    /// </summary>
+    public JSValue NewGoPrototype(JSValue parent, IReadOnlyList<string> keys)
     {
-        var obj = Native.JS_NewObjectProtoClass(_ctx, prototype, goStruct ? _goStructClass : _hostClass);
+        var proto = Native.JS_NewObjectProtoClass(_ctx, parent, _goPrototypeClass);
+        if (proto.IsException) ThrowPending();
+        int r;
+        fixed (byte* names = System.Text.Encoding.UTF8.GetBytes(string.Concat(keys.Select(k => k + "\0")) + "\0"))
+            r = Native.sb_js_set_go_keys(_ctx, proto, names, (uint)keys.Count);
+        if (r < 0)
+        {
+            Native.JS_FreeValue(_ctx, proto);
+            ThrowPending();
+        }
+        return proto;
+    }
+
+    JSValue NewHostObject(object target, JSValue prototype, uint classId)
+    {
+        var obj = Native.JS_NewObjectProtoClass(_ctx, prototype, classId);
         if (obj.IsException) ThrowPending();
         var handle = GCHandle.Alloc(target);
         Interlocked.Increment(ref s_liveHandles);
@@ -836,12 +885,12 @@ internal sealed unsafe class JsVm : IDisposable
         return p == 0 ? null : GCHandle.FromIntPtr(p).Target;
     }
 
-    // The GCHandle a host object (of either class) carries, or 0.
+    // The GCHandle a host object (of any of the three classes) carries, or 0.
     nint HostPointer(JSValue value)
     {
         if (!value.IsObject) return 0;
         var id = Native.JS_GetClassID(value);
-        return id == _hostClass || id == _goStructClass ? Native.JS_GetOpaque(value, id) : 0;
+        return id == _goObjectClass || id == _hostClass || id == _goStructClass ? Native.JS_GetOpaque(value, id) : 0;
     }
 
     /// <summary>
@@ -1021,7 +1070,7 @@ internal sealed unsafe class JsVm : IDisposable
     }
 
     /// <summary>Defines a getter and/or setter property backed by host functions.</summary>
-    public void DefineAccessor(JSValue obj, string name, JsHostFunction? getter, JsHostFunction? setter, bool enumerable = true)
+    public void DefineAccessor(JSValue obj, string name, JsHostFunction? getter, JsHostFunction? setter, bool enumerable = true, bool configurable = true)
     {
         Enter();
         try
@@ -1032,7 +1081,7 @@ internal sealed unsafe class JsVm : IDisposable
             try
             {
                 // Takes g and s.
-                if (Native.JS_DefinePropertyGetSet(_ctx, obj, atom, g, s, Native.PropConfigurable | (enumerable ? Native.PropEnumerable : 0)) < 0) ThrowPending();
+                if (Native.JS_DefinePropertyGetSet(_ctx, obj, atom, g, s, (configurable ? Native.PropConfigurable : 0) | (enumerable ? Native.PropEnumerable : 0)) < 0) ThrowPending();
             }
             finally
             {

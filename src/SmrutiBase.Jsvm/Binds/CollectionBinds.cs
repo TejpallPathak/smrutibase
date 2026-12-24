@@ -15,6 +15,7 @@ internal static class CollectionBinds
     // ---- core.Collection --------------------------------------------------------------------------------------------
 
     internal static readonly JsClass<Collection> CollectionClass = new JsClass<Collection>("Collection")
+        .Embedded("baseModel", () => CollectionModelClass!)
         .Value("id", c => c.Id, (c, v) => c.Id = GoCast.ToString(v))
         .Value("name", c => c.Name, (c, v) => c.Name = GoCast.ToString(v))
         .Value("type", c => c.Type, (c, v) => c.Type = GoCast.ToString(v))
@@ -79,6 +80,8 @@ internal static class CollectionBinds
         .MarshalJson(Marshal)
         .Json(Marshal)
         .Stringer(c => Marshal(c) ?? "");
+
+    static readonly JsClass<Collection> CollectionModelClass = CollectionClass.View("BaseModel");
 
     /// <summary>A Go []string with JSON methods (types.JSONArray[string]): its string form is its JSON.</summary>
     internal sealed class JsonStringArray(List<string> items)
@@ -540,7 +543,14 @@ internal static class CollectionBinds
         .Value("displayName", p => p.DisplayName, (p, v) => p.DisplayName = GoCast.ToString(v))
         .Value("extra", p => p.Extra is null ? null : GoCast.Plain(Json.Parse(p.Extra).RootElement),
             (p, v) => p.Extra = v is null ? null : GoJsonWriter.TryMarshal(v))
-        .JsonFields();
+        .JsonFields()
+        .Method("validate", 0, (_, p) =>
+        {
+            var errors = new ErrorTree();
+            AuthOptions.ValidateProvider(p, errors);
+            return SettingsBinds.Throw(errors);
+        })
+        .Method("initProvider", 0, (c, p) => c.Return(OAuth2.Provider.Init(p) ?? throw new GoError("missing provider " + p.Name)));
 
     /// <summary>Makes sure the classes above are registered.</summary>
     public static void Init()

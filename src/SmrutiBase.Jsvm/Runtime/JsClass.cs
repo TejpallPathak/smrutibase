@@ -66,12 +66,18 @@ internal abstract class JsClass(string name, Type type, JsClass? parent)
     {
         /// <summary>The function's own <c>name</c>, where it isn't the member's.</summary>
         public string? FunctionName { get; init; }
+
+        /// <summary>A field that throws "not supported by SmrutiBase yet" when read: it isn't among the keys, so that a spread works.</summary>
+        public bool Unsupported { get; init; }
     }
 
     /// <summary>What the <c>name</c> of a function that isn't supported yet ends with (tests/probe/types-probe.mjs finds them by it).</summary>
     internal const string NotSupportedSuffix = " (not supported yet)";
 
     internal List<Member> Members { get; } = [];
+
+    /// <summary>The own keys of the class's objects, once <see cref="Binds.GoKeys.Of"/> has looked them up.</summary>
+    internal string[]? Keys { get; set; }
 
     /// <summary>
     /// For a list type (a Go slice with methods, such as FieldsList or JSONRaw): its items. Its objects are then real
@@ -221,7 +227,7 @@ internal sealed class JsClass<T> : JsClass
         foreach (var name in names)
         {
             var full = Name + "." + name;
-            Members.Add(new(name, 0, null, (_, _, _) => throw new Binds.NotSupportedYetException(full), null));
+            Members.Add(new(name, 0, null, (_, _, _) => throw new Binds.NotSupportedYetException(full), null) { Unsupported = true });
         }
         return this;
     }
@@ -239,6 +245,20 @@ internal sealed class JsClass<T> : JsClass
         var full = Name + "." + name;
         Members.Add(new(name, length, (_, _, _) => throw new Binds.NotSupportedYetException(full), null, null) { FunctionName = name + NotSupportedSuffix });
         return this;
+    }
+
+    /// <summary>
+    /// The field of an embedded Go struct (<c>record.baseModel</c>, <c>e.requestEvent</c>): the same .NET object, shown as an
+    /// object of <paramref name="view"/>, a class of the struct's own or one from <see cref="View"/>.
+    /// </summary>
+    public JsClass<T> Embedded(string name, Func<JsClass> view) => Property(name, (vm, self) => JsRuntime.Of(vm).View(self!, view()));
+
+    /// <summary>A class for <see cref="Embedded"/>: this one's members under another name, which gives it its keys, and their plain JSON.</summary>
+    public JsClass<T> View(string name)
+    {
+        var c = new JsClass<T>(name, this, register: false);
+        c.Members.Add(new("toJSON", 0, null, (_, _, _) => JSValue.Undefined, null));
+        return c;
     }
 
     /// <summary>A property whose value <see cref="JsVm.ToJs(object?)"/> converts.</summary>

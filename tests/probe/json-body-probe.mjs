@@ -149,6 +149,16 @@ try {
       }
     }
   }
+  // A rule reads a JSON value of the body as the text Go writes: sorted names, float64 numbers.
+  await su.collections.create({ name: 'ruled', type: 'base', createRule: '@request.body.data = title', fields: [{ name: 'title', type: 'text' }, { name: 'data', type: 'json', maxSize: 100000 }] });
+  for (const [value, texts] of [
+    ['{"b":1,"a":[1,{"d":1,"c":2}]}', ['{"a":[1,{"c":2,"d":1}],"b":1}', '{"b":1,"a":[1,{"d":1,"c":2}]}']],
+    ['{"a":1e21,"b":1e-7,"c":1.0}', ['{"a":1e+21,"b":1e-7,"c":1}', '{"a":1e+21,"b":1e-07,"c":1}', '{"a":1E+21,"b":1E-07,"c":1}', '{"a":1e21,"b":1e-7,"c":1.0}']],
+    ['{"a":100000000000000000000,"b":0.000001,"c":-0,"d":12345678901234567890}', ['{"a":100000000000000000000,"b":0.000001,"c":-0,"d":12345678901234567000}', '{"a":1e+20,"b":1e-06,"c":0,"d":12345678901234567000}', '{"a":100000000000000000000,"b":0.000001,"c":0,"d":12345678901234567000}']],
+    ['{"a":"<é&\\u0001/\\u2028"}', ['{"a":"<é&\\u0001/\u2028"}', '{"a":"\\u003cé\\u0026\\u0001/\\u2028"}']],
+    [objects(3000), [objects(3000), 'x']], [arrays(3000), [arrays(3000), 'x']], [objects(9990), ['x']], [arrays(9990), ['x']],
+  ]) for (const text of texts) console.log(`rule on ${show(value).slice(0, 80)} = ${show(text).slice(0, 80)}: ${(await send('/api/collections/ruled/records', `{"title":${JSON.stringify(text)},"data":${value}}`)).status}`);
+
   const filters = ['data.a.a.a != null', 'data != null', 'data:length > 0'];
   await send('/api/collections/deep/records', `{"title":"filter","data":${objects(200)}}`);
   for (const f of filters) { const res = await fetch(`${srv.url}/api/collections/deep/records?filter=${encodeURIComponent(`title="filter" && ${f}`)}`); console.log(`filter ${f} on 200 levels: ${res.status} ${/"totalItems":\d+/.exec(await res.text())}`); }

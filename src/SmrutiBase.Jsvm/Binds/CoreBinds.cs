@@ -16,8 +16,10 @@ internal static class CoreBinds
 
     internal static readonly JsClass<HookEvent> EventClass = new JsClass<HookEvent>("Event")
         .Action("next", 0, (_, e) => Wait(e.Next()))
-        .Property("app", (vm, e) => vm.ToJs(AppOf(e)))
-        .Value("extra", e => e.Extra, (e, v) => e.Extra = v as Dictionary<string, object?>);
+        // the events of the app itself carry its *core.BaseApp, a request's the program's app
+        .Property("app", (vm, e) => AppOf(e) is not { } app ? JSValue.Null : e is RequestEvent or ServeEvent ? vm.ToJs(app) : JsRuntime.Of(vm).View(app, ModelBinds.BaseAppClass))
+        .Value("extra", e => e.Extra, (e, v) => e.Extra = v as Dictionary<string, object?>)
+        .Embedded("event", () => EventClass!);
 
     /// <summary>
     /// What every request event has (core.RequestEvent's members goja reaches through an embedded *RequestEvent): the
@@ -32,6 +34,7 @@ internal static class CoreBinds
             null => null,
             _ => throw new JsErrorException(JsErrorKind.TypeError, "e.auth: expects a record or null"),
         })
+        .Embedded("requestEvent", () => EventBinds.RequestEventClass)
         .Method("requestInfo", 0, (c, e) => c.Return(RequestInfoView.Of(e)))
         .Action("json", 2, (c, e) => Json(e, (int)c.Int(0), c.AnyMarkingFunctions(1)))
         .Action("string", 2, (c, e) => Wait(e.String((int)c.Int(0), c.String(1))))
@@ -101,6 +104,17 @@ internal static class CoreBinds
                 Message = map.Aggregate(e.Message, (text, p) => text.Replace("{{." + p.Key + "}}", GoCast.ToString(p.Value), StringComparison.Ordinal)),
             }
             : e with { Params = null }))
+        .Method("addParam", 2, (c, e) =>
+        {
+            var name = c.String(0);
+            var value = c.Any(1);
+            return c.Return(e with
+            {
+                Params = [.. e.Params?.Where(p => p.Key != name) ?? [], new(name, value!)], GoText = null,
+                Message = e.Message.Replace("{{." + name + "}}", GoCast.ToString(value), StringComparison.Ordinal),
+            });
+        })
+        .Method("setCode", 1, (c, e) => c.Return(e with { Code = c.String(0) }))
         .Method("params", 0, (c, e) => c.Return(e.Params?.ToDictionary(p => p.Key, p => (object?)p.Value) ?? []))
         .Stringer(GoErrorText.Raw);
 

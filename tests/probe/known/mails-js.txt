@@ -1,0 +1,2 @@
+- deleting a field: [false,"S",false,"a@example.test",true,"strict: TypeError: Cannot delete property subject from a Go type","from,to,bcc,cc,subject,html,text,headers,attachments,inlineAttachments"]
++ deleting a field: [false,"S",false,"a@example.test",true,"strict: TypeError: could not delete property","from,to,bcc,cc,subject,html,text,headers,attachments,inlineAttachments"]
