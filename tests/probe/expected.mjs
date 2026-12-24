@@ -41,7 +41,7 @@ export const expected = {
   cors: { seconds: 6, lines: 64 },
   crons: { seconds: 46, lines: 90 },
   dbx: { seconds: 10, lines: 293 },
-  dev: { seconds: 26, lines: 161 },
+  dev: { seconds: 33, lines: 163 },
   encryption: {
     seconds: 3, lines: 40, mask: [goTrace],
     why: ['a stored value too short to hold a nonce makes PocketBase panic; SmrutiBase stops with an error'],

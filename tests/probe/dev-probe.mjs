@@ -112,6 +112,8 @@ const scenario = async (dev) => {
     await sleep(6000); // the log is stored every 3 s; asking for it earlier would print more statements
     const logs = await api(srv, 'GET', `/api/logs?perPage=200&sort=created&filter=${encodeURIComponent("data.type != 'request'")}`, undefined, su);
     line(`${tag}, app logs kept`, logs.json.items.map((l) => `${l.level} ${l.message}`).sort());
+    // the log was written and read meanwhile, in auxiliary.db: only the main database's statements are printed
+    line(`${tag}, statements on the log printed`, (srv.stdout().match(/^\[\d+\.\d\dms\] .*_logs\b/gm) ?? []).length);
   } finally {
     await srv.stop();
     await smtp.stop();

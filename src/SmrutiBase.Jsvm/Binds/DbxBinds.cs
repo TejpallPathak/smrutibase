@@ -74,7 +74,7 @@ internal static class DbxBinds
         .Method("unwrap", 0, (c, db) => c.Return(Raw(db)));
 
     // PocketBase's dualDBBuilder and a *dbx.DB: the pool under the builder (the dual one's readers).
-    static RawDb Raw(DbxDb db) => new(new DbxDb(db.Db, db.Route == DbxRoute.Nonconcurrent ? DbxRoute.Nonconcurrent : DbxRoute.Concurrent, db.IsData, db.Context));
+    static RawDb Raw(DbxDb db) => new(new DbxDb(db.Db, db.Route == DbxRoute.Nonconcurrent ? DbxRoute.Nonconcurrent : DbxRoute.Concurrent, db.Context));
 
     /// <summary>dbx's DB: a builder with its pool's own members.</summary>
     sealed class RawDb(DbxDb builder) : IJsProxy
@@ -89,7 +89,7 @@ internal static class DbxBinds
         .Property("tableMapper", (vm, _) => DbxHookBinds.TableMapper(vm))
         .Method("clone", 0, (c, db) => c.Return(Raw(db.Builder)))
         .Method("context", 0, (c, db) => c.Return(db.Builder.Context))
-        .Method("withContext", 1, (c, db) => c.Return(new RawDb(new DbxDb(db.Builder.Db, db.Builder.Route, db.Builder.IsData, AppBinds.ContextOf(c.Any(0))))))
+        .Method("withContext", 1, (c, db) => c.Return(new RawDb(new DbxDb(db.Builder.Db, db.Builder.Route, AppBinds.ContextOf(c.Any(0))))))
         .Method("driverName", 0, (c, _) => c.Vm.NewString("sqlite"))
         .Method("quoteTableName", 1, (c, _) => c.Vm.NewString(DbxQuote.TableName(c.String(0))))
         .Method("quoteColumnName", 1, (c, _) => c.Vm.NewString(DbxQuote.ColumnName(c.String(0))))
@@ -413,7 +413,7 @@ internal static class DbxBinds
 
     /// <summary>A builder on the data (<paramref name="aux"/> false) or auxiliary database.</summary>
     public static DbxDb Builder(SmrutiApp app, DbxRoute route, bool aux) =>
-        aux ? new DbxDb(app.State.Aux, route, data: false, app.CustomContext) : new DbxDb(app.State.Data, route, data: true, app.CustomContext);
+        aux ? new DbxDb(app.State.Aux, route, app.CustomContext) : new DbxDb(app.State.Data, route, app.CustomContext);
 
     /// <summary>
     /// PocketBase's RecordQuery: <c>SELECT `name`.* FROM `name`</c> on the concurrent builder, with execLockRetry and the

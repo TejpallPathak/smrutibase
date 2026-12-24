@@ -43,16 +43,18 @@ internal sealed class Db : IDisposable
 
     /// <summary>
     /// Dev mode (PocketBase's <c>--dev</c>): every statement run through <see cref="Command"/> is printed to stdout with
-    /// its time, as PocketBase's dbx QueryLogFunc and ExecLogFunc print them.
+    /// its time, as PocketBase's dbx QueryLogFunc and ExecLogFunc print them. Only the main database has them there: a
+    /// statement on auxiliary.db, the log's own writes among them, is never printed.
     /// </summary>
-    internal static volatile bool PrintSql;
+    internal readonly bool PrintSql;
 
     /// <summary>
     /// Opens the database at <paramref name="path"/>. <paramref name="queryTimeout"/> is PocketBase's query timeout
     /// (<c>--queryTimeout</c>): a read on a pooled reader connection is stopped once it has run that long (zero: never).
     /// </summary>
-    public Db(string path, TimeSpan queryTimeout = default)
+    public Db(string path, TimeSpan queryTimeout = default, bool printSql = false)
     {
+        PrintSql = printSql;
         _connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = path,
@@ -66,7 +68,7 @@ internal sealed class Db : IDisposable
 
     private SqliteConnection Open(bool reader)
     {
-        var c = new SbConnection(_connectionString);
+        var c = new SbConnection(_connectionString) { PrintSql = PrintSql };
         c.Open();
         // PocketBase's _defensive=1: no statement may write to the schema table or damage the file in another way.
         SQLitePCL.raw.sqlite3_db_config(c.Handle, SqliteDbConfigDefensive, 1, out _);
@@ -389,6 +391,7 @@ internal sealed class Db : IDisposable
     private sealed class SbConnection(string connectionString) : SqliteConnection(connectionString)
     {
         public QueryClock? Clock;
+        public bool PrintSql { get; init; }
     }
 
     // Every statement goes through ExecuteReader (ExecuteNonQuery and ExecuteScalar call it): the query timeout and the
@@ -399,13 +402,14 @@ internal sealed class Db : IDisposable
 
         public override SqliteDataReader ExecuteReader(CommandBehavior behavior)
         {
-            var clock = (Connection as SbConnection)?.Clock;
+            var connection = Connection as SbConnection;
+            var clock = connection?.Clock;
             if (clock is not null)
             {
                 clock.Fired = false;
                 Volatile.Write(ref clock.Deadline, Timed ? Environment.TickCount64 + clock.TimeoutMs : long.MaxValue);
             }
-            if (!PrintSql)
+            if (connection is not { PrintSql: true })
             {
                 try { return base.ExecuteReader(behavior); }
                 catch (SqliteException ex) when (ex.SqliteErrorCode == 9 && clock is { Fired: true }) { throw DeadlineExceeded(); }

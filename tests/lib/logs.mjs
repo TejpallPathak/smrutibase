@@ -3,6 +3,15 @@
 // everything before that request is too.
 import { randomBytes } from 'node:crypto';
 
+/**
+ * Log entries in an order of their own, by their JSON with sorted keys. PocketBase logs each request from a goroutine, so
+ * two that follow each other closely come in either order. Use it for every list of entries that is compared.
+ */
+export function sortEntries(entries) {
+  const sorted = (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v);
+  return entries.map((e) => [JSON.stringify(e, sorted), e]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, e]) => e);
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** In the URL of every marked request, for a test that lists all requests and has to leave these out. */

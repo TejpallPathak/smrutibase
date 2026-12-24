@@ -21,9 +21,8 @@ internal sealed class AppState
     public static AppState Open(string dataDir, SmrutiApp app)
     {
         Directory.CreateDirectory(dataDir);
-        // Dev mode prints every statement, from the first one on.
-        Db.PrintSql = app.IsDev();
-        var data = new Db(Path.Combine(dataDir, "data.db"), app.QueryTimeout);
+        // Dev mode prints every statement on the main database, from the first one on.
+        var data = new Db(Path.Combine(dataDir, "data.db"), app.QueryTimeout, printSql: app.IsDev());
         var aux = new Db(Path.Combine(dataDir, "auxiliary.db"), app.QueryTimeout);
         var collections = new CollectionStore(data);
         // PocketBase's init migration creates _params first, then _collections

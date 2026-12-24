@@ -397,7 +397,7 @@ internal sealed class ActivityLog : IAsyncDisposable
         {
             await _aux.WriteAsync((conn, tx) =>
             {
-                using var insert = new Insert(conn, tx);
+                using var insert = new Insert(conn);
                 var off = _settings.Current.Logs.MaxDays == 0; // logging was switched off while these waited
                 for (long bytes = 0; bytes < MaxBatchBytes && _queue.Take() is { } block;)
                 {
@@ -429,22 +429,21 @@ internal sealed class ActivityLog : IAsyncDisposable
         }
     }
 
-    // The INSERT, with the texts bound as they are. In dev mode it goes through a command, which prints it.
+    // The INSERT, with the texts bound as they are.
     private sealed class Insert : IDisposable
     {
         private const string Sql = "INSERT INTO `_logs` (id, created, level, message, data) VALUES ($i, $c, $l, $m, $d)";
         private readonly Microsoft.Data.Sqlite.SqliteConnection _conn;
-        private readonly Microsoft.Data.Sqlite.SqliteTransaction _tx;
-        private readonly SQLitePCL.sqlite3_stmt? _statement;
+        private readonly SQLitePCL.sqlite3_stmt _statement;
         private readonly byte[] _id = new byte[15], _created = new byte[24];
         private long _createdMs = -1;
         private static int s_sequence;
 
-        public Insert(Microsoft.Data.Sqlite.SqliteConnection conn, Microsoft.Data.Sqlite.SqliteTransaction tx)
+        public Insert(Microsoft.Data.Sqlite.SqliteConnection conn)
         {
-            (_conn, _tx) = (conn, tx);
+            _conn = conn;
             Encoding.ASCII.GetBytes(Ids.NewId(3), _id.AsSpan(12));
-            if (!Db.PrintSql) Check(SQLitePCL.raw.sqlite3_prepare_v2(conn.Handle, Sql, out _statement));
+            Check(SQLitePCL.raw.sqlite3_prepare_v2(conn.Handle, Sql, out _statement));
         }
 
         public void Run(in LogQueue.Entry e)
@@ -458,17 +457,6 @@ internal sealed class ActivityLog : IAsyncDisposable
                 Base36(new DateTimeOffset(created).ToUnixTimeMilliseconds(), _id.AsSpan(0, 9));
             }
             Base36(s_sequence = (s_sequence + 1) % (36 * 36 * 36), _id.AsSpan(9, 3));
-            if (_statement is null)
-            {
-                using var cmd = Db.Command(_conn, _tx, Sql);
-                cmd.Parameters.AddWithValue("$i", Encoding.ASCII.GetString(_id));
-                cmd.Parameters.AddWithValue("$c", e.Created > 0 ? Encoding.ASCII.GetString(_created) : "");
-                cmd.Parameters.AddWithValue("$l", e.Level);
-                cmd.Parameters.AddWithValue("$m", Encoding.UTF8.GetString(e.Message));
-                cmd.Parameters.AddWithValue("$d", Encoding.UTF8.GetString(e.Data));
-                cmd.ExecuteNonQuery();
-                return;
-            }
             Check(SQLitePCL.raw.sqlite3_bind_text(_statement, 1, _id));
             Check(SQLitePCL.raw.sqlite3_bind_text(_statement, 2, e.Created > 0 ? _created : []));
             Check(SQLitePCL.raw.sqlite3_bind_int(_statement, 3, e.Level));
@@ -493,10 +481,7 @@ internal sealed class ActivityLog : IAsyncDisposable
             if (result != SQLitePCL.raw.SQLITE_OK) Microsoft.Data.Sqlite.SqliteException.ThrowExceptionForRC(result, _conn.Handle);
         }
 
-        public void Dispose()
-        {
-            if (_statement is not null) SQLitePCL.raw.sqlite3_finalize(_statement);
-        }
+        public void Dispose() => SQLitePCL.raw.sqlite3_finalize(_statement);
     }
 
     /// <summary>The fields a logs filter or sort may use (PocketBase's logFilterFields).</summary>

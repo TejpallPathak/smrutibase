@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from 'pocketbase';
 import { startOAuth2 } from '../lib/oauth2.mjs';
-import { logsStored } from '../lib/logs.mjs';
+import { logsStored, sortEntries } from '../lib/logs.mjs';
 import { label, root, startServer } from '../lib/servers.mjs';
 import { mailParts, mailToken, startSmtp } from '../lib/smtp.mjs';
 
@@ -599,7 +599,7 @@ async function scenario(kind) {
     });
     await step(r, 'enrich hooks: the warnings logged for failed expands', async () => {
       const list = await su.logs.getList(1, 50, { filter: 'level = 4', sort: 'created' });
-      return list.items.map((l) => [l.message, l.data]);
+      return sortEntries(list.items.map((l) => [l.message, l.data]));
     });
     await step(r, 'app API: the logger\'s entries', async () => {
       const list = await su.logs.getList(1, 50, { filter: "message ~ 'hooks-logger'", sort: 'message' });

@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { EventSource } from 'eventsource';
 import PocketBase from 'pocketbase';
 import { decodePng } from '../lib/png.mjs';
-import { logsStored } from '../lib/logs.mjs';
+import { logsStored, sortEntries } from '../lib/logs.mjs';
 import { makePng, pngSize, root, setupSchema, startServer, label } from '../lib/servers.mjs';
 import { startOAuth2 } from '../lib/oauth2.mjs';
 import { startS3 } from '../lib/s3.mjs';
@@ -443,7 +443,7 @@ async function scenario(kind) {
       out.superuser = await statuses(3, () => su.health.check());
       out.jobsAfter = await limiterJobs();
       await logsStored(base, su.authStore.token);
-      out.logs = (await su.logs.getList(1, 5, { filter: 'data.status = 429', sort: 'created' })).items.map((l) => ({ url: l.data.url, details: l.data.details }));
+      out.logs = sortEntries((await su.logs.getList(1, 5, { filter: 'data.status = 429', sort: 'created' })).items.map((l) => ({ url: l.data.url, details: l.data.details })));
       return out;
     });
     await step(r, 'rate limits: a settings save resets them', async () => {

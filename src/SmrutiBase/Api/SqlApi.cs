@@ -47,14 +47,14 @@ internal static class SqlApi
             {
                 await s.App.RunInTransactionAsync(() =>
                 {
-                    affected = new DbxDb(s.Data, DbxRoute.Nonconcurrent, data: true, context).NewQuery(query).Execute()!.RowsAffected;
+                    affected = new DbxDb(s.Data, DbxRoute.Nonconcurrent, context).NewQuery(query).Execute()!.RowsAffected;
                     return Task.CompletedTask;
                 });
             }
             else
             {
                 // One row more than the answer takes, as PocketBase's loop asks for it before it stops.
-                var q = new DbxDb(s.Data, DbxRoute.Concurrent, data: true, context).NewQuery(query);
+                var q = new DbxDb(s.Data, DbxRoute.Concurrent, context).NewQuery(query);
                 q.EndsTransactions = true;
                 rows = q.Rows(MaxRows + 1);
                 if (rows.IterError is { } error && rows.Data.Count <= MaxRows) throw new DbxError(error);
