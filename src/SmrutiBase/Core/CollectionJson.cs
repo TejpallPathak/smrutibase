@@ -56,6 +56,16 @@ internal static class CollectionJson
         ["geoPoint"] = ("core.GeoPointField", [("help", GoShape.String), ("required", GoShape.Bool)]),
     }.ToDictionary(p => p.Key, p => GoShape.Struct(p.Value.Go, [.. FieldCommon.Fields, .. p.Value.Own]), StringComparer.Ordinal);
 
+    /// <summary>core.OAuth2Config as its UnmarshalJSON decodes it.</summary>
+    public static readonly GoShape OAuth2Form = GoShape.Struct("core.alias",
+        ("providers", GoShape.Slice(GoShape.Struct("core.OAuth2ProviderConfig",
+            ("pkce", GoShape.Bool), ("name", GoShape.String), ("clientId", GoShape.String), ("clientSecret", GoShape.String),
+            ("authURL", GoShape.String), ("tokenURL", GoShape.String), ("userInfoURL", GoShape.String),
+            ("displayName", GoShape.String), ("extra", GoShape.MapAny)))),
+        ("mappedFields", GoShape.Struct("core.OAuth2KnownFields",
+            ("id", GoShape.String), ("name", GoShape.String), ("username", GoShape.String), ("avatarURL", GoShape.String))),
+        ("enabled", GoShape.Bool));
+
     /// <summary>
     /// The collection as PocketBase decodes JSON onto it: core.Collection's UnmarshalJSON decodes into its alias type
     /// with json v2's default options, so only exact member names match (an `APP_NAME`-style name is ignored).
@@ -69,14 +79,7 @@ internal static class CollectionJson
         ("created", GoShape.String), ("updated", GoShape.String), ("system", GoShape.Bool),
         ("authRule", GoShape.String), ("manageRule", GoShape.String),
         ("authAlert", GoShape.Struct("core.AuthAlertConfig", ("enabled", GoShape.Bool), ("emailTemplate", EmailTemplate))),
-        ("oauth2", GoShape.Struct("core.alias",
-            ("providers", GoShape.Slice(GoShape.Struct("core.OAuth2ProviderConfig",
-                ("pkce", GoShape.Bool), ("name", GoShape.String), ("clientId", GoShape.String), ("clientSecret", GoShape.String),
-                ("authURL", GoShape.String), ("tokenURL", GoShape.String), ("userInfoURL", GoShape.String),
-                ("displayName", GoShape.String), ("extra", GoShape.MapAny)))),
-            ("mappedFields", GoShape.Struct("core.OAuth2KnownFields",
-                ("id", GoShape.String), ("name", GoShape.String), ("username", GoShape.String), ("avatarURL", GoShape.String))),
-            ("enabled", GoShape.Bool))),
+        ("oauth2", OAuth2Form),
         ("passwordAuth", GoShape.Struct("core.PasswordAuthConfig", ("enabled", GoShape.Bool), ("identityFields", GoShape.Slice(GoShape.String)))),
         ("mfa", GoShape.Struct("core.MFAConfig", ("enabled", GoShape.Bool), ("duration", GoShape.Int64), ("rule", GoShape.String))),
         ("otp", GoShape.Struct("core.OTPConfig",

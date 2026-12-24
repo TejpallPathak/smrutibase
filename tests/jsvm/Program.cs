@@ -4,7 +4,10 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using SmrutiBase;
+using SmrutiBase.Jsvm.Binds;
 using SmrutiBase.Jsvm.QuickJs;
+using SmrutiBase.Jsvm.Runtime;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 var expectVersion = args.FirstOrDefault(a => a.StartsWith("--expect-version=", StringComparison.Ordinal))?.Split('=', 2)[1];
@@ -533,6 +536,41 @@ using (var vm = new JsVm())
     Equal("no leaked allocations after 3,000 rounds", m1.MemoryUsedCount, m2.MemoryUsedCount);
     Equal("no leaked handles after 3,000 rounds", h1, JsVm.LiveHandles);
     vm.Free(proto);
+}
+
+// ---- A hooks VM ends with everything the JavaScript API put in it --------------------------------------------------
+// The server makes one for each call that finds every pooled VM busy: one handle left keeps the whole VM's memory.
+{
+    CoreBinds.Init();
+    var templates = new TemplateRegistry();
+    var modules = new RequireRegistry();
+    NodeModules.Register(modules);
+    var app = new SmrutiApp([]);
+    long Left(string code)
+    {
+        var before = JsVm.LiveHandles;
+        using (var rt = new JsRuntime())
+        {
+            modules.Enable(rt);
+            NodeModules.Enable(rt);
+            CoreBinds.Bind(rt, app, "hooks", templates);
+            if (code.Length > 0) Exec(rt.Vm, code);
+        }
+        return JsVm.LiveHandles - before;
+    }
+    Equal("a new hooks VM leaves no handles", 0L, Left(""));
+    foreach (var (name, code) in new[]
+    {
+        ("modules and Buffer", "require('util').format('%s', 1); require('node:process'); Buffer.from('ab').toString('hex')"),
+        ("lists changed in place", "const c = new Collection({ name: 'a', type: 'base', fields: [{ name: 't', type: 'text' }] }); c.indexes.push('x'); c.fields.push(new SelectField({ name: 's', values: ['a'] })); for (const f of c.fields) f.name; c.fields[1].values.push('b')"),
+        ("store objects", "$app.store().set('o', { a: [1, { b: 2 }] }); $app.store().get('o').a[1].b = 3; $app.store().remove('o')"),
+        ("values", "new DateTime('2026-01-02 03:04:05Z').time().addDate(1, 1, 1).string(); new DynamicModel({ a: 0, b: [], c: {} }).c"),
+        ("messages and headers", "const m = new MailerMessage({ to: [{ address: 'a@example.test' }], headers: { a: 'b' } }); m.to.push({ address: 'b@example.test' }); m.headers.c = 'd'; JSON.stringify(m)"),
+        ("commands and flags", "const c = new Command({ use: 'x', run: () => {} }); c.flags().string('name', 'a', 'usage'); c.validArgs = ['a', 'b']; c.validArgs.push('c'); c.flags().lookup('name').value.string()"),
+        ("hooks", "const h = $app.onModelValidate('none'); h.length()"),
+        ("errors", "try { throw new BadRequestError('x', { a: new ValidationError('c', 'm') }) } catch (e) { String(e) } try { $app.findRecordById() } catch (e) { e.value }"),
+        ("a handler left in a cycle", "const o = { app: $app, f: () => o }; o.self = o; globalThis.cycle = o"),
+    }) Equal("a hooks VM leaves no handles: " + name, 0L, Left(code));
 }
 
 // ---- VM start and size ----------------------------------------------------------------------------------------------

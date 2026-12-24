@@ -185,16 +185,18 @@ internal static class MailBinds
     /// other object is converted into the event's message (a new one when there is none) as goja converts an object
     /// into the struct a pointer field points to.
     /// </summary>
-    internal static void SetEventMessage(JsVm vm, MailerEvent e, JSValue v)
+    internal static void SetEventMessage(JsVm vm, MailerEvent e, JSValue v) => SetMessage(vm, e.Message, m => e.Message = m!, v);
+
+    internal static void SetMessage(JsVm vm, MailMessage? current, Action<MailMessage?> set, JSValue v)
     {
         if (v.IsNullish)
         {
-            e.Message = null!;
+            set(null);
             return;
         }
         if (vm.GetHost(v) is MailMessage m)
         {
-            e.Message = m;
+            set(m);
             return;
         }
         if (!v.IsObject)
@@ -202,8 +204,8 @@ internal static class MailBinds
             Fail(vm, "Go struct conversion error: could not convert " + SecurityBinds.GoString(vm, v) + " to mailer.Message");
             return;
         }
-        var target = e.Message ?? NewMessage();
-        e.Message = target;
+        var target = current ?? NewMessage();
+        set(target);
         if (MessageInto(vm, v, target, exported: false) is { } error) Fail(vm, "Go struct conversion error: " + error);
     }
 
@@ -642,7 +644,7 @@ internal static class MailBinds
                 vm.DefineAccessor(obj, js, get, set, enumerable: true, configurable: false);
             }
         }
-        vm.Define(obj, "onSend", vm.NewFunction("onSend" + JsClass.NotSupportedSuffix, 0, (_, _, _) => throw new NotSupportedYetException("Mailer.onSend")));
+        vm.Define(obj, "onSend", vm.NewFunction("onSend", 0, (v, _, _) => v.ToJs(HookBinds.HookRef.Of("onSend", client.OnSend()))));
         vm.Define(obj, "send", vm.NewFunction("send", 1, (v, _, args) => Send(v, client, JsVm.Arg(args, 0))));
     }
 

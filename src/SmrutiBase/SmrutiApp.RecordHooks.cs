@@ -169,19 +169,28 @@ public sealed partial class SmrutiApp
     {
         if (!rec.IsNew) return;
         foreach (var f in rec.Collection.Columns)
+            if (f.Type == "text") Autogenerate(rec, f);
+    }
+
+    private static void Autogenerate(Rec rec, Field f)
+    {
+        if (f.AutogeneratePattern.Length == 0 || rec.RawGet(f.Name) is not (null or "")) return;
+        string value;
+        try
         {
-            if (f.Type != "text" || f.AutogeneratePattern.Length == 0 || rec.RawGet(f.Name) is not (null or "")) continue;
-            string value;
-            try
-            {
-                value = GoRegexp.GoRandom.StringByRegex(f.AutogeneratePattern);
-            }
-            catch (Exception ex) when (ex is GoRegexp.GoRegexpException or InvalidOperationException)
-            {
-                throw new InvalidOperationException($"failed to autogenerate {Go.Quote(f.Name)} value: {ex.Message}", ex);
-            }
-            rec.RawSet(f.Name, value);
+            value = GoRegexp.GoRandom.StringByRegex(f.AutogeneratePattern);
         }
+        catch (Exception ex) when (ex is GoRegexp.GoRegexpException or InvalidOperationException)
+        {
+            throw new InvalidOperationException($"failed to autogenerate {Go.Quote(f.Name)} value: {ex.Message}", ex);
+        }
+        rec.RawSet(f.Name, value);
+    }
+
+    // AutodateField.Intercept: the date is set unless the code set another one itself.
+    private static void SetAutodate(Rec rec, Field f, bool isCreate, string now)
+    {
+        if ((isCreate ? f.OnCreate : f.OnUpdate) && Equals(rec.RawGet(f.Name) ?? "", rec.StoredValue(f.Name) ?? "")) rec.RawSet(f.Name, now);
     }
 
     /// <summary>
@@ -195,11 +204,9 @@ public sealed partial class SmrutiApp
         var c = rec.Collection;
         var isCreate = rec.IsNew;
 
-        // AutodateField.Intercept: the date is set unless the code set another one itself.
         var now = Ids.Now();
         foreach (var f in c.Columns)
-            if (f.Type == "autodate" && (isCreate ? f.OnCreate : f.OnUpdate) && Equals(rec.RawGet(f.Name) ?? "", rec.StoredValue(f.Name) ?? ""))
-                rec.RawSet(f.Name, now);
+            if (f.Type == "autodate") SetAutodate(rec, f, isCreate, now);
 
         // FileField.Intercept: the new uploads are stored first; they go again if the write fails.
         var uploads = rec.FileChanges?.Values.SelectMany(v => v.OfType<PendingFile>()).ToList() ?? [];
@@ -235,21 +242,32 @@ public sealed partial class SmrutiApp
         }
         catch
         {
-            if (uploaded.Count > 0)
-            {
-                try
-                {
-                    CheckIdForFiles(rec);
-                    await s.Files.DeleteFilesAsync(c, rec.Id, uploaded);
-                }
-                catch (Exception ex) { Logger().Warn("Failed to cleanup the new uploaded file after record db write failure", "error", ex, "failedToDelete", uploaded); }
-            }
+            if (uploaded.Count > 0) await DropFailedFilesAsync(rec, uploaded);
             throw;
         }
         if (uploaded.Count > 0) (rec.UploadedFiles ??= []).AddRange(uploaded);
         // the files the row held when it was written: another request may have changed them since the record was read
         var deleted = (rec.TakeReplacedFiles() ?? oldNames).Except(FileNames(rec, stored: false)).ToList();
         if (deleted.Count > 0) (rec.FilesToDelete ??= []).AddRange(deleted);
+    }
+
+    // The files stored for a write that failed (FileField's afterRecordExecuteFailure).
+    private async Task DropFailedFilesAsync(Rec rec, List<string> uploaded)
+    {
+        try
+        {
+            CheckIdForFiles(rec);
+            await State.Files.DeleteFilesAsync(rec.Collection, rec.Id, uploaded);
+        }
+        catch (Exception ex) { Logger().Warn("Failed to cleanup the new uploaded file after record db write failure", "error", ex, "failedToDelete", uploaded); }
+    }
+
+    // The files that a stored write replaced.
+    private async Task DropReplacedFilesAsync(Rec rec, List<string> names)
+    {
+        if (names.Count == 0) return;
+        CheckIdForFiles(rec);
+        await State.Files.DeleteFilesAsync(rec.Collection, rec.Id, names);
     }
 
     /// <summary>
@@ -327,30 +345,32 @@ public sealed partial class SmrutiApp
         var rec = e.Record;
         if (!State.Data.InTransaction)
         {
-            var uploaded = rec.UploadedFiles ?? [];
             foreach (var f in rec.Collection.Columns)
-            {
-                if (f.Type != "file") continue;
-                var mine = Rec.ListValue(rec.RawGet(f.Name), f.IsMulti).Where(uploaded.Contains).Distinct().ToList();
-                if (mine.Count > 0)
-                {
-                    try
-                    {
-                        CheckIdForFiles(rec);
-                        await State.Files.DeleteFilesAsync(rec.Collection, rec.Id, mine);
-                    }
-                    catch (Exception ex)
-                    {
-                        Logger().Warn("Failed to cleanup all new files after record commit failure", "error", ex,
-                            "failedToDelete", (ex as FileStorage.StoreException)?.FailedNames ?? mine);
-                    }
-                }
-                if (rec.IsNew) await DeleteEmptyRecordDirAsync(rec);
-            }
+                if (f.Type == "file") await DropNewFilesAsync(rec, f);
             rec.UploadedFiles = null;
             rec.FilesToDelete = null;
         }
         await e.Next();
+    }
+
+    private async Task DropNewFilesAsync(Rec rec, Field f)
+    {
+        var uploaded = rec.UploadedFiles ?? [];
+        var mine = Rec.ListValue(rec.RawGet(f.Name), f.IsMulti).Where(uploaded.Contains).Distinct().ToList();
+        if (mine.Count > 0)
+        {
+            try
+            {
+                CheckIdForFiles(rec);
+                await State.Files.DeleteFilesAsync(rec.Collection, rec.Id, mine);
+            }
+            catch (Exception ex)
+            {
+                Logger().Warn("Failed to cleanup all new files after record commit failure", "error", ex,
+                    "failedToDelete", (ex as FileStorage.StoreException)?.FailedNames ?? mine);
+            }
+        }
+        if (rec.IsNew) await DeleteEmptyRecordDirAsync(rec);
     }
 
     /// <summary>

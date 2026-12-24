@@ -265,7 +265,7 @@ internal static class DbxModel
         Value("CreateRule", o => ((Collection)o).CreateRule, "createRule"),
         Value("UpdateRule", o => ((Collection)o).UpdateRule, "updateRule"),
         Value("DeleteRule", o => ((Collection)o).DeleteRule, "deleteRule"),
-        Value("RawOptions", o => o is Collection { IsNew: false } c ? new GoJsonRaw(c.OptionsJson()) : new GoJsonRaw(null), "options", "slice"),
+        Value("RawOptions", o => o is Collection c ? c.RawOptions : new GoJsonRaw(null), "options", "slice"),
         Value("Name", o => ((Collection)o).Name, "name"),
         Value("Type", o => ((Collection)o).Type, "type"),
         Value("Fields", o => ((Collection)o).FieldsJson(), "fields", "slice"),
@@ -677,7 +677,7 @@ internal sealed class DbxModelQuery
     private DbxResult Run(DbxQuery query)
     {
         if (Context is not null) query.Context = Context;
-        return query.Execute();
+        return query.Execute()!;
     }
 
     // dbx's isAutoInc: an integer 0, or nil (a nil pointer).

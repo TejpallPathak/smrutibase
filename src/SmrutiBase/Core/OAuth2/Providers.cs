@@ -59,7 +59,8 @@ internal sealed class AuthUser
 /// <summary>A provider's defaults and how it reads the user, one entry per PocketBase provider.</summary>
 internal sealed record ProviderDef(
     bool Pkce, string[] Scopes, string AuthUrl, string TokenUrl, string UserInfoUrl,
-    Func<Provider, OAuth2Token, CancellationToken, Task<AuthUser>> Fetch);
+    Func<Provider, OAuth2Token, CancellationToken, Task<AuthUser>> Fetch,
+    Func<Provider, OAuth2Token, CancellationToken, Task<byte[]>>? Raw = null);
 
 /// <summary>
 /// A configured provider, ready to use (PocketBase's OAuth2ProviderConfig.InitProvider): the defaults of its type,
@@ -73,6 +74,8 @@ internal sealed class Provider
     /// <summary>The "extra" settings object (Undefined when not set).</summary>
     public JsonElement Extra;
     public ProviderDef Def = null!;
+    /// <summary>The context a script gave the client (setContext), or the sign-in's own.</summary>
+    public GoContext Context = GoContext.Background;
 
     public static Provider? Init(OAuth2Provider config)
     {
@@ -92,16 +95,23 @@ internal sealed class Provider
         if (config.Pkce is { } pkce) p.Pkce = pkce;
         if (config.Extra is { } extra)
         {
-            try { p.Extra = GoJson.ParseV1(Encoding.UTF8.GetBytes(extra)); }
+            try { p.SetExtra(GoJson.ParseV1(Encoding.UTF8.GetBytes(extra))); }
             catch (GoJsonException) { p.Extra = default; }
-            // Microsoft.SetExtra: an id_token email claim needs the "openid" scope.
-            if (def == Providers.Microsoft && Providers.CastString(GoJson.At(p.Extra, "idTokenEmailClaim")).Length > 0 && !p.Scopes.Contains("openid"))
-                p.Scopes.Add("openid");
         }
         return p;
     }
 
+    /// <summary>The provider's SetExtra. Microsoft's adds the "openid" scope, which an id_token email claim needs.</summary>
+    public void SetExtra(JsonElement extra)
+    {
+        Extra = extra;
+        if (Def == Providers.Microsoft && Providers.CastString(GoJson.At(extra, "idTokenEmailClaim")).Length > 0 && !Scopes.Contains("openid")) Scopes = [.. Scopes, "openid"];
+    }
+
     public Task<AuthUser> FetchAuthUserAsync(OAuth2Token token, CancellationToken ct) => Def.Fetch(this, token, ct);
+
+    /// <summary>The provider's FetchRawUserInfo: its own request, or BaseProvider's.</summary>
+    public Task<byte[]> FetchRawAsync(OAuth2Token token, CancellationToken ct) => Def.Raw is { } raw ? raw(this, token, ct) : FetchRawUserInfoAsync(token, ct);
 
     /// <summary>BaseProvider.FetchRawUserInfo: a GET of the userinfo URL with the token; a status of 400 or more fails.</summary>
     public Task<byte[]> FetchRawUserInfoAsync(OAuth2Token token, CancellationToken ct, Action<HttpRequestMessage>? setup = null, HttpMethod? method = null)
@@ -114,7 +124,7 @@ internal sealed class Provider
     private async Task<byte[]> SendRawUserInfoAsync(HttpRequestMessage req, OAuth2Token token, CancellationToken ct)
     {
         using var owned = req;
-        if (!Uri.TryCreate(UserInfoUrl, UriKind.Absolute, out _)) throw new OAuth2Exception($"Get \"{UserInfoUrl}\": unsupported protocol scheme \"\"");
+        if (!Uri.TryCreate(UserInfoUrl, UriKind.Absolute, out _)) throw new OAuth2Exception($"{OAuth2Client.Op(req)} \"{UserInfoUrl}\": unsupported protocol scheme \"\"");
         var res = await OAuth2Client.SendWithTokenAsync(this, token, req, ct);
         if (res.Status >= 400)
             throw new OAuth2Exception($"failed to fetch OAuth2 user profile via {UserInfoUrl} ({res.Status}):\n{Encoding.UTF8.GetString(res.Body)}");
@@ -382,9 +392,12 @@ internal static class Providers
         req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
     };
 
+    private static Task<byte[]> LinearRaw(Provider p, OAuth2Token t, CancellationToken ct) =>
+        p.FetchRawUserInfoAsync(t, ct, GraphQl("""{"query": "query Me { viewer { id displayName name email avatarUrl active } }"}"""), HttpMethod.Post);
+
     private static async Task<AuthUser> Linear(Provider p, OAuth2Token t, CancellationToken ct)
     {
-        var data = await p.FetchRawUserInfoAsync(t, ct, GraphQl("""{"query": "query Me { viewer { id displayName name email avatarUrl active } }"}"""), HttpMethod.Post);
+        var data = await LinearRaw(p, t, ct);
         var d = Decode(data, Struct(("data", Struct(("viewer", Struct(("id", Str), ("displayName", Str), ("name", Str), ("email", Str),
             ("avatarUrl", Str), ("active", Bool)))))));
         if (!GoJson.Bool(d, "data", "viewer", "active")) throw new OAuth2Exception("the Linear user account is not active");
@@ -450,9 +463,12 @@ internal static class Providers
     private static string XmsEdovEmail(OAuth2Token t) =>
         MicrosoftClaims(t) is { } claims && GoJson.CastBool(GoJson.At(claims, "xms_edov")) && GoJson.At(claims, "email") is { ValueKind: JsonValueKind.String } v ? v.GetString()! : "";
 
+    private static Task<byte[]> MondayRaw(Provider p, OAuth2Token t, CancellationToken ct) =>
+        p.FetchRawUserInfoAsync(t, ct, GraphQl("""{"query": "query { me { id enabled name email is_verified photo_small }}"}"""), HttpMethod.Post);
+
     private static async Task<AuthUser> Monday(Provider p, OAuth2Token t, CancellationToken ct)
     {
-        var data = await p.FetchRawUserInfoAsync(t, ct, GraphQl("""{"query": "query { me { id enabled name email is_verified photo_small }}"}"""), HttpMethod.Post);
+        var data = await MondayRaw(p, t, ct);
         var d = Decode(data, Struct(("data", Struct(("me", Struct(("id", Str), ("enabled", Bool), ("name", Str), ("email", Str),
             ("is_verified", Bool), ("photo_small", Str)))))));
         if (!GoJson.Bool(d, "data", "me", "enabled")) throw new OAuth2Exception("the monday.com user account is not enabled");
@@ -463,9 +479,12 @@ internal static class Providers
         return u;
     }
 
+    private static Task<byte[]> NotionRaw(Provider p, OAuth2Token t, CancellationToken ct) =>
+        p.FetchRawUserInfoAsync(t, ct, req => req.Headers.TryAddWithoutValidation("Notion-Version", "2022-06-28"));
+
     private static async Task<AuthUser> Notion(Provider p, OAuth2Token t, CancellationToken ct)
     {
-        var data = await p.FetchRawUserInfoAsync(t, ct, req => req.Headers.TryAddWithoutValidation("Notion-Version", "2022-06-28"));
+        var data = await NotionRaw(p, t, ct);
         var d = Decode(data, Struct(
             ("avatar_url", Str),
             ("bot", Struct(
@@ -480,12 +499,12 @@ internal static class Providers
 
     private static readonly GoType OidcShape = Struct(("sub", Str), ("name", Str), ("preferred_username", Str), ("picture", Str), ("email", Str), ("email_verified", Any));
 
+    private static async Task<byte[]> OidcRaw(Provider p, OAuth2Token t, CancellationToken ct) =>
+        p.UserInfoUrl.Length > 0 ? await p.FetchRawUserInfoAsync(t, ct) : ClaimsJson(await OidcClaims(p, t, ct));
+
     private static async Task<AuthUser> Oidc(Provider p, OAuth2Token t, CancellationToken ct)
     {
-        byte[] data;
-        if (p.UserInfoUrl.Length > 0) data = await p.FetchRawUserInfoAsync(t, ct);
-        else data = ClaimsJson(await OidcClaims(p, t, ct));
-        var d = Decode(data, OidcShape);
+        var d = Decode(await OidcRaw(p, t, ct), OidcShape);
         var u = NewUser(d, t);
         u.Id = GoJson.Str(d, "sub"); u.Name = GoJson.Str(d, "name"); u.Username = GoJson.Str(d, "preferred_username"); u.AvatarUrl = GoJson.Str(d, "picture");
         if (GoJson.CastBool(GoJson.At(d, "email_verified"))) u.Email = GoJson.Str(d, "email");
@@ -529,7 +548,7 @@ internal static class Providers
         return parsed.Claims;
     }
 
-    private static async Task<AuthUser> Apple(Provider p, OAuth2Token t, CancellationToken ct)
+    private static async Task<byte[]> AppleRaw(Provider p, OAuth2Token t, CancellationToken ct)
     {
         var idToken = t.ExtraString("id_token");
         if (idToken.Length == 0) throw new OAuth2Exception("empty id_token");
@@ -537,7 +556,12 @@ internal static class Providers
         IdToken.Validate(parsed.Claims, IdToken.Leeway, verifyIat: true, requireExp: true, audience: p.ClientId, issuer: "https://appleid.apple.com");
         try { await IdToken.ValidateSignatureAsync(idToken, "https://appleid.apple.com/auth/keys", ct); }
         catch (OAuth2Exception ex) { throw new OAuth2Exception("id_token validation failed: " + ex.Message); }
-        var d = Decode(ClaimsJson(parsed.Claims), Struct(("email_verified", Any), ("email", Str), ("sub", Str), ("name", Str)));
+        return ClaimsJson(parsed.Claims);
+    }
+
+    private static async Task<AuthUser> Apple(Provider p, OAuth2Token t, CancellationToken ct)
+    {
+        var d = Decode(await AppleRaw(p, t, ct), Struct(("email_verified", Any), ("email", Str), ("sub", Str), ("name", Str)));
         var u = NewUser(d, t);
         u.Id = GoJson.Str(d, "sub"); u.Name = GoJson.Str(d, "name");
         if (GoJson.CastBool(GoJson.At(d, "email_verified"))) u.Email = GoJson.Str(d, "email");
@@ -584,15 +608,17 @@ internal static class Providers
         return u;
     }
 
+    private static Task<byte[]> TraktRaw(Provider p, OAuth2Token t, CancellationToken ct) => p.FetchRawUserInfoAsync(t, ct, req =>
+    {
+        req.Content = new ByteArrayContent([]);
+        req.Content.Headers.TryAddWithoutValidation("Content-Type", "application/json");
+        req.Headers.TryAddWithoutValidation("trakt-api-key", p.ClientId);
+        req.Headers.TryAddWithoutValidation("trakt-api-version", "2");
+    });
+
     private static async Task<AuthUser> Trakt(Provider p, OAuth2Token t, CancellationToken ct)
     {
-        var data = await p.FetchRawUserInfoAsync(t, ct, req =>
-        {
-            req.Content = new ByteArrayContent([]);
-            req.Content.Headers.TryAddWithoutValidation("Content-Type", "application/json");
-            req.Headers.TryAddWithoutValidation("trakt-api-key", p.ClientId);
-            req.Headers.TryAddWithoutValidation("trakt-api-version", "2");
-        });
+        var data = await TraktRaw(p, t, ct);
         var d = Decode(data, Struct(("user", Struct(("username", Str), ("name", Str), ("ids", Struct(("slug", Str), ("uuid", Str))),
             ("images", Struct(("avatar", Struct(("full", Str)))))))));
         var u = NewUser(d, t);
@@ -601,9 +627,12 @@ internal static class Providers
         return u;
     }
 
+    private static Task<byte[]> TwitchRaw(Provider p, OAuth2Token t, CancellationToken ct) =>
+        p.FetchRawUserInfoAsync(t, ct, req => req.Headers.TryAddWithoutValidation("Client-Id", p.ClientId));
+
     private static async Task<AuthUser> Twitch(Provider p, OAuth2Token t, CancellationToken ct)
     {
-        var data = await p.FetchRawUserInfoAsync(t, ct, req => req.Headers.TryAddWithoutValidation("Client-Id", p.ClientId));
+        var data = await TwitchRaw(p, t, ct);
         var d = Decode(data, Struct(("data", Slice(Struct(("id", Str), ("login", Str), ("display_name", Str), ("email", Str), ("profile_image_url", Str))))));
         if (GoJson.Items(d, "data") is not [var first, ..]) throw new OAuth2Exception("failed to fetch AuthUser data");
         var u = NewUser(d, t);
@@ -673,12 +702,12 @@ internal static class Providers
         "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         "https://graph.microsoft.com/v1.0/me", MicrosoftFetch);
 
-    private static readonly ProviderDef OidcDef = new(true, ["openid", "email", "profile"], "", "", "", Oidc);
+    private static readonly ProviderDef OidcDef = new(true, ["openid", "email", "profile"], "", "", "", Oidc, OidcRaw);
 
     /// <summary>Every provider PocketBase knows, by name, with its defaults (x/oauth2's endpoints where PocketBase uses them).</summary>
     public static readonly Dictionary<string, ProviderDef> Defs = new(StringComparer.Ordinal)
     {
-        ["apple"] = new(true, ["name", "email"], "https://appleid.apple.com/auth/authorize", "https://appleid.apple.com/auth/token", "", Apple),
+        ["apple"] = new(true, ["name", "email"], "https://appleid.apple.com/auth/authorize", "https://appleid.apple.com/auth/token", "", Apple, AppleRaw),
         ["google"] = new(true, ["https://www.googleapis.com/auth/userinfo.profile", "https://www.googleapis.com/auth/userinfo.email"],
             "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", "https://www.googleapis.com/oauth2/v3/userinfo", Google),
         ["microsoft"] = Microsoft,
@@ -697,15 +726,15 @@ internal static class Providers
             "https://api.x.com/2/users/me?user.fields=id,name,username,profile_image_url,confirmed_email", Twitter),
         ["kakao"] = new(true, ["account_email", "profile_nickname", "profile_image"], "https://kauth.kakao.com/oauth/authorize", "https://kauth.kakao.com/oauth/token", "https://kapi.kakao.com/v2/user/me", Kakao),
         ["vk"] = new(false, ["email"], "https://oauth.vk.com/authorize", "https://oauth.vk.com/access_token", "https://api.vk.com/method/users.get?fields=photo_max,screen_name&v=5.131", Vk),
-        ["linear"] = new(false, ["read"], "https://linear.app/oauth/authorize", "https://api.linear.app/oauth/token", "https://api.linear.app/graphql", Linear),
-        ["notion"] = new(true, [], "https://api.notion.com/v1/oauth/authorize", "https://api.notion.com/v1/oauth/token", "https://api.notion.com/v1/users/me", Notion),
-        ["monday"] = new(true, ["me:read"], "https://auth.monday.com/oauth2/authorize", "https://auth.monday.com/oauth2/token", "https://api.monday.com/v2", Monday),
+        ["linear"] = new(false, ["read"], "https://linear.app/oauth/authorize", "https://api.linear.app/oauth/token", "https://api.linear.app/graphql", Linear, LinearRaw),
+        ["notion"] = new(true, [], "https://api.notion.com/v1/oauth/authorize", "https://api.notion.com/v1/oauth/token", "https://api.notion.com/v1/users/me", Notion, NotionRaw),
+        ["monday"] = new(true, ["me:read"], "https://auth.monday.com/oauth2/authorize", "https://auth.monday.com/oauth2/token", "https://api.monday.com/v2", Monday, MondayRaw),
         ["lark"] = new(true, [], "https://accounts.feishu.cn/open-apis/authen/v1/authorize", "https://open.feishu.cn/open-apis/authen/v2/oauth/token",
             "https://open.feishu.cn/open-apis/authen/v1/user_info", Lark),
         ["box"] = new(true, ["root_readonly"], "https://account.box.com/api/oauth2/authorize", "https://api.box.com/oauth2/token", "https://api.box.com/2.0/users/me", Box),
         ["spotify"] = new(true, ["user-read-private"], "https://accounts.spotify.com/authorize", "https://accounts.spotify.com/api/token", "https://api.spotify.com/v1/me", Spotify),
-        ["trakt"] = new(true, [], "https://trakt.tv/oauth/authorize", "https://api.trakt.tv/oauth/token", "https://api.trakt.tv/users/settings", Trakt),
-        ["twitch"] = new(true, ["user:read:email"], "https://id.twitch.tv/oauth2/authorize", "https://id.twitch.tv/oauth2/token", "https://api.twitch.tv/helix/users", Twitch),
+        ["trakt"] = new(true, [], "https://trakt.tv/oauth/authorize", "https://api.trakt.tv/oauth/token", "https://api.trakt.tv/users/settings", Trakt, TraktRaw),
+        ["twitch"] = new(true, ["user:read:email"], "https://id.twitch.tv/oauth2/authorize", "https://id.twitch.tv/oauth2/token", "https://api.twitch.tv/helix/users", Twitch, TwitchRaw),
         ["patreon"] = new(true, ["identity", "identity[email]"], "https://www.patreon.com/oauth2/authorize", "https://www.patreon.com/api/oauth2/token",
             "https://www.patreon.com/api/oauth2/v2/identity?fields%5Buser%5D=full_name,email,vanity,image_url,is_email_verified", Patreon),
         ["strava"] = new(true, ["profile:read_all"], "https://www.strava.com/oauth/authorize", "https://www.strava.com/api/v3/oauth/token", "https://www.strava.com/api/v3/athlete", Strava),

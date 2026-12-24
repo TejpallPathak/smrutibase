@@ -21,8 +21,7 @@ import { exePath, root } from '../tests/lib/servers.mjs';
 const ts = createRequire(join(root, 'src', 'admin-ui', 'package.json'))('typescript');
 const unsupported = JSON.parse(readFileSync(join(root, 'tools', 'types-unsupported.json'), 'utf8'));
 // What no ordinary request shows the probe: seen in the bindings' own lists.
-const routes = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'any', 'search', 'route', 'group', 'bind', 'bindFunc', 'unbind', 'buildMux'];
-const more = { 'core.RecordAuthWithOAuth2RequestEvent': ['providerClient'], 'router.Router': routes, 'router.RouterGroup': routes };
+const more = { 'router.Router': ['buildMux'], 'auth.Provider': ['client'] };
 for (const [type, names] of Object.entries(more)) unsupported[type] = [...new Set([...(unsupported[type] ?? []), ...names])];
 
 const work = mkdtempSync(join(tmpdir(), 'gen-types-'));

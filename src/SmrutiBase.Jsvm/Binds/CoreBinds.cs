@@ -101,7 +101,8 @@ internal static class CoreBinds
                 Message = map.Aggregate(e.Message, (text, p) => text.Replace("{{." + p.Key + "}}", GoCast.ToString(p.Value), StringComparison.Ordinal)),
             }
             : e with { Params = null }))
-        .Method("params", 0, (c, e) => c.Return(e.Params?.ToDictionary(p => p.Key, p => (object?)p.Value) ?? []));
+        .Method("params", 0, (c, e) => c.Return(e.Params?.ToDictionary(p => p.Key, p => (object?)p.Value) ?? []))
+        .Stringer(GoErrorText.Raw);
 
     /// <summary>A middleware made in JavaScript (<c>new Middleware(fn, priority, id)</c>; PocketBase's gojaHookHandler).</summary>
     internal static readonly JsClass<JsMiddleware> MiddlewareClass = new("Middleware");
@@ -117,20 +118,20 @@ internal static class CoreBinds
         }));
 
     internal static readonly JsClass<Store<string, object?>> StoreClass = new JsClass<Store<string, object?>>("Store")
-        .Method("get", 1, (c, s) => c.Return(s.Get(c.String(0))))
+        .Method("get", 1, (c, s) => LiveViews.ToJs(c.Vm, s.Get(c.String(0))))
         .Action("set", 2, (c, s) => s.Set(c.String(0), c.Any(1)))
         .Method("has", 1, (c, s) => JSValue.Bool(s.Has(c.String(0))))
         .Action("remove", 1, (c, s) => s.Remove(c.String(0)))
         .Action("removeAll", 0, (c, s) => s.RemoveAll())
         .Method("length", 0, (c, s) => JSValue.Int32(s.Length()))
-        .Method("getAll", 0, (c, s) => c.Return(s.GetAll()))
-        .Method("values", 0, (c, s) => c.Return(s.Values()))
+        .Method("getAll", 0, (c, s) => LiveViews.ToJs(c.Vm, s.GetAll()))
+        .Method("values", 0, (c, s) => LiveViews.ToJs(c.Vm, s.Values()))
         .Method("keys", 0, (c, s) => c.Return(s.Keys()))
-        .Method("getOk", 1, (c, s) => c.Return(new List<object?> { s.TryGet(c.String(0), out var v) ? v : null, s.Has(c.String(0)) }))
+        .Method("getOk", 1, (c, s) => LiveViews.ToJs(c.Vm, new List<object?> { s.TryGet(c.String(0), out var v) ? v : null, s.Has(c.String(0)) }))
         .Method("getOrSet", 2, (c, s) =>
         {
             var (vm, fn) = (c.Vm, c[1]);
-            return c.Return(s.GetOrSet(c.String(0), () => Result(vm, fn)));
+            return LiveViews.ToJs(vm, s.GetOrSet(c.String(0), () => Result(vm, fn)));
         })
         .Action("setFunc", 2, (c, s) =>
         {
@@ -189,6 +190,7 @@ internal static class CoreBinds
         DbxBinds.Init();
         MailBinds.Init();
         HttpClientBinds.Init();
+        OAuth2Binds.Init();
         FilesystemBinds.Init();
         TimeBinds.Init();
         OsBinds.Init();
@@ -364,10 +366,18 @@ internal static class CoreBinds
     // ---- helpers ---------------------------------------------------------------------------------------------------
 
     /// <summary>Waits for a .NET task on the calling thread, as goja's Go calls block the goroutine.</summary>
-    public static void Wait(Task task) => task.GetAwaiter().GetResult();
+    public static void Wait(Task task)
+    {
+        ScriptThread.Wait(task);
+        task.GetAwaiter().GetResult();
+    }
 
     /// <summary>Waits for a .NET task's result on the calling thread.</summary>
-    public static T WaitFor<T>(Task<T> task) => task.GetAwaiter().GetResult();
+    public static T WaitFor<T>(Task<T> task)
+    {
+        ScriptThread.Wait(task);
+        return task.GetAwaiter().GetResult();
+    }
 
     static string Default(string message, string fallback) => message.Length == 0 ? fallback : message;
 

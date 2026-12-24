@@ -29,7 +29,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<RecordsListRequestEvent> RecordsListRequestClass = new JsClass<RecordsListRequestEvent>("RecordsListRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
-        .Value("records", e => e.Records, (e, v) => e.Records = e.Result.Items = Records(v))
+        .List("records", RecordList, e => e.Records, (e, v) => e.Records = e.Result.Items = Records(v))
         .Value("result", e => e.Result);
 
     internal static readonly JsClass<RecordsListResult> RecordsListResultClass = new JsClass<RecordsListResult>("Result")
@@ -37,7 +37,7 @@ internal static class EventBinds
         .Value("perPage", r => (long)r.PerPage, (r, v) => r.PerPage = (int)GoCast.ToInt64(v))
         .Value("totalItems", r => r.TotalItems, (r, v) => r.TotalItems = GoCast.ToInt64(v))
         .Value("totalPages", r => r.TotalPages, (r, v) => r.TotalPages = GoCast.ToInt64(v))
-        .Value("items", r => r.Items, (r, v) => r.Items = Records(v));
+        .List("items", RecordList, r => r.Items, (r, v) => r.Items = Records(v));
 
     internal static readonly JsClass<RecordAuthRequestEvent> RecordAuthRequestClass = new JsClass<RecordAuthRequestEvent>("RecordAuthRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
@@ -60,7 +60,7 @@ internal static class EventBinds
         .Value("record", e => e.Record, (e, v) => e.Record = ArgOrNull<Rec>(v))
         .Value("createData", e => Plain(e.CreateData), (e, v) => e.CreateData = Node(v) as JsonObject)
         .Value("isNewRecord", e => e.IsNewRecord, (e, v) => e.IsNewRecord = GoCast.ToBool(v))
-        .Unsupported("providerClient");
+        .Value("providerClient", e => e.ProviderClient, (e, v) => e.ProviderClient = v as OAuth2.Provider);
 
     internal static readonly JsClass<OAuth2User> OAuth2UserClass = new JsClass<OAuth2User>("AuthUser")
         .Value("id", u => u.Id, (u, v) => u.Id = GoCast.ToString(v))
@@ -71,7 +71,23 @@ internal static class EventBinds
         .Value("accessToken", u => u.AccessToken, (u, v) => u.AccessToken = GoCast.ToString(v))
         .Value("refreshToken", u => u.RefreshToken, (u, v) => u.RefreshToken = GoCast.ToString(v))
         .Value("expiry", u => GoDate.ParseDateTime(u.Expiry), (u, v) => u.Expiry = GoDate.Format(GoDate.ParseDateTime(v)))
-        .Value("rawUser", u => u.RawUser.ValueKind == JsonValueKind.Undefined ? null : GoCast.Plain(u.RawUser));
+        .Value("rawUser", u => u.RawUser.ValueKind == JsonValueKind.Undefined ? null : GoCast.Plain(u.RawUser))
+        .Value("avatarUrl", u => u.LegacyAvatarUrl, (u, v) => u.LegacyAvatarUrl = GoCast.ToString(v))
+        .MarshalJson(UserJson)
+        .Json(UserJson);
+
+    // auth.AuthUser's MarshalJSON: the struct's order, with the old avatarUrl name filled in
+    static string? UserJson(OAuth2User u) => GoJsonWriter.Text(w =>
+    {
+        w.WriteStartObject();
+        w.WriteString("expiry", GoDate.Format(GoDate.ParseDateTime(u.Expiry)));
+        w.WritePropertyName("rawUser");
+        if (u.RawUser.ValueKind == JsonValueKind.Object) w.WriteRawValue(GoJsonWriter.TryMarshal(GoCast.Plain(u.RawUser)) ?? "{}", skipInputValidation: true);
+        else w.WriteRawValue("{}");
+        foreach (var (name, value) in new[] { ("id", u.Id), ("name", u.Name), ("username", u.Username), ("avatarURL", u.AvatarUrl),
+            ("accessToken", u.AccessToken), ("refreshToken", u.RefreshToken), ("email", u.Email), ("avatarUrl", u.AvatarUrl) }) w.WriteString(name, value);
+        w.WriteEndObject();
+    });
 
     internal static readonly JsClass<RecordAuthRefreshRequestEvent> AuthRefreshClass = new JsClass<RecordAuthRefreshRequestEvent>("RecordAuthRefreshRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
@@ -98,7 +114,7 @@ internal static class EventBinds
         .Value("newEmail", e => e.NewEmail, (e, v) => e.NewEmail = GoCast.ToString(v));
 
     internal static readonly JsClass<CollectionsListRequestEvent> CollectionsListClass = new JsClass<CollectionsListRequestEvent>("CollectionsListRequestEvent", Base)
-        .Value("collections", e => e.Collections, (e, v) => e.Collections = e.Result.Items = Collections(v))
+        .List("collections", CollectionList, e => e.Collections, (e, v) => e.Collections = e.Result.Items = Collections(v))
         .Value("result", e => e.Result);
 
     internal static readonly JsClass<CollectionsListResult> CollectionsListResultClass = new JsClass<CollectionsListResult>("CollectionsResult")
@@ -106,7 +122,7 @@ internal static class EventBinds
         .Value("perPage", r => (long)r.PerPage, (r, v) => r.PerPage = (int)GoCast.ToInt64(v))
         .Value("totalItems", r => r.TotalItems, (r, v) => r.TotalItems = GoCast.ToInt64(v))
         .Value("totalPages", r => r.TotalPages, (r, v) => r.TotalPages = GoCast.ToInt64(v))
-        .Value("items", r => r.Items, (r, v) => r.Items = Collections(v));
+        .List("items", CollectionList, r => r.Items, (r, v) => r.Items = Collections(v));
 
     internal static readonly JsClass<CollectionRequestEvent> CollectionRequestClass = new JsClass<CollectionRequestEvent>("CollectionRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v));
@@ -159,7 +175,7 @@ internal static class EventBinds
         .Json(m => "{\"name\":" + GoJsonWriter.TryMarshal(m.Name) + ",\"data\":[" + string.Join(',', m.Data) + "]}");
 
     internal static readonly JsClass<RealtimeSubscribeRequestEvent> RealtimeSubscribeClass = new JsClass<RealtimeSubscribeRequestEvent>("RealtimeSubscribeRequestEvent", Base)
-        .Value("subscriptions", e => e.Subscriptions, (e, v) => e.Subscriptions = v is System.Collections.IEnumerable items and not string ? items.Cast<object?>().Select(GoCast.ToString).ToList() : [])
+        .List("subscriptions", SliceKind.Strings, e => e.Subscriptions, (e, v) => e.Subscriptions = v is System.Collections.IEnumerable items and not string ? items.Cast<object?>().Select(GoCast.ToString).ToList() : [])
         .Value("client", e => e.Client, (e, v) => e.Client = Arg<RealtimeClient>(v));
 
     internal static readonly JsClass<BatchRequestEvent> BatchRequestClass = new JsClass<BatchRequestEvent>("BatchRequestEvent", Base)
@@ -207,11 +223,15 @@ internal static class EventBinds
 
     internal static readonly JsClass<BackupEvent> BackupClass = new JsClass<BackupEvent>("BackupEvent", CoreBinds.EventClass)
         .Value("name", e => e.Name, (e, v) => e.Name = GoCast.ToString(v))
-        .Value("exclude", e => e.Exclude, (e, v) => e.Exclude = v is System.Collections.IEnumerable items and not string ? items.Cast<object?>().Select(GoCast.ToString).ToList() : []);
+        .List("exclude", SliceKind.Strings, e => e.Exclude, (e, v) => e.Exclude = v is System.Collections.IEnumerable items and not string ? items.Cast<object?>().Select(GoCast.ToString).ToList() : []);
 
     internal static readonly JsClass<MailerEvent> MailerClass = new JsClass<MailerEvent>("MailerEvent", CoreBinds.EventClass)
         .Property("mailer", (vm, e) => vm.ToJs(e.Mailer), MailBinds.SetEventMailer)
         .Property("message", (vm, e) => e.Message is null ? JSValue.Null : vm.ToJs(e.Message), MailBinds.SetEventMessage);
+
+    // mailer.SendEvent, of a client's own onSend()
+    internal static readonly JsClass<Mail.MailSendEvent> MailSendClass = new JsClass<Mail.MailSendEvent>("SendEvent", CoreBinds.EventClass)
+        .Property("message", (vm, e) => e.Message is null ? JSValue.Null : vm.ToJs(e.Message), (vm, e, v) => MailBinds.SetMessage(vm, e.Message, m => e.Message = m!, v));
 
     internal static readonly JsClass<MailerRecordEvent> MailerRecordClass = new JsClass<MailerRecordEvent>("MailerRecordEvent", MailerClass)
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
@@ -251,6 +271,10 @@ internal static class EventBinds
         (v is IJsProxy p ? p.Target : v) as T ?? throw new JsErrorException(JsErrorKind.TypeError, "expects a " + typeof(T).Name);
 
     static T? ArgOrNull<T>(object? v) where T : class => v is null ? null : Arg<T>(v);
+
+    static SliceKind RecordList => s_recordList ??= SliceKind.Of("*core.Record", v => (v is IJsProxy p ? p.Target : v) as Rec);
+    static SliceKind CollectionList => s_collectionList ??= SliceKind.Of("*core.Collection", v => v as Collection);
+    static SliceKind? s_recordList, s_collectionList;
 
     static List<Rec> Records(object? v) => v is System.Collections.IEnumerable items and not string
         ? items.Cast<object?>().Select(Arg<Rec>).ToList()

@@ -140,7 +140,8 @@ routerAdd("GET", "/js/async", async (e) => e.json(200, { async: true }))
 routerAdd("GET", "/js/async-error", async () => { throw new BadRequestError("async error") })
 
 // ---- cron ----
-cronAdd("js_job", "*/30 * * * *", () => { console.log("js_job ran") })
+// a time that doesn't come during a run: at each half hour, it once ran by itself and its line landed in another step
+cronAdd("js_job", "*/30 5 1 1 *", () => { console.log("js_job ran") })
 cronAdd("js_removed", "0 0 1 1 *", () => {})
 cronRemove("js_removed")
 routerAdd("POST", "/js/cron-add", (e) => {

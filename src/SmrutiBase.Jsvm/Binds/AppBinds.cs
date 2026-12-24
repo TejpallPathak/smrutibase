@@ -21,7 +21,9 @@ internal static class AppBinds
     /// <summary>A record of an auth-support collection with getters of its own (core.MFA, core.OTP, core.AuthOrigin).</summary>
     internal abstract class RecordProxy(Rec record) : IJsProxy, IGoJsonMarshaler
     {
-        public Rec Record { get; } = record;
+        /// <summary>The record; a script can take it out (<c>setProxyRecord(null)</c>), and using the proxy is then Go's nil dereference.</summary>
+        public Rec? Proxied { get; set; } = record;
+        public Rec Record => Proxied ?? throw new GoPanicException(NilPanic);
         public object Target => Record;
         public string? MarshalGoJson() => GoJsonWriter.TryMarshal(Record);
     }
@@ -78,7 +80,13 @@ internal static class AppBinds
 
     static readonly JsClass<AuthOrigin> AuthOriginClass = RefClass<AuthOrigin>("AuthOrigin")
         .Method("fingerprint", 0, (c, o) => c.Vm.NewString(o.Record.GetString("fingerprint")))
-        .Action("setFingerprint", 1, (c, o) => o.Record.Set("fingerprint", c.String(0)));
+        .Action("setFingerprint", 1, (c, o) => o.Record.Set("fingerprint", c.String(0)))
+        .Action("preValidate", 1, (_, o) =>
+        {
+            if (o.Proxied?.Collection.Name != "_authOrigins") throw new GoError("missing or invalid AuthOrigin ProxyRecord");
+        })
+        .Method("proxyRecord", 0, (c, o) => c.Return(o.Proxied))
+        .Action("setProxyRecord", 1, (c, o) => o.Proxied = c.Host<Rec>(0));
 
     // time.Since(created) > maxElapsed, a time.Duration in nanoseconds
     static bool HasExpired(Rec record, long nanos)
@@ -165,7 +173,7 @@ internal static class AppBinds
             var at = x.Deadline();
             return c.Return(new List<object?> { at ?? new GoTime(GoInstant.Zero, 0, "UTC", null), at is not null });
         })
-        .UnsupportedMethods("done")
+        .Method("done", 0, (c, _) => c.Vm.NewObject()) // a Go channel: an empty object, which a script can't wait on
         .Json(_ => "{}");
 
     static readonly JsClass<TimeoutContext> TimeoutContextClass = new JsClass<TimeoutContext>("TimeoutContext", ContextClass)
@@ -209,7 +217,7 @@ internal static class AppBinds
 
     static string ErrorText(Exception error) => error is JsException e ? e.GojaText : error.Message;
 
-    static Action<object?[]> Background(JsVm vm, string function) =>
+    internal static Action<object?[]> Background(JsVm vm, string function) =>
         JsRuntime.Of(vm).Background?.Invoke(vm, function) ?? throw new NotSupportedYetException("a function that runs later, in a migration,");
 
     // ---- cron ---------------------------------------------------------------------------------------------------------
@@ -285,7 +293,7 @@ internal static class AppBinds
 
     static readonly JsClass<RealtimeClient> ClientClass = new JsClass<RealtimeClient>("Client")
         .Method("id", 0, (c, x) => c.Vm.NewString(x.Id))
-        .UnsupportedMethods("channel")
+        .Method("channel", 0, (c, _) => c.Vm.NewObject()) // a Go channel: an empty object, which a script can't read
         .Method("subscriptions", 1, (c, x) => c.Return(x.Subscriptions(c.Strings(0)).ToDictionary(p => p.Key, p => (object?)new Dictionary<string, object?>
         {
             ["query"] = TextMap(p.Value.Query), ["headers"] = TextMap(p.Value.Headers),
@@ -804,6 +812,12 @@ internal static class AppBinds
         }
     }
 
+    // PocketBase.Execute() called by a script: it runs the program's command line again
+    static void Execute(SmrutiApp app)
+    {
+        if (CoreBinds.WaitFor(app.ExecuteAsync()) is { } error) throw error is GoPanicException or GoError ? error : new GoError(error.Message);
+    }
+
     // ---- the app itself --
 
     static void App(JsClass<SmrutiApp> cls) => cls
@@ -820,6 +834,8 @@ internal static class AppBinds
         .Action("runSystemMigrations", 0, (_, app) => CoreBinds.Wait(app.RunSystemMigrationsAsync()))
         .Action("runAppMigrations", 0, (_, app) => CoreBinds.Wait(app.RunAppMigrationsAsync()))
         .Action("runAllMigrations", 0, (_, app) => CoreBinds.Wait(app.RunAllMigrationsAsync()))
+        .Action("execute", 0, (_, app) => Execute(app))
+        .Action("start", 0, (_, app) => Execute(app)) // Start adds the superuser and serve commands first, which are there already
         .Action("restart", 0, (_, app) => CoreBinds.Wait(app.RestartAsync()))
         .Action("bootstrap", 0, (_, app) => CoreBinds.Wait(app.BootstrapAsync()))
         .Action("clearBootstrap", 0, (_, app) => CoreBinds.Wait(app.ClearBootstrapAsync()))

@@ -986,6 +986,81 @@ routerAdd("POST", "/js/api/members", (e) => {
     raw: toString(c.marshalJSON()).includes('"title":"beta"'), point: c.get("point").asMap(),
   })
 })
+// what a script changes in place, and errors that keep their class (B9)
+routerAdd("POST", "/js/api/live", (e) => {
+  const { attempt } = require(`${__hooks}/lib/describe.js`)
+  const c = new Collection({ name: "jslive", type: "base", fields: [{ name: "title", type: "text" }] })
+  c.indexes.push("CREATE INDEX `idx_jslive` ON `jslive` (`title`)")
+  c.fields.push(new SelectField({ name: "kind", maxSelect: 1, values: ["a"] }))
+  c.fields.getByName("kind").values.push("b")
+  $app.save(c)
+  const saved = $app.findCollectionByNameOrId("jslive"), s = $app.settings().clone()
+  s.rateLimits.rules.push({ label: "/js-live", maxRequests: 5, duration: 60 })
+  s.trustedProxy.headers.push("X-Live")
+  s.smtp.host = "smtp.example.test"
+  const st = $app.store()
+  st.set("js_live", { list: [1, { a: 2 }] })
+  st.get("js_live").list[1].a = 3
+  st.get("js_live").list.push(4)
+  const kept = st.get("js_live")
+  st.remove("js_live")
+  const r = new Record($app.findCollectionByNameOrId("jsrec"), { title: "time" })
+  r.set("body", $os.stat(__hooks).modTime())
+  const caught = []
+  for (const make of [() => new BadRequestError("bad", { title: new ValidationError("code_x", "text x") }), () => new ForbiddenError("no"), () => new TypeError("js")]) {
+    try { $app.runInTransaction(() => { throw make() }) } catch (err) {
+      caught.push([err instanceof BadRequestError, err instanceof ForbiddenError, err instanceof ApiError, err instanceof TypeError, err.message, err.status || 0])
+    }
+  }
+  const out = {
+    collection: [saved.indexes.map((x) => x), saved.fields.map((f) => f.name), saved.fields.getByName("kind").values.map((x) => x)],
+    settings: [JSON.stringify(s.smtp), JSON.stringify(s.trustedProxy), s.rateLimits.rules.map((x) => x.label).slice(-1), $app.settings().trustedProxy.headers.includes("X-Live")],
+    store: kept, time: r.getString("body").length > 10, caught,
+    bad: attempt(() => { "use strict"; c.indexes[0] = {} ; return c.indexes[0] }),
+  }
+  $app.delete(saved)
+  return e.json(200, out)
+})
+// the rare members (B9): a hook on a query, scan and unmarshalJSON, hooks bound and unbound, a file system hook
+routerAdd("POST", "/js/api/rare", (e) => {
+  const { attempt } = require(`${__hooks}/lib/describe.js`)
+  const ops = [], row = new DynamicModel({ a: 0 })
+  $app.db().newQuery("SELECT 1 AS a").withOneHook((q, a, op) => { ops.push("before"); op(a); ops.push("after") }).one(row)
+  const date = new DateTime(), point = $app.findFirstRecordByFilter("jsrec", "title = 'beta'").get("point")
+  date.scan("2026-01-02 03:04:05.678Z")
+  point.scan('{"lon":12.5,"lat":-3}')
+  point.lat = 4.5
+  const seen = [], hook = $app.onModelValidate("js-rare")
+  const id = hook.bindFunc((x) => { seen.push("handler"); x.next() })
+  const fs = $app.newFilesystem(), events = []
+  let failed
+  try {
+    fs.upload("text", "js-rare/a.txt")
+    fs.onDelete().bindFunc((x) => { throw new BadRequestError("kept") })
+    failed = attempt(() => fs.delete("js-rare/a.txt"))
+    events.push(fs.exists("js-rare/a.txt"))
+  } finally { fs.close() }
+  const left = $app.newFilesystem()
+  try { left.deletePrefix("js-rare/") } finally { left.close() }
+  const length = hook.length()
+  hook.unbind(id)
+  return e.json(200, {
+    query: [ops, row.a], values: [date.string(), point.lon, point.lat], bad: attempt(() => date.unmarshalJSON(toBytes("{"))),
+    hook: [length, hook.length(), seen], files: [failed, events],
+  })
+})
+routerAdd("POST", "/js/api/xml", (e) => {
+  const data = new DynamicModel({ name: "", n: 0, ok: false })
+  e.bindBody(data)
+  return e.json(200, data)
+})
+$app.onServe().bindFunc((e) => {
+  const group = e.router.group("/js/onserve")
+  group.bindFunc((x) => { x.response.header().set("X-Group", "yes"); return x.next() })
+  group.get("/a/{id}", (x) => x.string(200, "group " + x.request.pathValue("id")))
+  e.router.post("/js/onserve-post", (x) => x.json(201, { made: true }))
+  e.next()
+})
 routerAdd("GET", "/js/gzip/{kind}", (e) => {
   if (e.request.pathValue("kind") === "raw") { e.response.write("<p>raw</p>"); return null }
   return e.json(200, { text: "x".repeat(100) })
@@ -1003,6 +1078,7 @@ routerAdd("POST", "/js/session", (e) => $apis.recordAuthResponse(e, e.auth, "", 
 onRecordAuthWithOAuth2Request((e) => {
   console.log("oauth2:", e.providerName, e.isNewRecord, e.record ? e.record.email() : "no record", e.oAuth2User.email,
     e.oAuth2User.username, e.collection.name, require(`${__hooks}/lib/describe.js`).stable(e.createData))
+  console.log("oauth2 client:", e.providerClient.displayName(), e.providerClient.scopes().join(","), e.providerClient.pkce(), JSON.stringify(e.oAuth2User.name))
   if (e.record && !e.isNewRecord && !e.record.verified()) {
     const linked = e.app.findAllExternalAuthsByRecord(e.record).some((x) => x && x.provider() === e.providerName)
     if (!linked) throw new BadRequestError("This email already has an account. Sign in with your password.")

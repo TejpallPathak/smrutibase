@@ -108,6 +108,7 @@ internal static class GoDate
             case GoInstant t: return t;
             case DateTime dt: return GoInstant.From(dt);
             case DateTimeOffset dto: return GoInstant.From(dto);
+            case GoTime time: return time.Instant;
             case string s:
                 if (s.Length == 0) return GoInstant.Zero;
                 return Parse(DefaultLayout, s, keepZone: true, out var t1) ? t1 : CastToTime(s);

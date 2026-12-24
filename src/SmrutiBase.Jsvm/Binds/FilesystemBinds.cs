@@ -357,8 +357,8 @@ internal static class FilesystemBinds
             }));
         }),
         new("newWriter", 2, (vm, s, a) => vm.ToJs(CoreBinds.WaitFor(Fs(s).NewWriterAsync(Arg(vm, a, 0), WriterOptions(vm, a, 1))))),
-        Later("System", "onDelete", 0),
-        Later("System", "onNewWriter", 0),
+        new("onDelete", 0, (vm, s, _) => vm.ToJs(HookBinds.HookRef.Of("onDelete", Fs(s).OnDelete()))),
+        new("onNewWriter", 0, (vm, s, _) => vm.ToJs(HookBinds.HookRef.Of("onNewWriter", Fs(s).OnNewWriter()))),
         new("serve", 4, (vm, s, a) =>
         {
             var res = JsVm.Arg(a, 0);
@@ -404,6 +404,48 @@ internal static class FilesystemBinds
         }),
     ]);
 
+    // the hooks' events; the file key may be changed, and the options are the ones the writer is made with
+    static readonly JsClass<FilesystemDeleteEvent> DeleteEventClass = new JsClass<FilesystemDeleteEvent>("DeleteEvent", CoreBinds.EventClass)
+        .Value("filesystem", e => e.Filesystem)
+        .Value("fileKey", e => e.FileKey, (e, v) => e.FileKey = GoCast.ToString(v));
+
+    static readonly JsClass<FilesystemNewWriterEvent> NewWriterEventClass = new JsClass<FilesystemNewWriterEvent>("NewWriterEvent", CoreBinds.EventClass)
+        .Value("filesystem", e => e.Filesystem)
+        .Value("fileKey", e => e.FileKey, (e, v) => e.FileKey = GoCast.ToString(v))
+        .Property("options", (vm, e) => vm.ToJs(e.Options), (vm, e, v) => e.Options = vm.GetHost(v) as BlobWriterOptions ?? WriterOptions(vm, [v], 0))
+        .Value("writer", e => e.Writer, (e, v) => e.Writer = v as BlobWriter);
+
+    // blob.WriterOptions
+    static readonly GoType WriterOptionsType = new("blob.WriterOptions",
+    [
+        new("bufferSize", (_, s) => JSValue.Int32(((BlobWriterOptions)s).BufferSize), (vm, s, v) => ((BlobWriterOptions)s).BufferSize = (int)SecurityBinds.GoInt64(vm, v)),
+        new("maxConcurrency", (_, s) => JSValue.Int32(((BlobWriterOptions)s).MaxConcurrency), (vm, s, v) => ((BlobWriterOptions)s).MaxConcurrency = (int)SecurityBinds.GoInt64(vm, v)),
+        Text("cacheControl", o => o.CacheControl, (o, v) => o.CacheControl = v),
+        Text("contentDisposition", o => o.ContentDisposition, (o, v) => o.ContentDisposition = v),
+        Text("contentEncoding", o => o.ContentEncoding, (o, v) => o.ContentEncoding = v),
+        Text("contentLanguage", o => o.ContentLanguage, (o, v) => o.ContentLanguage = v),
+        Text("contentType", o => o.ContentType, (o, v) => o.ContentType = v),
+        new("disableContentTypeDetection", (_, s) => JSValue.Bool(((BlobWriterOptions)s).DisableContentTypeDetection),
+            (vm, s, v) => ((BlobWriterOptions)s).DisableContentTypeDetection = vm.ToBoolean(v)),
+        new("contentMD5", (vm, s) => ByteArray(vm, ((BlobWriterOptions)s).ContentMD5 ?? []), (vm, s, v) =>
+        {
+            if (v.IsNullish) ((BlobWriterOptions)s).ContentMD5 = null;
+            else if (FieldBytes(vm, v) is { } b) ((BlobWriterOptions)s).ContentMD5 = b;
+        }),
+        new("metadata", (vm, s) => MailBinds.NewMapView(JsRuntime.Of(vm), ((BlobWriterOptions)s).Metadata ??= new(StringComparer.Ordinal)), (vm, s, v) =>
+        {
+            if (JsConvert.Export(vm, v) is Dictionary<string, object?> map)
+                ((BlobWriterOptions)s).Metadata = map.ToDictionary(p => p.Key, p => GoCast.ToString(p.Value), StringComparer.Ordinal);
+            else if (v.IsNullish) ((BlobWriterOptions)s).Metadata = null;
+            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]string");
+        }),
+    ], []);
+
+    static GoField Text(string name, Func<BlobWriterOptions, string> get, Action<BlobWriterOptions, string> set) =>
+        new(name, (vm, s) => vm.NewString(get((BlobWriterOptions)s)), (vm, s, v) => set((BlobWriterOptions)s, Str(vm, v)));
+
+    static readonly JsClass<BlobWriterOptions> WriterOptionsClass = Struct<BlobWriterOptions>(WriterOptionsType);
+
     internal static readonly JsClass<FileUpload> FileClass = Struct<FileUpload>(FileType);
     static readonly JsClass<BytesFileReader> BytesReaderClass = Struct<BytesFileReader>(BytesReaderType);
     static readonly JsClass<PathFileReader> PathReaderClass = Struct<PathFileReader>(PathReaderType);
@@ -427,6 +469,9 @@ internal static class FilesystemBinds
     public static void Init()
     {
         GC.KeepAlive(FileClass);
+        GC.KeepAlive(DeleteEventClass);
+        GC.KeepAlive(NewWriterEventClass);
+        GC.KeepAlive(WriterOptionsClass);
         GC.KeepAlive(BytesReaderClass);
         GC.KeepAlive(PathReaderClass);
         GC.KeepAlive(MultipartReaderClass);
@@ -777,8 +822,7 @@ internal static class FilesystemBinds
             case HttpBinds.ResponseView r:
                 return b =>
                 {
-                    RequestEvent.WriteStatus(r.Event.HttpContext, 200);
-                    CoreBinds.Wait(r.Event.Response.Body.WriteAsync(b).AsTask());
+                    CoreBinds.Wait(r.Event.WriteRaw(b));
                     return b.Length;
                 };
         }

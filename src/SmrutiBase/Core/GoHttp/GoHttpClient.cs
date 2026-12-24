@@ -618,6 +618,13 @@ internal static class GoHttpClient
     /// <summary>Request.write: the request line, Host, User-Agent, Content-Length, the header sorted by key, the extra header, the body.</summary>
     internal static byte[] WriteRequest(GoHttpRequest r, bool usingProxy, GoHeader? extra)
     {
+        var head = WriteRequestHead(r, usingProxy, extra, r.Body?.Length ?? 0);
+        return r.Body is null ? head : [.. head, .. r.Body];
+    }
+
+    /// <summary>Request.write up to the body, whose length is <paramref name="length"/> (-1: sent in chunks).</summary>
+    internal static byte[] WriteRequestHead(GoHttpRequest r, bool usingProxy, GoHeader? extra, long length)
+    {
         var host = r.Host.Length > 0 ? r.Host : r.Url.Host;
         host = PunycodeHostPort(host);
         if (!ValidHostHeader(host))
@@ -638,17 +645,20 @@ internal static class GoHttpClient
         var userAgent = DefaultUserAgent;
         if (r.Header.Has("User-Agent")) userAgent = r.Header.Get("User-Agent");
         if (userAgent.Length > 0) sb.Append("User-Agent: ").Append(CleanValue(userAgent)).Append("\r\n");
-        var length = r.Body?.Length ?? 0;
-        if (ShouldSendContentLength(method, length)) sb.Append("Content-Length: ").Append(length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+        if (length < 0) sb.Append("Transfer-Encoding: chunked\r\n");
+        else if (ShouldSendContentLength(method, length)) sb.Append("Content-Length: ").Append(length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
         WriteSubset(sb, r.Header, ReqWriteExclude);
         if (extra is not null) WriteSubset(sb, extra, null);
         sb.Append("\r\n");
-        var head = GoStr.Bytes(sb.ToString());
-        if (r.Body is null) return head;
-        var all = new byte[head.Length + r.Body.Length];
-        head.CopyTo(all, 0);
-        r.Body.CopyTo(all, head.Length);
-        return all;
+        return GoStr.Bytes(sb.ToString());
+    }
+
+    /// <summary>Header.WriteSubset's text.</summary>
+    internal static string HeaderLines(GoHeader h, HashSet<string>? exclude)
+    {
+        var sb = new StringBuilder();
+        WriteSubset(sb, h, exclude);
+        return sb.ToString();
     }
 
     static string CleanValue(string v) => GoStr.TrimString(v.Replace('\n', ' ').Replace('\r', ' '));

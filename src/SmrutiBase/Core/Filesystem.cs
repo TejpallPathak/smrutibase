@@ -314,6 +314,10 @@ internal sealed partial class Filesystem
             {
                 failed.Add(e);
             }
+            catch (Exception e) when (e is not (OperationCanceledException or GoPanicException))
+            {
+                failed.Add(new GoNetError(GoStr.FromText(e.Message))); // an OnDelete handler's error
+            }
         }
         // sort.SliceStable by the number of "/"-separated parts, deepest first (map order before it, so ties in any order).
         var sorted = dirs.Select((d, i) => (d, i)).OrderByDescending(x => x.d.Split('/').Length).ThenBy(x => x.i).Select(x => x.d);
@@ -321,7 +325,7 @@ internal sealed partial class Filesystem
         {
             if (d.Length == 0) continue;
             try { await DeleteAsync(d); }
-            catch (GoNetError) { /* the folders go only if empty; their errors are ignored */ }
+            catch (Exception e) when (e is not (OperationCanceledException or GoPanicException)) { /* the folders go only if empty; their errors are ignored */ }
         }
         return failed;
     }

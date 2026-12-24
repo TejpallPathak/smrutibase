@@ -98,9 +98,10 @@ public sealed class RecordAuthWithOAuth2RequestEvent : RequestEvent, IHookTagger
     private JsonObject? _createData;
     private bool _createDataRead;
 
-    internal RecordAuthWithOAuth2RequestEvent(RequestEvent request, Collection collection, string providerName, OAuth2User user, Rec? record, JsonElement createData)
+    internal RecordAuthWithOAuth2RequestEvent(RequestEvent request, Collection collection, string providerName, OAuth2User user, Rec? record, JsonElement createData, Provider provider)
         : base(request)
     {
+        ProviderClient = provider;
         Collection = collection;
         ProviderName = providerName;
         OAuth2User = user;
@@ -112,6 +113,9 @@ public sealed class RecordAuthWithOAuth2RequestEvent : RequestEvent, IHookTagger
     public Collection Collection { get; set; }
 
     public string ProviderName { get; set; }
+
+    /// <summary>The provider's client (PocketBase's ProviderClient), for scripts; the sign-in is done with it by now.</summary>
+    internal Provider? ProviderClient { get; set; }
 
     /// <summary>The user the provider returned.</summary>
     public OAuth2User OAuth2User { get; set; }
@@ -151,6 +155,8 @@ public sealed class OAuth2User
     public string Username { get => Inner.Username; set => Inner.Username = value ?? ""; }
     public string Email { get => Inner.Email; set => Inner.Email = value ?? ""; }
     public string AvatarUrl { get => Inner.AvatarUrl; set => Inner.AvatarUrl = value ?? ""; }
+    /// <summary>PocketBase's deprecated AvatarUrl field, which only its JSON fills in.</summary>
+    internal string LegacyAvatarUrl { get; set; } = "";
     public string AccessToken { get => Inner.AccessToken; set => Inner.AccessToken = value ?? ""; }
     public string RefreshToken { get => Inner.RefreshToken; set => Inner.RefreshToken = value ?? ""; }
     /// <summary>When the access token expires, as PocketBase writes it ("" when the provider gave no expiry).</summary>

@@ -17,7 +17,6 @@ public sealed partial class SmrutiApp
         rootCmd = source.rootCmd;
         migrationsDir = source.migrationsDir;
         MigrationsTemplateLang = source.MigrationsTemplateLang;
-        RootFlagValues = source.RootFlagValues;
         isDev = source.isDev;
         QueryTimeout = source.QueryTimeout;
         DataDir = source.DataDir;

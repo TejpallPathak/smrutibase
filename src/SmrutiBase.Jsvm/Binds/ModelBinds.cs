@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using SmrutiBase.Jsvm.QuickJs;
 using SmrutiBase.Jsvm.Runtime;
 
@@ -29,6 +30,12 @@ internal static class ModelBinds
         .Method("equal", 1, (c, t) => JSValue.Bool(Compare(t, Instant(c.Any(0))) == 0))
         .Method("time", 0, (c, t) => c.Return(GoTime.Utc(t)))
         .Method("value", 0, (c, t) => c.Vm.NewString(GoDate.Format(t)))
+        .Action("scan", 1, (c, _) => c.Vm.SetHost(c.This, GoDate.ParseDateTime(c.Any(0))))
+        .Action("unmarshalJSON", 1, (c, _) =>
+        {
+            using var doc = DecodeJson(SecurityBinds.Bytes(c.Vm, c.Args, 0), GoShape.String);
+            c.Vm.SetHost(c.This, GoDate.ParseDateTime(doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : ""));
+        })
         .MarshalJson(t => GoJsonWriter.TryMarshal(GoDate.Format(t)))
         .Json(t => GoJsonWriter.TryMarshal(GoDate.Format(t)))
         .Stringer(GoDate.Format);
@@ -38,17 +45,79 @@ internal static class ModelBinds
         .ArrayOf(j => Encoding.UTF8.GetBytes(j.Raw ?? "").Select(b => (object)(long)b))
         .Method("string", 0, (c, j) => c.Vm.NewString(j.ToString()))
         .Method("value", 0, (c, j) => c.Vm.NewString(j.ToString()))
+        .Action("scan", 1, (c, _) => SetRaw(c, c.Any(0) switch
+        {
+            null => "",
+            string s => s,
+            byte[] b => Encoding.UTF8.GetString(b),
+            GoJsonRaw r => r.Raw ?? "",
+            var v => GoJsonWriter.TryMarshal(v, null, null, out var error) ?? throw new GoError(error ?? "json: unsupported value"),
+        }))
+        .Action("unmarshalJSON", 1, (c, _) => SetRaw(c, Encoding.UTF8.GetString(SecurityBinds.Bytes(c.Vm, c.Args, 0))))
         .MarshalJson(j => j.ToString())
         .Stringer(j => j.ToString());
 
     internal static readonly JsClass<GeoPoint> GeoPointClass = new JsClass<GeoPoint>("GeoPoint")
-        .Value("lon", p => p.Lon)
-        .Value("lat", p => p.Lat)
+        .Replaced("lon", p => JSValue.Number(p.Lon), (vm, p, v) => p with { Lon = v.IsNullish ? 0 : vm.ToNumber(v) })
+        .Replaced("lat", p => JSValue.Number(p.Lat), (vm, p, v) => p with { Lat = v.IsNullish ? 0 : vm.ToNumber(v) })
+        .Action("scan", 1, (c, p) => c.Vm.SetHost(c.This, ScanPoint(c, p)))
         .Method("asMap", 0, (c, p) => c.Return(new Dictionary<string, object?> { ["lon"] = p.Lon, ["lat"] = p.Lat }))
         .Method("string", 0, (c, p) => c.Vm.NewString(p.ToString()))
         .Method("value", 0, (c, p) => c.Vm.NewString(p.ToString()))
         .Json(p => p.ToString())
         .Stringer(p => p.ToString());
+
+    /// <summary>Go's json.Unmarshal (v2) of <paramref name="data"/> into <paramref name="shape"/>: the document, or Go's error.</summary>
+    internal static JsonDocument DecodeJson(byte[] data, GoShape shape)
+    {
+        if (GoJsonText.FirstError(data, whole: true) is { } broken) throw new GoError(shape.FirstError(broken, exactNames: true));
+        var doc = global::SmrutiBase.Json.Parse(data);
+        if (shape.Check(doc.RootElement, exactNames: true) is not { } error) return doc;
+        doc.Dispose();
+        throw new GoError(error);
+    }
+
+    // JSONRaw's bytes replaced: the array shows the new ones
+    static void SetRaw(JsCall c, string raw)
+    {
+        c.Vm.ReplaceGoValue(c.This, new GoJsonRaw(raw));
+        JsRuntime.Of(c.Vm).FillArray(c.This, Encoding.UTF8.GetBytes(raw).Select(b => (object)(long)b));
+    }
+
+    static readonly GoShape PointShape = GoShape.Struct("types.GeoPoint", ("lon", GoShape.Float64), ("lat", GoShape.Float64));
+
+    // GeoPoint.Scan: null and "" leave the point as it is, JSON sets the members it has
+    static GeoPoint ScanPoint(JsCall c, GeoPoint point)
+    {
+        byte[] data;
+        switch (c.Any(0))
+        {
+            case null: return point;
+            case GeoPoint other: return other;
+            case string s: data = Encoding.UTF8.GetBytes(s); break;
+            case byte[] b: data = b; break;
+            case GoJsonRaw r: data = Encoding.UTF8.GetBytes(r.Raw ?? ""); break;
+            case var v:
+                data = Encoding.UTF8.GetBytes(GoJsonWriter.TryMarshal(v, null, null, out var error)
+                    ?? throw ScanError(c, "unable to marshalize value for scanning: " + error));
+                break;
+        }
+        if (data.Length == 0) return point;
+        try
+        {
+            using var doc = DecodeJson(data, PointShape);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return default; // null
+            double Read(string name, double old) => doc.RootElement.TryGetProperty(name, out var v) ? v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0 : old;
+            return new GeoPoint(Read("lon", point.Lon), Read("lat", point.Lat));
+        }
+        catch (GoError error)
+        {
+            throw ScanError(c, error.Message);
+        }
+    }
+
+    static GoError ScanError(JsCall c, string error) =>
+        new("[GeoPoint] unable to scan value " + CommandBinds.Sprintf("%v", c, 0) + ": " + error);
 
     // ---- core.Record ----------------------------------------------------------------------------------------------
 
@@ -282,7 +351,7 @@ internal static class ModelBinds
 
     static int Level(JsCall c) => (int)Math.Clamp(c.Int(1), int.MinValue, int.MaxValue);
 
-    /// <summary>The logger's slog.Handler, which a script has no use for.</summary>
+    /// <summary>The logger's slog.Handler (PocketBase's logger.BatchHandler).</summary>
     internal sealed class LogHandlerView(AppLogger logger)
     {
         public AppLogger Logger { get; } = logger;
@@ -290,7 +359,29 @@ internal static class ModelBinds
 
     static readonly JsClass<LogHandlerView> LogHandlerClass = new JsClass<LogHandlerView>("BatchHandler")
         .Method("enabled", 2, (c, h) => JSValue.Bool(h.Logger.Enabled(Level(c))))
-        .UnsupportedMethods("handle", "withAttrs", "withGroup", "writeAll", "setLevel")
+        // a slog.Record made from an object: message, level and time (its attributes aren't exported fields)
+        .Action("handle", 2, (c, h) =>
+        {
+            var record = c.Any(1) switch
+            {
+                Dictionary<string, object?> map => map,
+                null => [],
+                _ => throw SecurityBinds.Param(1, "could not convert " + SecurityBinds.GoString(c.Vm, c[1]) + " to slog.Record"),
+            };
+            h.Logger.HandleRecord((int)Math.Clamp(GoCast.ToInt64(record.GetValueOrDefault("level")), int.MinValue, int.MaxValue),
+                GoCast.ToString(record.GetValueOrDefault("message")), [], record.GetValueOrDefault("time") is GoTime t ? t.Instant.ToDateTime() : null);
+        })
+        .Method("withAttrs", 1, (c, h) =>
+        {
+            if (c.Any(0) is not List<object?> { Count: > 0 } list) return c.Vm.Dup(c.This);
+            // slog.Attr's Value has no exported fields, so goja can't make one from anything a script has
+            var (key, value) = list[0] is Dictionary<string, object?> attr ? ("struct", attr.GetValueOrDefault("value")) : ("", list[0]);
+            throw SecurityBinds.Param(0, "could not convert array element " + (key.Length > 0 ? "[object Object]" : GoCast.ToString(list[0])) + " to []slog.Attr at 0: could not convert " +
+                (key.Length > 0 ? "struct value " + GoCast.ToString(value) + " to slog.Value for field Value: could not convert " + GoCast.ToString(value) + " to slog.Value" : GoCast.ToString(value) + " to slog.Attr"));
+        })
+        .Method("withGroup", 1, (c, h) => c.String(0) is { Length: > 0 } name ? c.Return(new LogHandlerView(h.Logger.WithGroup(name))) : c.Vm.Dup(c.This))
+        .Action("setLevel", 1, (c, h) => h.Logger.Queue.MinLevel = c.Int(0))
+        .Action("writeAll", 1, (_, h) => h.Logger.Queue.WriteSoon())
         .Json(_ => "{}");
 
     /// <summary>Makes sure the classes above are registered.</summary>

@@ -176,6 +176,9 @@ internal sealed unsafe class JsVm : IDisposable
 
     // ---- Entering and leaving -----------------------------------------------------------------------------------
 
+    /// <summary>Whether the calling thread is inside a call of this VM.</summary>
+    public bool RunsHere => _depth > 0 && _owner == Environment.CurrentManagedThreadId;
+
     void Enter()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -201,6 +204,11 @@ internal sealed unsafe class JsVm : IDisposable
         _owner = 0;
         foreach (var (value, _) in _rethrown) Native.JS_FreeValue(_ctx, value);
         _rethrown.Clear();
+        if (_thrownObject.IsObject)
+        {
+            Native.JS_FreeValue(_ctx, _thrownObject);
+            _thrownObject = JSValue.Undefined;
+        }
         if (_held.Count == 0) return;
         foreach (var e in _held)
         {
@@ -487,6 +495,15 @@ internal sealed unsafe class JsVm : IDisposable
     /// <summary>The exception object the script itself threw last (<c>throw new BadRequestError(...)</c>), not one inside a GoError.</summary>
     internal Exception? ThrownValue { get; private set; }
 
+    // The object it was in, so that a host function throws the same one on; let go when the outermost call ends.
+    JSValue _thrownObject;
+
+    void HoldThrown(Exception? thrown, JSValue obj)
+    {
+        Native.JS_FreeValue(_ctx, _thrownObject);
+        (ThrownValue, _thrownObject) = (thrown, thrown is null ? JSValue.Undefined : Native.JS_DupValue(_ctx, obj));
+    }
+
     Exception TakeException()
     {
         var ex = Native.JS_GetException(_ctx);
@@ -495,8 +512,12 @@ internal sealed unsafe class JsVm : IDisposable
             if (Native.JS_IsUncatchableError(ex) != 0 && (_state->Interrupt != 0 || _state->TimedOut != 0)) return Interrupted();
             // A thrown host object that carries an exception (`throw new BadRequestError(...)`) is that exception, as
             // goja's exported value of the thrown object is.
-            if (GetHost(ex) is Exception thrown) return ThrownValue = thrown;
-            ThrownValue = null;
+            if (GetHost(ex) is Exception thrown)
+            {
+                HoldThrown(thrown, ex);
+                return thrown;
+            }
+            HoldThrown(null, JSValue.Undefined);
             // A JavaScript exception that passed through a host function (ThrowHost threw its value on) comes back as
             // the same exception object, so what it knew (a compile error) is kept.
             if (ex.IsObject)
@@ -595,7 +616,8 @@ internal sealed unsafe class JsVm : IDisposable
             if (exception is JsException foreign) return ThrowForeign(foreign);
             if (exception is Runtime.JsErrorException plain) return ThrowError(plain.Kind, plain.Message);
             // a host object the script threw passes through a host function as it is
-            if (exception is JsThrownException { InnerException: { } same }) return Native.JS_Throw(_ctx, ToJs(same));
+            if (exception is JsThrownException { InnerException: { } same })
+                return Native.JS_Throw(_ctx, ReferenceEquals(same, ThrownValue) && _thrownObject.IsObject ? Native.JS_DupValue(_ctx, _thrownObject) : ToJs(same));
             var err = Native.JS_NewError(_ctx);
             if (err.IsException) return err;
             if (Native.JS_SetPrototype(_ctx, err, GoErrorPrototype()) < 0)
@@ -948,6 +970,21 @@ internal sealed unsafe class JsVm : IDisposable
         finally
         {
             Free(v);
+        }
+    }
+
+    /// <summary>Makes an object marked with <see cref="SetGoValue"/> stand for another value from now on.</summary>
+    public void ReplaceGoValue(JSValue obj, object value)
+    {
+        var mark = Native.JS_GetProperty(_ctx, obj, _goValueAtom);
+        if (mark.IsException) ThrowPending();
+        try
+        {
+            SetHost(mark, value);
+        }
+        finally
+        {
+            Free(mark);
         }
     }
 
@@ -1686,7 +1723,7 @@ internal sealed unsafe class JsVm : IDisposable
             return new ReadOnlySpan<byte>(p, checked((int)size)).ToArray();
         }
         // a Proxy that stands for a .NET value (a Go slice or map the bindings show through one)
-        if (Native.JS_IsProxy(v) != 0 && ProxyGoValue(v) is { } viewed) return viewed;
+        if (Native.JS_IsProxy(v) != 0 && ProxyGoValue(v) is { } viewed) return viewed is Runtime.IGoValueView view ? view.GoValue : viewed;
         var isArray = Native.JS_IsArray(v) != 0;
         if (isArray && GetGoValue(v) is { } go) return go is GoByteSliceMark ? ByteSliceOf(v) : go;
         if (seen.TryGetValue(v.U, out var copied)) return copied;

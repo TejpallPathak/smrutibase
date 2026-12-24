@@ -46,13 +46,13 @@ public sealed class JsvmConfig
     /// </summary>
     public static JsvmConfig FromCommandLine(SmrutiApp app)
     {
-        var flags = app.RootFlagValues;
+        var flags = app.RootFlags;
         return new JsvmConfig
         {
-            HooksDir = flags.Get("hooksDir"),
+            HooksDir = flags.GetString("hooksDir"),
             HooksWatch = flags.GetBool("hooksWatch"),
             HooksPoolSize = (int)Math.Clamp(flags.GetInt("hooksPool"), int.MinValue, int.MaxValue),
-            MigrationsDir = flags.Get("migrationsDir"),
+            MigrationsDir = flags.GetString("migrationsDir"),
             Automigrate = flags.GetBool("automigrate"),
         };
     }
@@ -229,7 +229,7 @@ public sealed partial class JsvmPlugin
         });
         Executors = executors;
 
-        var loader = new JsRuntime(s_vmOptions);
+        var loader = new JsRuntime(s_vmOptions) { Shared = true };
         try
         {
             SharedBinds(loader);

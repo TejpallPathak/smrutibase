@@ -77,6 +77,100 @@ internal static class GoDuration
 {
     public const long Nanosecond = 1, Microsecond = 1000, Millisecond = 1_000_000, Second = 1_000_000_000, Minute = 60 * Second, Hour = 60 * Minute;
 
+    /// <summary>Go's time.ParseDuration ("1h15m30.5s", "-1.5h", "300ms"), with its error texts.</summary>
+    public static bool TryParse(string s, out long ns, out string? error)
+    {
+        ns = 0;
+        var orig = s;
+        ulong d = 0;
+        var neg = false;
+        var invalid = "time: invalid duration " + GoDate.Quote(orig);
+        error = invalid;
+        if (s.Length > 0 && s[0] is '-' or '+')
+        {
+            neg = s[0] == '-';
+            s = s[1..];
+        }
+        if (s == "0")
+        {
+            error = null;
+            return true;
+        }
+        if (s.Length == 0) return false;
+        const ulong Limit = 1UL << 63;
+        while (s.Length > 0)
+        {
+            if (s[0] != '.' && !char.IsAsciiDigit(s[0])) return false;
+            // the digits before the point
+            ulong v = 0;
+            var i = 0;
+            for (; i < s.Length && char.IsAsciiDigit(s[i]); i++)
+            {
+                if (v > Limit / 10) return false;
+                v = v * 10 + (ulong)(s[i] - '0');
+                if (v > Limit) return false;
+            }
+            var pre = i > 0;
+            s = s[i..];
+            // and after it: digits past what fits are dropped
+            ulong f = 0;
+            var scale = 1.0;
+            var post = false;
+            if (s.Length > 0 && s[0] == '.')
+            {
+                s = s[1..];
+                var overflow = false;
+                for (i = 0; i < s.Length && char.IsAsciiDigit(s[i]); i++)
+                {
+                    if (overflow) continue;
+                    if (f > (Limit - 1) / 10)
+                    {
+                        overflow = true;
+                        continue;
+                    }
+                    var y = f * 10 + (ulong)(s[i] - '0');
+                    if (y > Limit)
+                    {
+                        overflow = true;
+                        continue;
+                    }
+                    f = y;
+                    scale *= 10;
+                }
+                post = i > 0;
+                s = s[i..];
+            }
+            if (!pre && !post) return false;
+            for (i = 0; i < s.Length && s[i] != '.' && !char.IsAsciiDigit(s[i]);) i++;
+            if (i == 0)
+            {
+                error = "time: missing unit in duration " + GoDate.Quote(orig);
+                return false;
+            }
+            var u = s[..i];
+            s = s[i..];
+            var unit = (ulong)(u switch { "ns" => Nanosecond, "us" or "µs" or "μs" => Microsecond, "ms" => Millisecond, "s" => Second, "m" => Minute, "h" => Hour, _ => 0 });
+            if (unit == 0)
+            {
+                error = "time: unknown unit " + GoDate.Quote(u) + " in duration " + GoDate.Quote(orig);
+                return false;
+            }
+            if (v > Limit / unit) return false;
+            v *= unit;
+            if (f > 0)
+            {
+                v += (ulong)((double)f * ((double)unit / scale));
+                if (v > Limit) return false;
+            }
+            d += v;
+            if (d > Limit) return false;
+        }
+        if (!neg && d > Limit - 1) return false;
+        error = null;
+        ns = neg ? unchecked(-(long)d) : (long)d;
+        return true;
+    }
+
     /// <summary>Duration.String(): "72h3m0.5s", "1.5µs", "0s".</summary>
     public static string String(long d)
     {

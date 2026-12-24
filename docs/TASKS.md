@@ -10,8 +10,6 @@ What is built, what is open, and the technical decisions behind the code. Commen
 
 | # | Task | Notes |
 |---|---|---|
-| A4 | First public release, 0.1.0 | Every target of the matrix passed ([RESULTS §7.1](RESULTS.md)), and so did a complete [dry run of 2026-12-24](https://github.com/TejpallPathak/smrutibase/actions/runs/51486883764). What is left: tag `v0.1.0` on `main`, review the draft and publish it ([RELEASING.md](RELEASING.md)) |
-| B9 | Rare members of PocketBase's JavaScript API | 155 members of 27 types are missing, listed in `tools/types-unsupported.json`: cobra's completion and output internals, a hook's `trigger`, `e.router`'s methods, a filesystem's `onDelete` and `onNewWriter`, a field's `intercept`, the query builders' build and row hooks, `rows.columnTypes`, `multipartReader`, `providerClient`. Also `e.bindBody` of XML and a mailer's `onSend` |
 | B28 | `Object.keys` and `for...in` of host objects in JS hooks | goja shows a Go value's exported fields and methods as its own enumerable keys (69 for a record, 194 for `$app`). SmrutiBase's bound classes keep their members on the prototype, so `Object.keys` gives none, and a script that spreads a host object (`{...e.record}`) sees nothing. Probe the key lists and their order first, then give `JsClass` own enumerable keys |
 | B31 | `===` between two objects for the same Go value in JS hooks | goja compares the Go values two wrapper objects hold, so `info.mode() === info.mode()` is true. QuickJS-ng compares the objects, and SmrutiBase makes a new one each time, so it is false. A fix needs one object per Go value and VM, or a hook in the engine's strict equality; measure its cost first |
 | E1 | Admin UI: what PocketBase's still has and ours lacks | API preview docs, the relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions |
@@ -48,7 +46,7 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | A1 | Linux ARM64 as one file | Built in AlmaLinux 8 arm64 with SQLite and QuickJS-ng linked in; needs glibc 2.28. Tested on 12 arm64 images (RESULTS §7.2) |
 | A2 | Windows as one file (D1) | `tools/build-sqlite.mjs` builds SQLite 3.53.x with MSVC, for x64 and ARM64; the server project links it by default |
 | A3 | The oldest ARM CPUs | ARMv8.0 on Linux (Raspberry Pi 3 and 4 class). The matrix runs the smoke test and a JS route on an emulated Cortex-A53 (RESULTS §7.3) |
-| A4 | The release workflow | A tag builds and checks the 6 platforms, the NuGet package and the sample, and makes a draft release with checksums. A manual run is a dry run |
+| A4 | The release workflow, and the first public release | A tag builds and checks the 6 platforms, the NuGet package and the sample, and makes a draft release with checksums. A manual run is a dry run. [Version 0.1.0](https://github.com/TejpallPathak/smrutibase/releases/tag/v0.1.0) came out on 2026-12-24 |
 
 ## Done: PocketBase features (B)
 
@@ -105,6 +103,7 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | Phase 2, step 3 | The core of the JS API (`$app`, records, collections, the request) and JS migrations | `Binds/`, `tests/migrations` |
 | Phase 2, step 4 | The rest of the JS API, in parts: 1 `$security`, 2 `$app.db()` and `$dbx`, 3 `$mails`, 4 `$http`, 5 `$filesystem`, 6 `$os`, `$filepath` and `$os.cmd`, 7 `$template`, 8 the forms, 9 the request helpers, 10 the rest of `$app`, 11 `Buffer`, `Command` and hooks bound on `$app` | `Binds/`, the `*-js-probe.mjs` files |
 | Phase 2, step 5 | `types.d.ts`, `--automigrate`, `migrate collections` | `MigrationTemplates.cs`, `tests/migrations` |
+| Phase 2, step 6 (2026-12-24) | The rare members: the whole of cobra's `Command` and pflag's flag sets, hooks on queries and their log functions, column types, a hook's `trigger`, `e.router` in `onServe`, `onDelete` and `onNewWriter` of a file system, a mail client's `onSend`, a field's `intercept`, XML bodies, `multipartReader`, `scan` and `unmarshalJSON`, `e.providerClient`; and lists, store objects and errors that behave as Go's do when a script changes or catches them | `rare-js-probe.mjs` (708 lines, identical), `ScriptCalls.cs`, `FlagBinds.cs`, `DbxHookBinds.cs`, `XmlBinds.cs`, `OAuth2Binds.cs`, `LiveViews.cs`. Still not supported, each with a clear error: IP and text flags, a provider's `client()`, a response's `hijack()`, a router's `buildMux()`, transactions and log functions on `$app.db().unwrap()` (`tools/types-unsupported.json`), and `trigger()` of a request event a script made |
 
 ## Done: performance (C)
 
@@ -120,3 +119,4 @@ The numbers and methods are in [RESULTS §3](RESULTS.md).
 | C6 | File downloads slower than PocketBase | The stored type is remembered while the file keeps its time and size: 1.5x faster than before, faster than PocketBase (§3.8) |
 | C7 | Updates of one record at the same time lost changes | Exact now, and nothing measurable slower (D25, `concurrent-updates-probe.mjs`, §3.10) |
 | C8 | The full comparison with PocketBase on a quiet machine | 2026-12-23 (§3) |
+| C9 | JavaScript VMs made for calls that found the pool busy were never freed (also in 0.1.0) | Freed when the call ends; the server's memory levels off (`vm-memory-probe.mjs`, §3.11). Found on 2026-12-24 |

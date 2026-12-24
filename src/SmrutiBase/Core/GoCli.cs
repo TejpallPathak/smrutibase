@@ -1,201 +1,635 @@
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace SmrutiBase;
 
-/// <summary>cobra's error for an unknown command ("unknown command \"x\" for \"smrutibase\"", with its suggestions).</summary>
-internal sealed class GoCommandException(string message) : Exception(message);
+/// <summary>
+/// An error of the command line with Go's text ("unknown command \"x\" for \"smrutibase\""). <paramref name="cause"/> is
+/// what a script threw, for the script that ran the command.
+/// </summary>
+internal sealed class GoCommandException(string message, Exception? cause = null) : Exception(message, cause);
 
 /// <summary>
 /// A panic in a command's action (a script's <c>run</c> that throws): PocketBase's SafeWrap prints it and the program
 /// ends with exit code 1, without the usage text.
 /// </summary>
-internal sealed class GoCommandPanicException(string message) : Exception(message);
+internal sealed class GoCommandPanicException(string message, Exception? cause = null) : Exception(message, cause);
+
+/// <summary>A command's action or hook: the command that runs and its arguments (cobra's Run, PreRun, Args, ...).</summary>
+internal delegate Task GoCommandFunc(GoCommand command, IReadOnlyList<string> args);
+
+/// <summary>Completes an argument or a flag's value (cobra's CompletionFunc): the choices and the shell directive.</summary>
+internal delegate (List<string> Completions, long Directive) GoCompletionFunc(GoCommand command, IReadOnlyList<string> args, string toComplete);
+
+/// <summary>cobra's Group: a heading for some of a command's subcommands in its help text.</summary>
+internal sealed class GoCommandGroup
+{
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+}
+
+/// <summary>cobra's CompletionOptions: what the "completion" command offers.</summary>
+internal sealed class GoCompletionOptions
+{
+    public bool DisableDefaultCmd { get; set; }
+    public bool DisableNoDescFlag { get; set; }
+    public bool DisableDescriptions { get; set; }
+    public bool HiddenDefaultCmd { get; set; }
+    public long? DefaultShellCompDirective { get; set; }
+}
+
+/// <summary>A usage, help or version template (cobra's tmplFunc): its text and what writes it for a command.</summary>
+internal sealed record GoCommandTemplate(string Text, Action<GoWriter, GoCommand> Write);
 
 /// <summary>
-/// A port of the parts of spf13/cobra v1.10.2 that PocketBase's command line uses: the command tree, <c>Find</c> (the
-/// command named by the first arguments that aren't flags or flag values, with "Did you mean this?" suggestions for an
-/// unknown one), <c>execute</c> (the help and version flags, the parse, then help, version or the command's action), the
-/// default help and usage texts, and the hidden <c>__complete</c> command that shell completion scripts call
-/// (<c>completions.go</c>). Only the root command ignores unknown flags (PocketBase sets FParseErrWhitelist there);
-/// persistent flags reach every command below the one that has them.
+/// A port of spf13/cobra v1.10.2's Command, the version PocketBase 0.43 is built with: the command tree with its
+/// groups, the flag sets of a command (its own, the persistent ones, the inherited ones), <c>Find</c> and
+/// <c>Traverse</c>, suggestions for an unknown command, <c>Execute</c> with the hooks around the action, the help, usage
+/// and version texts and their templates, and the writers. Shell completion is in GoCliCompletion.cs.
+/// <para>PocketBase's root command ignores unknown flags, prints no errors itself (its error writer drops everything)
+/// and has a hidden help command without a name.</para>
+/// Go's errors are thrown (<see cref="GoCommandException"/>, <see cref="GoFlagException"/>), its panics too
+/// (<see cref="GoPanicException"/>).
 /// </summary>
-internal sealed class GoCommand
+internal sealed partial class GoCommand
 {
+    // ---- cobra's fields ----
+
     /// <summary>The usage line: the name, then what follows it ("serve [domain(s)]").</summary>
-    public required string Use { get; set; }
+    public string Use { get; set; } = "";
+    /// <summary>Other names the command is found by.</summary>
+    public List<string> Aliases { get; set; } = [];
+    /// <summary>Words the command is suggested for.</summary>
+    public List<string> SuggestFor { get; set; } = [];
     public string Short { get; set; } = "";
+    public string GroupId { get; set; } = "";
     public string Long { get; set; } = "";
     public string Example { get; set; } = "";
-    /// <summary>Set on the root command only: adds the -v/--version flag.</summary>
-    public string Version { get; set; } = "";
-    public bool SilenceUsage { get; set; }
-    public bool IgnoreUnknownFlags { get; set; }
-    /// <summary>Other names the command is found by (cobra's Aliases).</summary>
-    public string[] Aliases { get; set; } = [];
-    /// <summary>Left out of help texts, suggestions and completions (cobra's Hidden).</summary>
-    public bool Hidden { get; set; }
-    /// <summary>The arguments go to <see cref="Run"/> as given, flags included (cobra's DisableFlagParsing).</summary>
-    public bool DisableFlagParsing { get; set; }
-    /// <summary>The usage line gets no " [flags]" (cobra's DisableFlagsInUseLine).</summary>
-    public bool DisableFlagsInUseLine { get; set; }
-    /// <summary>The fewest arguments the command takes (cobra's MinimumNArgs); 0 for any number.</summary>
-    public int MinimumArgs { get; set; }
-    /// <summary>The words shell completion offers for the first argument (cobra's ValidArgs).</summary>
-    public string[] ValidArgs { get; set; } = [];
-    /// <summary>
-    /// The command's help command (cobra's helpCommand, set on the root): PocketBase sets a hidden one without a name,
-    /// so "help" is an unknown command, and only shell completion lists it (as an empty word).
-    /// </summary>
-    public GoCommand? HelpCommand { get; set; }
-    /// <summary>The name or alias the command was found by (cobra's CalledAs).</summary>
-    public string CalledAs { get; private set; } = "";
-    /// <summary>The command's action (cobra's RunE) with its parsed flags and the arguments that aren't flags; null for a
-    /// command that only groups others (its help is printed instead).</summary>
-    public Func<GoFlagSet, IReadOnlyList<string>, Task>? Run { get; set; }
-
-    /// <summary>Set for a command that shouldn't be used any more (cobra's Deprecated): the text printed before it runs.</summary>
+    /// <summary>The words shell completion offers for the first argument.</summary>
+    public List<string> ValidArgs { get; set; } = [];
+    public GoCompletionFunc? ValidArgsFunction { get; set; }
+    /// <summary>Checks the arguments before anything runs, by throwing; null for any arguments.</summary>
+    public GoCommandFunc? CheckArgs { get; set; }
+    public List<string> ArgAliases { get; set; } = [];
+    public string BashCompletionFunction { get; set; } = "";
+    /// <summary>For a command that shouldn't be used any more: the text printed before it runs.</summary>
     public string Deprecated { get; set; } = "";
+    public Dictionary<string, string> Annotations { get; set; } = new(StringComparer.Ordinal);
+    /// <summary>Adds the -v/--version flag.</summary>
+    public string Version { get; set; } = "";
 
-    /// <summary>cobra's Args: checks the arguments before anything runs, by throwing.</summary>
-    public Func<GoCommand, IReadOnlyList<string>, Task>? CheckArgs { get; set; }
+    // The hooks around the action. Those ending in E are the ones whose Go function returns an error; where both are
+    // set, only that one runs. The persistent ones also run for the commands below, only the nearest of them.
+    public GoCommandFunc? PersistentPreRun { get; set; }
+    public GoCommandFunc? PersistentPreRunE { get; set; }
+    public GoCommandFunc? PreRun { get; set; }
+    public GoCommandFunc? PreRunE { get; set; }
+    /// <summary>The action; without one (nor <see cref="RunE"/>) the command only groups others and prints its help.</summary>
+    public GoCommandFunc? Run { get; set; }
+    public GoCommandFunc? RunE { get; set; }
+    public GoCommandFunc? PostRun { get; set; }
+    public GoCommandFunc? PostRunE { get; set; }
+    public GoCommandFunc? PersistentPostRun { get; set; }
+    public GoCommandFunc? PersistentPostRunE { get; set; }
 
-    // cobra's hooks around the action, each with the command that runs. The persistent ones also run for the commands
-    // below; only the nearest one is run.
-    public Func<GoCommand, IReadOnlyList<string>, Task>? PersistentPreRun { get; set; }
-    public Func<GoCommand, IReadOnlyList<string>, Task>? PreRun { get; set; }
-    public Func<GoCommand, IReadOnlyList<string>, Task>? PostRun { get; set; }
-    public Func<GoCommand, IReadOnlyList<string>, Task>? PersistentPostRun { get; set; }
+    public GoFlagAllowlist FlagErrors { get; set; } = new();
+    public GoCompletionOptions CompletionOptions { get; set; } = new();
+    /// <summary>Parses the flags of every parent on the way to the command.</summary>
+    public bool TraverseChildren { get; set; }
+    /// <summary>Left out of help texts, suggestions and completions.</summary>
+    public bool Hidden { get; set; }
+    public bool SilenceErrors { get; set; }
+    public bool SilenceUsage { get; set; }
+    /// <summary>The arguments go to the action as given, flags included.</summary>
+    public bool DisableFlagParsing { get; set; }
+    public bool DisableAutoGenTag { get; set; }
+    /// <summary>The usage line gets no " [flags]".</summary>
+    public bool DisableFlagsInUseLine { get; set; }
+    public bool DisableSuggestions { get; set; }
+    /// <summary>The largest Levenshtein distance of a suggestion; 2 when not set.</summary>
+    public long SuggestionsMinimumDistance { get; set; }
 
-    /// <summary>The flags with the values of the run (cobra's c.Flags() once parsed); null before.</summary>
-    public GoFlagSet? Parsed { get; private set; }
+    // ---- state ----
 
-    /// <summary>What a script set on the command that has no counterpart here, read back as given.</summary>
-    public Dictionary<string, object?> Extra { get; } = new(StringComparer.Ordinal);
+    private readonly List<GoCommandGroup> _groups = [];
+    private List<string>? _args;
+    private GoTextBuffer _flagErrors = new();
+    private GoFlagSet? _flags, _persistent, _local, _inherited, _parents;
+    private Func<GoFlagSet, string, string>? _normalize;
+    private GoCommandTemplate? _usageTemplate, _helpTemplate, _versionTemplate;
+    private GoCommand? _helpCommand;
+    private string _helpCommandGroupId = "", _completionCommandGroupId = "", _errPrefix = "";
+    private List<GoCommand> _commands = [];
+    private bool _sorted;
+    private string _calledAs = "";
+    private bool _called;
+    private int _maxUse, _maxPath, _maxName;
+
+    /// <summary>What the command's functions read as their context (cobra's Context).</summary>
+    public GoContext? Context { get; set; }
+
+    public void SetArgs(List<string>? args) => _args = args;
+
+    // ---- writers ----
+
+    public GoWriter? Out { get; set; }
+    public GoWriter? Err { get; set; }
+    /// <summary>The reader a script set (cobra's inReader), which nothing here reads.</summary>
+    public object? In { get; set; }
+
+    private GoWriter Writer(Func<GoCommand, GoWriter?> own, GoWriter otherwise)
+    {
+        for (var c = this; c is not null; c = c.Parent)
+            if (own(c) is { } writer) return writer;
+        return otherwise;
+    }
+
+    public GoWriter OutOrStdout => Writer(c => c.Out, GoWriter.Stdout);
+    public GoWriter OutOrStderr => Writer(c => c.Out, GoWriter.Stderr);
+    public GoWriter ErrOrStderr => Writer(c => c.Err, GoWriter.Stderr);
+    public object? InOrStdin => Nearest(c => c.In);
+
+    // The nearest command, from this one up, that has something set.
+    private T? Nearest<T>(Func<GoCommand, T?> own) where T : class
+    {
+        for (var c = this; c is not null; c = c.Parent)
+            if (own(c) is { } found) return found;
+        return null;
+    }
+
+    /// <summary>cobra's Print and Printf: to the output, or stderr when none is set.</summary>
+    public void Print(string text) => OutOrStderr.Write(text);
+
+    public void PrintErr(string text) => ErrOrStderr.Write(text);
+
+    // ---- help, usage and version ----
+
+    /// <summary>Writes the usage text in place of the templates (cobra's SetUsageFunc); throws to fail.</summary>
+    public Action<GoCommand>? OwnUsageFunc { get; set; }
+    public Action<GoCommand, IReadOnlyList<string>>? OwnHelpFunc { get; set; }
+    /// <summary>Changes the error of a flag that can't be parsed: returns the error to use, null for none.</summary>
+    public Func<GoCommand, Exception, Exception?>? OwnFlagErrorFunc { get; set; }
+
+    public void SetUsageTemplate(GoCommandTemplate? template) => _usageTemplate = template;
+    public void SetHelpTemplate(GoCommandTemplate? template) => _helpTemplate = template;
+    public void SetVersionTemplate(GoCommandTemplate? template) => _versionTemplate = template;
+
+    public string UsageTemplate => Nearest(c => c._usageTemplate)?.Text ?? DefaultUsageTemplate;
+    public string HelpTemplate => Nearest(c => c._helpTemplate)?.Text ?? DefaultHelpTemplate;
+    public string VersionTemplate => Nearest(c => c._versionTemplate)?.Text ?? DefaultVersionTemplate;
+
+    public string ErrPrefix
+    {
+        get => Nearest(c => c._errPrefix.Length > 0 ? c._errPrefix : null) ?? "Error:";
+        set => _errPrefix = value;
+    }
+
+    /// <summary>cobra's UsageFunc: a script's, or the usage template (an error of it is printed and thrown).</summary>
+    public Action<GoCommand> UsageFunc => Nearest(c => c.OwnUsageFunc) ?? DefaultUsageFunc;
+
+    public Action<GoCommand, IReadOnlyList<string>> HelpFunc => Nearest(c => c.OwnHelpFunc) ?? DefaultHelpFunc;
+
+    public Func<GoCommand, Exception, Exception?> FlagErrorFunc => Nearest(c => c.OwnFlagErrorFunc) ?? DefaultFlagErrorFunc;
+
+    public static readonly Func<GoCommand, Exception, Exception?> DefaultFlagErrorFunc = (_, e) => e;
+
+    public static readonly Action<GoCommand> DefaultUsageFunc = c =>
+    {
+        c.MergePersistentFlags();
+        c.WriteTemplate(c.Nearest(x => x._usageTemplate)?.Write ?? DefaultUsage, c.OutOrStderr, c.PrintErr);
+    };
+
+    public static readonly Action<GoCommand, IReadOnlyList<string>> DefaultHelpFunc = (c, _) =>
+    {
+        c.MergePersistentFlags();
+        try
+        {
+            c.WriteTemplate(c.Nearest(x => x._helpTemplate)?.Write ?? DefaultHelp, c.OutOrStdout, c.PrintErr);
+        }
+        catch (GoCommandException) { } // printed
+    };
+
+    private void WriteTemplate(Action<GoWriter, GoCommand> write, GoWriter to, Action<string> printError)
+    {
+        try
+        {
+            write(to, this);
+        }
+        catch (GoCommandException e)
+        {
+            printError(e.Message + "\n");
+            throw;
+        }
+    }
+
+    /// <summary>Prints the usage (cobra's Usage).</summary>
+    public void Usage() => UsageFunc(this);
+
+    /// <summary>Prints the help (cobra's Help).</summary>
+    public void Help() => HelpFunc(this, []);
+
+    /// <summary>
+    /// The usage as text. A template that fails would end the program in cobra (its CheckErr calls os.Exit); here it is a
+    /// panic, so a script can't stop a running server by it.
+    /// </summary>
+    public string UsageString()
+    {
+        var (o, e) = (Out, Err);
+        var text = new GoTextBuffer();
+        (Out, Err) = (text, text);
+        try
+        {
+            CheckErr(Usage);
+        }
+        finally
+        {
+            (Out, Err) = (o, e);
+        }
+        return text.ToString();
+    }
+
+    private static void CheckErr(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (GoCommandException e)
+        {
+            throw new GoPanicException(e.Message);
+        }
+    }
+
+    private static void DefaultUsage(GoWriter w, GoCommand c)
+    {
+        var sb = new StringBuilder("Usage:");
+        if (c.Runnable) sb.Append("\n  ").Append(c.UseLine);
+        if (c.HasAvailableSubCommands) sb.Append("\n  ").Append(c.CommandPath).Append(" [command]");
+        if (c.Aliases.Count > 0) sb.Append("\n\nAliases:\n  ").Append(c.NameAndAliases);
+        if (c.HasExample) sb.Append("\n\nExamples:\n").Append(c.Example);
+        if (c.HasAvailableSubCommands)
+        {
+            void Section(string title, Func<GoCommand, bool> which)
+            {
+                sb.Append("\n\n").Append(title);
+                foreach (var sub in c.Commands)
+                    if (which(sub) && (sub.IsAvailableCommand || sub.Name == HelpCommandName))
+                        sb.Append("\n  ").Append(Rpad(sub.Name, sub.NamePadding)).Append(' ').Append(sub.Short);
+            }
+            if (c._groups.Count == 0) Section("Available Commands:", _ => true);
+            else
+            {
+                foreach (var group in c._groups) Section(group.Title, sub => sub.GroupId == group.Id);
+                if (!c.AllChildCommandsHaveGroup) Section("Additional Commands:", sub => sub.GroupId.Length == 0);
+            }
+        }
+        if (c.HasAvailableLocalFlags) sb.Append("\n\nFlags:\n").Append(TrimRightSpace(c.LocalFlags().FlagUsages()));
+        if (c.HasAvailableInheritedFlags) sb.Append("\n\nGlobal Flags:\n").Append(TrimRightSpace(c.InheritedFlags().FlagUsages()));
+        if (c.HasHelpSubCommands)
+        {
+            sb.Append("\n\nAdditional help topics:");
+            foreach (var sub in c.Commands)
+                if (sub.IsAdditionalHelpTopicCommand) sb.Append("\n  ").Append(Rpad(sub.CommandPath, sub.CommandPathPadding)).Append(' ').Append(sub.Short);
+        }
+        if (c.HasAvailableSubCommands) sb.Append("\n\nUse \"").Append(c.CommandPath).Append(" [command] --help\" for more information about a command.");
+        w.Write(sb.Append('\n').ToString());
+    }
+
+    private static void DefaultHelp(GoWriter w, GoCommand c)
+    {
+        var usage = TrimRightSpace(c.Long.Length > 0 ? c.Long : c.Short);
+        if (usage.Length > 0) w.Write(usage + "\n\n");
+        if (c.Runnable || c.HasSubCommands) w.Write(c.UsageString());
+    }
+
+    private static void DefaultVersion(GoWriter w, GoCommand c) => w.Write($"{c.DisplayName} version {c.Version}\n");
+
+    // cobra's template functions, which its default texts use too
+
+    /// <summary>strings.TrimRightFunc(s, unicode.IsSpace).</summary>
+    internal static string TrimRightSpace(string s) => s.TrimEnd(Spaces);
+
+    /// <summary>strings.TrimSpace.</summary>
+    internal static string TrimSpace(string s) => s.Trim(Spaces);
+
+    // unicode.IsSpace
+    private static readonly char[] Spaces = "\t\n\v\f\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000".ToCharArray();
+
+    /// <summary>fmt's "%-Ns", which counts code points.</summary>
+    internal static string Rpad(string s, long padding)
+    {
+        var width = 0;
+        foreach (var _ in s.EnumerateRunes()) width++;
+        return padding > width ? s + new string(' ', (int)Math.Min(padding, 1_000_000) - width) : s;
+    }
+
+    private const string DefaultUsageTemplate = """
+        Usage:{{if .Runnable}}
+          {{.UseLine}}{{end}}{{if .HasAvailableSubCommands}}
+          {{.CommandPath}} [command]{{end}}{{if gt (len .Aliases) 0}}
+
+        Aliases:
+          {{.NameAndAliases}}{{end}}{{if .HasExample}}
+
+        Examples:
+        {{.Example}}{{end}}{{if .HasAvailableSubCommands}}{{$cmds := .Commands}}{{if eq (len .Groups) 0}}
+
+        Available Commands:{{range $cmds}}{{if (or .IsAvailableCommand (eq .Name "help"))}}
+          {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{else}}{{range $group := .Groups}}
+
+        {{.Title}}{{range $cmds}}{{if (and (eq .GroupID $group.ID) (or .IsAvailableCommand (eq .Name "help")))}}
+          {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{if not .AllChildCommandsHaveGroup}}
+
+        Additional Commands:{{range $cmds}}{{if (and (eq .GroupID "") (or .IsAvailableCommand (eq .Name "help")))}}
+          {{rpad .Name .NamePadding }} {{.Short}}{{end}}{{end}}{{end}}{{end}}{{end}}{{if .HasAvailableLocalFlags}}
+
+        Flags:
+        {{.LocalFlags.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasAvailableInheritedFlags}}
+
+        Global Flags:
+        {{.InheritedFlags.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasHelpSubCommands}}
+
+        Additional help topics:{{range .Commands}}{{if .IsAdditionalHelpTopicCommand}}
+          {{rpad .CommandPath .CommandPathPadding}} {{.Short}}{{end}}{{end}}{{end}}{{if .HasAvailableSubCommands}}
+
+        Use "{{.CommandPath}} [command] --help" for more information about a command.{{end}}
+
+        """;
+
+    private const string DefaultHelpTemplate = """
+        {{with (or .Long .Short)}}{{. | trimTrailingWhitespaces}}
+
+        {{end}}{{if or .Runnable .HasSubCommands}}{{.UsageString}}{{end}}
+        """;
+
+    private const string DefaultVersionTemplate = """
+        {{with .DisplayName}}{{printf "%s " .}}{{end}}{{printf "version %s" .Version}}
+
+        """;
+
+    // ---- the tree ----
 
     public GoCommand? Parent { get; private set; }
-    public List<GoCommand> Commands { get; } = [];
-    public List<GoFlagSet.Flag> PersistentFlags { get; } = [];
-    private readonly List<GoFlagSet.Flag> _localFlags = [];
 
-    /// <summary>The command's own flags (cobra's Flags(), without its parents' persistent ones).</summary>
-    public List<GoFlagSet.Flag> OwnFlags => _localFlags;
-    private int _commandsMaxNameLen;
-
-    public bool Runnable => Run is not null;
-
-    public string Name => Use.IndexOf(' ') is var i and >= 0 ? Use[..i] : Use;
-
-    public string CommandPath => Parent is null ? Name : Parent.CommandPath + " " + Name;
+    public bool HasParent => Parent is not null;
 
     public GoCommand Root => Parent?.Root ?? this;
 
-    public GoCommand Add(params GoCommand[] commands)
+    /// <summary>The subcommands, sorted by name (cobra's Commands).</summary>
+    public List<GoCommand> Commands
     {
-        foreach (var c in commands)
+        get
         {
-            c.Parent = this;
-            Commands.Add(c);
-            _commandsMaxNameLen = Math.Max(_commandsMaxNameLen, c.Name.Length);
+            if (!_sorted)
+            {
+                _commands = [.. _commands.OrderBy(c => c.Name, StringComparer.Ordinal)];
+                _sorted = true;
+            }
+            return _commands;
+        }
+    }
+
+    public GoCommand Add(params ReadOnlySpan<GoCommand> commands)
+    {
+        foreach (var x in commands)
+        {
+            if (x == this) throw new GoPanicException("Command can't be a child of itself");
+            x.Parent = this;
+            Measure(x);
+            if (_normalize is not null) x.SetGlobalNormalizationFunc(_normalize);
+            _commands.Add(x);
+            _sorted = false;
         }
         return this;
     }
 
-    public void Remove(GoCommand c)
+    public void Remove(params ReadOnlySpan<GoCommand> commands)
     {
-        Commands.Remove(c);
-        c.Parent = null;
-        _commandsMaxNameLen = Commands.Count == 0 ? 0 : Commands.Max(x => x.Name.Length);
+        var kept = new List<GoCommand>();
+        foreach (var c in _commands)
+        {
+            if (commands.Contains(c)) c.Parent = null;
+            else kept.Add(c);
+        }
+        _commands = kept;
+        (_maxUse, _maxPath, _maxName) = (0, 0, 0);
+        foreach (var c in _commands) Measure(c);
     }
 
-    // cobra's findNext: the subcommand with this name or alias (case-sensitive), which remembers how it was called.
-    private GoCommand? FindNext(string next)
+    private void Measure(GoCommand c)
     {
-        foreach (var c in Commands)
-            if (c.Name == next || c.Aliases.Contains(next))
-            {
-                c.CalledAs = next;
-                return c;
-            }
-        return null;
+        _maxUse = Math.Max(_maxUse, Encoding.UTF8.GetByteCount(c.Use));
+        _maxPath = Math.Max(_maxPath, Encoding.UTF8.GetByteCount(c.CommandPath));
+        _maxName = Math.Max(_maxName, Encoding.UTF8.GetByteCount(c.Name));
     }
 
-    // The persistent flags of every parent, the nearest first (cobra's parentsPflags).
-    private IEnumerable<GoFlagSet.Flag> ParentsFlags()
+    public void ResetCommands() => (Parent, _commands, _helpCommand, _parents) = (null, [], null, null);
+
+    /// <summary>Calls <paramref name="fn"/> with each parent, the nearest first.</summary>
+    public void VisitParents(Action<GoCommand> fn)
     {
-        for (var p = Parent; p is not null; p = p.Parent)
-            foreach (var f in p.PersistentFlags) yield return f;
+        for (var p = Parent; p is not null; p = p.Parent) fn(p);
     }
 
-    /// <summary>cobra's c.Flags() after mergePersistentFlags: the command's own flags, then its parents' persistent ones.</summary>
-    public GoFlagSet Flags()
+    public IReadOnlyList<GoCommandGroup> Groups => _groups;
+
+    public void AddGroup(params ReadOnlySpan<GoCommandGroup> groups) => _groups.AddRange(groups);
+
+    public bool ContainsGroup(string id) => _groups.Exists(g => g.Id == id);
+
+    public bool AllChildCommandsHaveGroup => _commands.TrueForAll(c => !((c.IsAvailableCommand || c == _helpCommand) && c.GroupId.Length == 0));
+
+    public void SetHelpCommand(GoCommand? command) => _helpCommand = command;
+
+    public void SetHelpCommandGroupId(string id)
     {
-        var set = new GoFlagSet { IgnoreUnknown = IgnoreUnknownFlags };
-        foreach (var f in _localFlags.Concat(PersistentFlags).Concat(ParentsFlags())) set.Add(f);
+        _helpCommand?.GroupId = id;
+        _helpCommandGroupId = id;
+    }
+
+    public void SetCompletionCommandGroupId(string id) => Root._completionCommandGroupId = id;
+
+    private void CheckCommandGroups()
+    {
+        foreach (var sub in _commands)
+        {
+            if (sub.GroupId.Length > 0 && !ContainsGroup(sub.GroupId))
+                throw new GoPanicException($"group id '{sub.GroupId}' is not defined for subcommand '{sub.CommandPath}'");
+            sub.CheckCommandGroups();
+        }
+    }
+
+    // ---- names ----
+
+    private const string HelpFlagName = "help", HelpCommandName = "help", SetByCobra = "cobra_annotation_flag_set_by_cobra";
+    private const string DisplayNameAnnotation = "cobra_annotation_command_display_name";
+
+    public string Name => Use.IndexOf(' ') is var i and >= 0 ? Use[..i] : Use;
+
+    public string DisplayName => Annotations.GetValueOrDefault(DisplayNameAnnotation) ?? Name;
+
+    public string CommandPath => Parent is null ? DisplayName : Parent.CommandPath + " " + Name;
+
+    public string UseLine
+    {
+        get
+        {
+            var at = Use.IndexOf(Name, StringComparison.Ordinal);
+            var use = Use[..at] + DisplayName + Use[(at + Name.Length)..];
+            if (Parent is not null) use = Parent.CommandPath + " " + use;
+            return !DisableFlagsInUseLine && Flags().HasAvailableFlags && !use.Contains("[flags]", StringComparison.Ordinal) ? use + " [flags]" : use;
+        }
+    }
+
+    public string NameAndAliases => string.Join(", ", [Name, .. Aliases]);
+
+    public bool HasAlias(string name) => Aliases.Contains(name);
+
+    /// <summary>The name or alias the command was called by; empty when it wasn't.</summary>
+    public string CalledAs => _called ? _calledAs : "";
+
+    public int UsagePadding => Math.Max(25, Parent?._maxUse ?? 0);
+    public int CommandPathPadding => Math.Max(11, Parent?._maxPath ?? 0);
+    public int NamePadding => Math.Max(11, Parent?._maxName ?? 0);
+
+    public bool HasExample => Example.Length > 0;
+    public bool Runnable => Run is not null || RunE is not null;
+    public bool HasSubCommands => _commands.Count > 0;
+    public bool IsAvailableCommand => Deprecated.Length == 0 && !Hidden && !(Parent is { } p && p._helpCommand == this) && (Runnable || HasAvailableSubCommands);
+    public bool IsAdditionalHelpTopicCommand => !Runnable && Deprecated.Length == 0 && !Hidden && _commands.TrueForAll(c => c.IsAdditionalHelpTopicCommand);
+    public bool HasHelpSubCommands => _commands.Exists(c => c.IsAdditionalHelpTopicCommand);
+    public bool HasAvailableSubCommands => _commands.Exists(c => c.IsAvailableCommand);
+
+    // ---- flags ----
+
+    private GoFlagSet NewSet()
+    {
+        var set = new GoFlagSet(DisplayName);
+        set.SetOutput(_flagErrors);
         return set;
     }
 
-    private List<GoFlagSet.Flag> LocalFlags()
+    /// <summary>All the command's flags: its own, and after a merge the persistent ones of its parents too.</summary>
+    public GoFlagSet Flags() => _flags ??= NewSet();
+
+    /// <summary>The flags that also reach every command below.</summary>
+    public GoFlagSet PersistentFlags() => _persistent ??= NewSet();
+
+    /// <summary>The flags defined on this command.</summary>
+    public GoFlagSet LocalFlags()
     {
-        var local = new List<GoFlagSet.Flag>();
-        foreach (var f in _localFlags.Concat(PersistentFlags))
-            if (!local.Any(x => x.Name == f.Name)) local.Add(f);
-        return local;
+        MergePersistentFlags();
+        _local ??= NewSet();
+        _local.SortFlags = Flags().SortFlags;
+        if (_normalize is not null) _local.SetNormalizeFunc(_normalize);
+        foreach (var f in Flags().All().Concat(PersistentFlags().All()))
+            if (_local.Lookup(f.Name) is null && f != _parents!.Lookup(f.Name)) _local.Add(f);
+        return _local;
     }
 
-    private List<GoFlagSet.Flag> InheritedFlags()
+    public GoFlagSet LocalNonPersistentFlags()
     {
+        var persistent = PersistentFlags();
+        var set = new GoFlagSet(DisplayName);
+        foreach (var f in LocalFlags().All())
+            if (persistent.Lookup(f.Name) is null) set.Add(f);
+        return set;
+    }
+
+    /// <summary>The persistent flags of the parents that the command doesn't define itself.</summary>
+    public GoFlagSet InheritedFlags()
+    {
+        MergePersistentFlags();
+        _inherited ??= NewSet();
         var local = LocalFlags();
-        var inherited = new List<GoFlagSet.Flag>();
-        foreach (var f in ParentsFlags())
-            if (!local.Any(x => x.Name == f.Name) && !inherited.Any(x => x.Name == f.Name)) inherited.Add(f);
-        return inherited;
+        if (_normalize is not null) _inherited.SetNormalizeFunc(_normalize);
+        foreach (var f in _parents!.All())
+            if (_inherited.Lookup(f.Name) is null && local.Lookup(f.Name) is null) _inherited.Add(f);
+        return _inherited;
     }
 
-    // cobra's InitDefaultHelpFlag and InitDefaultVersionFlag, which execute calls on the command it runs.
-    private void InitDefaultFlags()
+    public void ResetFlags()
     {
-        var flags = Flags();
-        if (!flags.Knows("help")) _localFlags.Add(new("help", GoFlagSet.Kind.Bool, "help for " + (Name.Length == 0 ? "this command" : Name), "false", 'h'));
-        if (Version.Length > 0 && !flags.Knows("version"))
-            _localFlags.Add(new("version", GoFlagSet.Kind.Bool, "version for " + (Name.Length == 0 ? "this command" : Name), "false", flags.KnowsShorthand('v') ? '\0' : 'v'));
+        _flagErrors = new();
+        (_flags, _persistent, _local, _inherited, _parents) = (NewSet(), NewSet(), NewSet(), NewSet(), NewSet());
+        _parents.SortFlags = false;
     }
 
-    public bool IsAvailableCommand => !Hidden && Deprecated.Length == 0 && Parent?.HelpCommand != this && (Runnable || HasAvailableSubCommands);
-
-    private bool HasAvailableSubCommands => Commands.Any(c => c.IsAvailableCommand);
-
-    /// <summary>
-    /// cobra's Find on the root command: follows the arguments that aren't flags (nor values of flags that need one) down
-    /// the tree and returns the command with the arguments left for it. An unknown first command is an error.
-    /// </summary>
-    public (GoCommand Command, List<string> Args) Find(IReadOnlyList<string> arguments)
+    private void MergePersistentFlags()
     {
-        var c = this;
-        var args = arguments.ToList();
-        while (true)
+        UpdateParentsFlags();
+        Flags().AddSet(PersistentFlags());
+        Flags().AddSet(_parents);
+    }
+
+    private void UpdateParentsFlags()
+    {
+        if (_parents is null)
         {
-            var withoutFlags = StripFlags(args, c);
-            if (withoutFlags.Count == 0) break;
-            var next = c.FindNext(withoutFlags[0]);
-            if (next is null) break;
-            args = ArgsMinusFirstX(args, withoutFlags[0], c);
-            c = next;
+            _parents = NewSet();
+            _parents.SortFlags = false;
         }
-        // legacyArgs: the root command, which has subcommands, takes no arguments of its own
-        if (c.Parent is null && c.Commands.Count > 0 && StripFlags(args, c) is [var first, ..])
-            throw new GoCommandException($"unknown command {Go.Quote(first)} for {Go.Quote(c.CommandPath)}{c.FindSuggestions(first)}");
-        return (c, args);
+        if (_normalize is not null) _parents.SetNormalizeFunc(_normalize);
+        VisitParents(p => _parents.AddSet(p.PersistentFlags()));
     }
 
-    // A flag written without "=" whose value is the next argument (a bool flag takes none).
-    private static bool TakesNextArg(string s, GoFlagSet flags) =>
-        (s.StartsWith("--", StringComparison.Ordinal) && !s.Contains('=') && !flags.HasNoOptDefVal(s[2..]))
-        || (s.StartsWith('-') && !s.Contains('=') && s.Length == 2 && !flags.ShortHasNoOptDefVal(s[1..]));
+    public bool HasFlags => Flags().HasFlags;
+    public bool HasPersistentFlags => PersistentFlags().HasFlags;
+    public bool HasLocalFlags => LocalFlags().HasFlags;
+    public bool HasInheritedFlags => InheritedFlags().HasFlags;
+    public bool HasAvailableFlags => Flags().HasAvailableFlags;
+    public bool HasAvailablePersistentFlags => PersistentFlags().HasAvailableFlags;
+    public bool HasAvailableLocalFlags => LocalFlags().HasAvailableFlags;
+    public bool HasAvailableInheritedFlags => InheritedFlags().HasAvailableFlags;
+
+    /// <summary>The flag of that name, the command's own or a persistent one of it or its parents (cobra's Flag).</summary>
+    public GoFlag? Flag(string name) => Flags().Lookup(name) ?? PersistentFlag(name);
+
+    private GoFlag? PersistentFlag(string name)
+    {
+        if (HasPersistentFlags && PersistentFlags().Lookup(name) is { } flag) return flag;
+        UpdateParentsFlags();
+        return _parents!.Lookup(name);
+    }
+
+    public Func<GoFlagSet, string, string>? GlobalNormalizationFunc => _normalize;
+
+    public void SetGlobalNormalizationFunc(Func<GoFlagSet, string, string>? normalize)
+    {
+        Flags().SetNormalizeFunc(normalize);
+        PersistentFlags().SetNormalizeFunc(normalize);
+        _normalize = normalize;
+        foreach (var c in _commands) c.SetGlobalNormalizationFunc(normalize);
+    }
+
+    /// <summary>cobra's ParseFlags: reads the flags of the command and the persistent ones of its parents.</summary>
+    public void ParseFlags(IReadOnlyList<string> args)
+    {
+        if (DisableFlagParsing) return;
+        var before = _flagErrors.Length;
+        MergePersistentFlags();
+        Flags().Allowlist = FlagErrors.Copy();
+        Flags().Parse(args);
+        // the warnings about deprecated flags
+        if (_flagErrors.Length > before) Print(_flagErrors.ToString());
+    }
+
+    // ---- finding the command ----
+
+    // A flag written without "=" whose value is the next argument (a flag with a value of its own takes none).
+    private static bool TakesNextArg(string s, GoFlagSet flags) => !s.Contains('=')
+        && ((s.StartsWith("--", StringComparison.Ordinal) && !HasNoOptDefVal(s[2..], flags)) || (s.StartsWith('-') && s.Length == 2 && !ShortHasNoOptDefVal(s[1..], flags)));
+
+    private static bool HasNoOptDefVal(string name, GoFlagSet flags) => flags.Lookup(name)?.NoOptDefVal.Length > 0;
+
+    private static bool ShortHasNoOptDefVal(string name, GoFlagSet flags) => name.Length > 0 && flags.ShorthandLookup(name[..1])?.NoOptDefVal.Length > 0;
 
     // cobra's stripFlags: the arguments that aren't flags or their values, up to "--".
-    private static List<string> StripFlags(List<string> args, GoCommand c)
+    private static List<string> StripFlags(IReadOnlyList<string> args, GoCommand c)
     {
         var commands = new List<string>();
+        if (args.Count == 0) return commands;
+        c.MergePersistentFlags();
         var flags = c.Flags();
         for (var i = 0; i < args.Count;)
         {
@@ -205,48 +639,126 @@ internal sealed class GoCommand
             {
                 if (args.Count - i <= 1) break;
                 i++;
-                continue;
             }
-            if (s.Length > 0 && !s.StartsWith('-')) commands.Add(s);
+            else if (s.Length > 0 && !s.StartsWith('-')) commands.Add(s);
         }
         return commands;
     }
 
     // cobra's argsMinusFirstX: the arguments without the first x that isn't a flag or a flag's value.
-    private static List<string> ArgsMinusFirstX(List<string> args, string x, GoCommand c)
+    private List<string> ArgsMinusFirstX(List<string> args, string x)
     {
-        var flags = c.Flags();
+        if (args.Count == 0) return args;
+        MergePersistentFlags();
+        var flags = Flags();
         for (var pos = 0; pos < args.Count; pos++)
         {
             var s = args[pos];
             if (s == "--") break;
-            if (TakesNextArg(s, flags))
-            {
-                pos++;
-                continue;
-            }
-            if (!s.StartsWith('-') && s == x)
-            {
-                var rest = args.ToList();
-                rest.RemoveAt(pos);
-                return rest;
-            }
+            if (TakesNextArg(s, flags)) pos++;
+            else if (!s.StartsWith('-') && s == x) return [.. args[..pos], .. args[(pos + 1)..]];
         }
         return args;
     }
 
-    // cobra's findSuggestions: commands within a Levenshtein distance of 2 (ignoring case) or starting with the text.
+    // cobra's findNext: the subcommand with this name or alias, which remembers how it was called.
+    private GoCommand? FindNext(string next)
+    {
+        foreach (var c in _commands)
+            if (c.Name == next || c.HasAlias(next))
+            {
+                c._calledAs = next;
+                return c;
+            }
+        return null;
+    }
+
+    /// <summary>
+    /// cobra's Find: follows the arguments that aren't flags (nor values of flags that need one) down the tree and gives
+    /// the command, the arguments left for it, and an error for an unknown first command.
+    /// </summary>
+    public (GoCommand Command, List<string> Args, GoCommandException? Error) TryFind(IReadOnlyList<string> arguments)
+    {
+        var c = this;
+        var args = arguments.ToList();
+        while (StripFlags(args, c) is [var next, ..] && c.FindNext(next) is { } sub)
+        {
+            args = c.ArgsMinusFirstX(args, next);
+            c = sub;
+        }
+        // cobra's legacyArgs: a root command that has subcommands takes no arguments of its own
+        var error = c.CheckArgs is null && c.HasSubCommands && !c.HasParent && StripFlags(args, c) is [var first, ..]
+            ? new GoCommandException($"unknown command {Go.Quote(first)} for {Go.Quote(c.CommandPath)}{c.FindSuggestions(first)}")
+            : null;
+        return (c, args, error);
+    }
+
+    /// <summary>As <see cref="TryFind"/>, throwing the error.</summary>
+    public (GoCommand Command, List<string> Args) Find(IReadOnlyList<string> arguments)
+    {
+        var (command, args, error) = TryFind(arguments);
+        return error is null ? (command, args) : throw error;
+    }
+
+    /// <summary>cobra's Traverse: as Find, parsing each parent's flags on the way.</summary>
+    public (GoCommand Command, List<string> Args) Traverse(IReadOnlyList<string> args)
+    {
+        var flags = new List<string>();
+        var inFlag = false;
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            var bare = !arg.Contains('=');
+            if (arg.StartsWith("--", StringComparison.Ordinal) && bare)
+            {
+                inFlag = !HasNoOptDefVal(arg[2..], Flags());
+                flags.Add(arg);
+            }
+            else if (arg.StartsWith('-') && bare && arg.Length == 2 && !ShortHasNoOptDefVal(arg[1..], Flags()))
+            {
+                inFlag = true;
+                flags.Add(arg);
+            }
+            else if (inFlag)
+            {
+                inFlag = false;
+                flags.Add(arg);
+            }
+            else if (IsFlagArg(arg)) flags.Add(arg);
+            else
+            {
+                if (FindNext(arg) is not { } sub) break;
+                ParseFlags(flags);
+                return sub.Traverse([.. args.Skip(i + 1)]);
+            }
+        }
+        return (this, [.. args]);
+    }
+
+    private static bool IsFlagArg(string arg) =>
+        (arg.Length >= 3 && arg.StartsWith("--", StringComparison.Ordinal)) || (arg.Length >= 2 && arg[0] == '-' && arg[1] != '-');
+
     private string FindSuggestions(string arg)
     {
-        var sb = new StringBuilder();
-        foreach (var cmd in Commands)
+        if (DisableSuggestions) return "";
+        if (SuggestionsMinimumDistance <= 0) SuggestionsMinimumDistance = 2;
+        var names = SuggestionsFor(arg);
+        return names.Count == 0 ? "" : "\n\nDid you mean this?\n" + string.Concat(names.Select(n => "\t" + n + "\n"));
+    }
+
+    /// <summary>The subcommands whose name is near the typed one, starts with it, or that ask to be suggested for it.</summary>
+    public List<string> SuggestionsFor(string typed)
+    {
+        var suggestions = new List<string>();
+        foreach (var c in _commands)
         {
-            if (!cmd.IsAvailableCommand) continue;
-            if (Levenshtein(arg.ToLowerInvariant(), cmd.Name.ToLowerInvariant()) <= 2
-                || cmd.Name.ToLowerInvariant().StartsWith(arg.ToLowerInvariant(), StringComparison.Ordinal))
-                sb.Append('\t').Append(cmd.Name).Append('\n');
+            if (!c.IsAvailableCommand) continue;
+            var (name, text) = (c.Name.ToLowerInvariant(), typed.ToLowerInvariant());
+            if (Levenshtein(text, name) <= SuggestionsMinimumDistance || name.StartsWith(text, StringComparison.Ordinal)) suggestions.Add(c.Name);
+            foreach (var word in c.SuggestFor)
+                if (string.Equals(typed, word, StringComparison.OrdinalIgnoreCase)) suggestions.Add(c.Name);
         }
-        return sb.Length == 0 ? "" : "\n\nDid you mean this?\n" + sb;
+        return suggestions;
     }
 
     // cobra's ld, on UTF-8 bytes as Go's strings are.
@@ -263,316 +775,220 @@ internal sealed class GoCommand
         return d[s.Length, t.Length];
     }
 
+    // ---- running ----
+
+    /// <summary>The arguments of the program, for a command that was given none (Go's os.Args[1:]).</summary>
+    public static IReadOnlyList<string> ProgramArgs { get; set; } = Environment.GetCommandLineArgs()[1..];
+
     /// <summary>
-    /// cobra's ExecuteC on the root command: Find, then execute the command found. A flag error prints the usage to
-    /// stderr first (unless the command or the root silences it) and is thrown; help and the version go to stdout.
+    /// cobra's ExecuteC on the root command: finds the command the arguments name and runs it. An error is printed with
+    /// the usage text (unless a command silences them) and thrown.
     /// </summary>
-    public async Task ExecuteAsync(IReadOnlyList<string> arguments)
+    /// <returns>The command that ran, and its error.</returns>
+    public async Task<(GoCommand Command, Exception? Error)> ExecuteAsync()
     {
-        InitCompleteCmd(arguments);
-        var (cmd, args) = Find(arguments);
-        if (cmd.Deprecated.Length > 0) Console.Error.Write($"Command {Go.Quote(cmd.Name)} is deprecated, {cmd.Deprecated}\n");
-        cmd.InitDefaultFlags();
-        var flags = cmd.Flags();
+        Context ??= GoContext.Background;
+        if (Parent is not null) return await Root.ExecuteAsync();
+        InitDefaultHelpCmd();
+        var args = _args ?? ProgramArgs;
+        InitCompleteCmd(args);
+        InitDefaultCompletionCmd(args);
+        CheckCommandGroups();
+
+        GoCommand cmd;
+        List<string> rest;
+        Exception? error = null;
         try
         {
-            // DisableFlagParsing: no help or version flag is read, the arguments go as given.
-            if (!cmd.DisableFlagParsing)
-            {
-                try { flags.Parse(args); }
-                catch (GoFlagHelpException) { } // can't happen: the command has its help flag now
-                if (flags.GetBool("help"))
-                {
-                    Console.Out.Write(cmd.HelpString());
-                    return;
-                }
-                if (cmd.Version.Length > 0 && flags.GetBool("version"))
-                {
-                    Console.Out.Write($"{cmd.Name} version {cmd.Version}\n");
-                    return;
-                }
-                args = flags.Args;
-            }
-            if (cmd.Run is null)
-            {
-                Console.Out.Write(cmd.HelpString());
-                return;
-            }
-            cmd.Parsed = flags;
-            await cmd.RunHooksAsync(flags, args);
+            if (TraverseChildren) (cmd, rest) = Traverse(args);
+            else (cmd, rest, error) = TryFind(args);
         }
-        catch (Exception ex) when (ex is not (OperationCanceledException or GoCommandPanicException))
+        catch (Exception e) when (e is GoFlagException or GoFlagHelpException)
         {
-            if (!cmd.SilenceUsage && !Root.SilenceUsage) Console.Error.Write(cmd.UsageString() + "\n");
+            (cmd, rest, error) = (this, [], e);
+        }
+        if (error is not null)
+        {
+            if (!cmd.SilenceErrors)
+            {
+                cmd.PrintErr(cmd.ErrPrefix + " " + error.Message + "\n");
+                cmd.PrintErr($"Run '{cmd.CommandPath} --help' for usage.\n");
+            }
+            return (cmd, error);
+        }
+        cmd._called = true;
+        if (cmd._calledAs.Length == 0) cmd._calledAs = cmd.Name;
+        cmd.Context ??= Context;
+        try
+        {
+            await cmd.ExecuteFoundAsync(rest);
+        }
+        catch (GoFlagHelpException)
+        {
+            cmd.HelpFunc(cmd, args);
+        }
+        catch (Exception e) when (e is not (OperationCanceledException or GoCommandPanicException or GoPanicException))
+        {
+            if (!cmd.SilenceErrors && !SilenceErrors) PrintErr(cmd.ErrPrefix + " " + e.Message + "\n");
+            if (!cmd.SilenceUsage && !SilenceUsage) Print(cmd.UsageString() + "\n");
+            return (cmd, e);
+        }
+        return (cmd, null);
+    }
+
+    /// <summary>Runs the command line of the program (cobra's SetArgs and Execute), throwing its error.</summary>
+    public async Task ExecuteAsync(IReadOnlyList<string> arguments)
+    {
+        SetArgs([.. arguments]);
+        if ((await ExecuteAsync()).Error is { } error) ExceptionDispatchInfo.Throw(error);
+    }
+
+    // cobra's execute: the flags, the help and version flags, the argument check, then the hooks around the action.
+    // GoFlagHelpException asks for the help text.
+    private async Task ExecuteFoundAsync(List<string> a)
+    {
+        if (Deprecated.Length > 0) Print($"Command {Go.Quote(Name)} is deprecated, {Deprecated}\n");
+        InitDefaultHelpFlag();
+        InitDefaultVersionFlag();
+        try
+        {
+            ParseFlags(a);
+        }
+        catch (Exception e) when (e is GoFlagException or GoFlagHelpException)
+        {
+            if (FlagErrorFunc(this, e) is not { } changed) return;
+            if (changed == e) throw;
+            ExceptionDispatchInfo.Throw(changed);
+        }
+        if (BoolFlag(HelpFlagName)) throw new GoFlagHelpException();
+        if (Version.Length > 0 && BoolFlag("version"))
+        {
+            WriteTemplate(Nearest(c => c._versionTemplate)?.Write ?? DefaultVersion, OutOrStdout, Print);
+            return;
+        }
+        if (!Runnable) throw new GoFlagHelpException();
+
+        var args = DisableFlagParsing ? a : Flags().Args;
+        if (CheckArgs is { } check) await check(this, args);
+        for (var p = this; p is not null; p = p.Parent)
+            if ((p.PersistentPreRunE ?? p.PersistentPreRun) is { } hook)
+            {
+                await hook(this, args);
+                break;
+            }
+        if ((PreRunE ?? PreRun) is { } pre) await pre(this, args);
+        ValidateRequiredFlags();
+        ValidateFlagGroups();
+        await (RunE ?? Run)!(this, args);
+        if ((PostRunE ?? PostRun) is { } post) await post(this, args);
+        for (var p = this; p is not null; p = p.Parent)
+            if ((p.PersistentPostRunE ?? p.PersistentPostRun) is { } hook)
+            {
+                await hook(this, args);
+                break;
+            }
+    }
+
+    private bool BoolFlag(string name)
+    {
+        try
+        {
+            return Flags().GetBool(name);
+        }
+        catch (GoFlagException)
+        {
+            Print($"\"{name}\" flag declared as non-bool. Please correct your code\n");
             throw;
         }
     }
 
-    // cobra's execute after the parse: the argument check, the nearest persistent hook, the command's own hooks, the
-    // required flags, the action, then the hooks after it.
-    private async Task RunHooksAsync(GoFlagSet flags, List<string> args)
+    /// <summary>cobra's ValidateArgs, for a script.</summary>
+    public void ValidateArgs(IReadOnlyList<string> args) => CheckArgs?.Invoke(this, args).GetAwaiter().GetResult();
+
+    /// <summary>Throws for a flag marked required that wasn't given.</summary>
+    public void ValidateRequiredFlags()
     {
-        if (args.Count < MinimumArgs) throw new GoCommandException($"requires at least {MinimumArgs} arg(s), only received {args.Count}");
-        if (CheckArgs is { } check) await check(this, args);
-        if (Nearest(c => c.PersistentPreRun) is { } persistentPre) await persistentPre(this, args);
-        if (PreRun is { } pre) await pre(this, args);
-        if (!DisableFlagParsing)
+        if (DisableFlagParsing) return;
+        var missing = Flags().All().Where(f => !f.Changed && f.Annotations?.GetValueOrDefault(OneRequiredFlag) is ["true", ..]).Select(f => f.Name).ToList();
+        if (missing.Count > 0) throw new GoCommandException($"required flag(s) \"{string.Join("\", \"", missing)}\" not set");
+    }
+
+    public void InitDefaultHelpFlag()
+    {
+        MergePersistentFlags();
+        if (Flags().Lookup(HelpFlagName) is not null) return;
+        Flags().Define(GoFlagKind.Bool, HelpFlagName, false, "help for " + (DisplayName.Length == 0 ? "this command" : DisplayName), "h");
+        Flags().SetAnnotation(HelpFlagName, SetByCobra, ["true"]);
+    }
+
+    public void InitDefaultVersionFlag()
+    {
+        if (Version.Length == 0) return;
+        MergePersistentFlags();
+        if (Flags().Lookup("version") is not null) return;
+        Flags().Define(GoFlagKind.Bool, "version", false, "version for " + (Name.Length == 0 ? "this command" : DisplayName), Flags().ShorthandLookup("v") is null ? "v" : "");
+        Flags().SetAnnotation("version", SetByCobra, ["true"]);
+    }
+
+    /// <summary>Adds the "help" command to a command with subcommands, unless it was given another one.</summary>
+    public void InitDefaultHelpCmd()
+    {
+        if (!HasSubCommands) return;
+        _helpCommand ??= new GoCommand
         {
-            var missing = flags.Missing();
-            if (missing.Count > 0) throw new GoCommandException($"required flag(s) \"{string.Join("\", \"", missing)}\" not set");
-        }
-        await Run!(flags, args);
-        if (PostRun is { } post) await post(this, args);
-        if (Nearest(c => c.PersistentPostRun) is { } persistentPost) await persistentPost(this, args);
-    }
-
-    private Func<GoCommand, IReadOnlyList<string>, Task>? Nearest(Func<GoCommand, Func<GoCommand, IReadOnlyList<string>, Task>?> hook)
-    {
-        for (var c = this; c is not null; c = c.Parent)
-            if (hook(c) is { } found) return found;
-        return null;
-    }
-
-    /// <summary>cobra's default help text: the long (or short) description, then the usage.</summary>
-    public string HelpString()
-    {
-        var sb = new StringBuilder();
-        var text = (Long.Length > 0 ? Long : Short).TrimEnd();
-        if (text.Length > 0) sb.Append(text).Append("\n\n");
-        if (Runnable || Commands.Count > 0) sb.Append(UsageString());
-        return sb.ToString();
-    }
-
-    /// <summary>cobra's default usage text.</summary>
-    public string UsageString()
-    {
-        var sb = new StringBuilder("Usage:");
-        if (Runnable) sb.Append("\n  ").Append(UseLine());
-        if (HasAvailableSubCommands) sb.Append("\n  ").Append(CommandPath).Append(" [command]");
-        if (Aliases.Length > 0) sb.Append("\n\nAliases:\n  ").Append(string.Join(", ", [Name, .. Aliases]));
-        if (Example.Length > 0) sb.Append("\n\nExamples:\n").Append(Example);
-        if (HasAvailableSubCommands)
-        {
-            sb.Append("\n\nAvailable Commands:");
-            var padding = Math.Max(11, _commandsMaxNameLen);
-            foreach (var c in Commands.OrderBy(c => c.Name, StringComparer.Ordinal))
-                if (c.IsAvailableCommand || c.Name == "help") sb.Append("\n  ").Append(c.Name.PadRight(padding)).Append(' ').Append(c.Short);
-        }
-        if (LocalFlags() is { Count: > 0 } local) sb.Append("\n\nFlags:\n").Append(GoFlagSet.FlagUsages(local).TrimEnd());
-        if (InheritedFlags() is { Count: > 0 } inherited) sb.Append("\n\nGlobal Flags:\n").Append(GoFlagSet.FlagUsages(inherited).TrimEnd());
-        if (HasAvailableSubCommands) sb.Append("\n\nUse \"").Append(CommandPath).Append(" [command] --help\" for more information about a command.");
-        return sb.Append('\n').ToString();
-    }
-
-    public string UseLine()
-    {
-        var line = Parent is null ? Use : Parent.CommandPath + " " + Use;
-        return !DisableFlagsInUseLine && (LocalFlags().Count > 0 || InheritedFlags().Count > 0) && !line.Contains("[flags]", StringComparison.Ordinal) ? line + " [flags]" : line;
-    }
-
-    // ---- cobra's completions.go: the __complete command ----
-
-    private const string ShellCompRequestCmd = "__complete", ShellCompNoDescRequestCmd = "__completeNoDesc";
-    private const int DirectiveDefault = 0, DirectiveNoSpace = 2, DirectiveNoFileComp = 4;
-
-    // cobra's initCompleteCmd: the hidden __complete command (alias __completeNoDesc), kept in the tree only when the
-    // arguments call it. It prints the completions for the words typed so far, one per line, then ":<directive>"; an
-    // error goes to stderr as "[Debug] [Error] ..." (cobra's CompErrorln). The closing "Completion ended with directive"
-    // line goes to the command's error writer, which PocketBase silences (RootCmd.SetErr), so it is not written.
-    private void InitCompleteCmd(IReadOnlyList<string> arguments)
-    {
-        GoCommand? complete = null;
-        complete = new GoCommand
-        {
-            Use = ShellCompRequestCmd + " [command-line]",
-            Aliases = [ShellCompNoDescRequestCmd],
-            DisableFlagsInUseLine = true,
-            Hidden = true,
-            DisableFlagParsing = true,
-            MinimumArgs = 1,
-            Short = "Request shell completion choices for the specified command-line",
-            Long = ShellCompRequestCmd + " is a special command that is used by the shell completion logic\nto request completion choices for the specified command-line.",
-            Run = (_, args) =>
+            Use = "help [command]",
+            Short = "Help about any command",
+            Long = $"Help provides help for any command in the application.\nSimply type {DisplayName} help [path to command] for full details.",
+            GroupId = _helpCommandGroupId,
+            ValidArgsFunction = (c, args, toComplete) =>
             {
-                var (_, completions, directive, error) = complete!.GetCompletions(args);
-                if (error is not null) Console.Error.Write("[Debug] [Error] " + error + "\n");
-                var noDescriptions = complete.CalledAs == ShellCompNoDescRequestCmd;
-                if (!noDescriptions && GoCast.ParseBool(GetEnvConfig("COMPLETION_DESCRIPTIONS")) is { } descriptions) noDescriptions = !descriptions;
-                var sb = new StringBuilder();
-                foreach (var c in completions)
+                var (cmd, _, error) = c.Root.TryFind(args);
+                if (error is not null) return ([], DirectiveNoFileComp);
+                return (cmd.Commands.Where(s => (s.IsAvailableCommand || s == cmd._helpCommand) && s.Name.StartsWith(toComplete, StringComparison.Ordinal))
+                    .Select(s => s.Name + "\t" + s.Short).ToList(), DirectiveNoFileComp);
+            },
+            Run = (c, args) =>
+            {
+                var (cmd, _, error) = c.Root.TryFind(args);
+                if (error is not null)
                 {
-                    var comp = c;
-                    if (noDescriptions) comp = comp.Split('\t', 2)[0];
-                    // Only the first line, trimmed (no trailing tab when there is no description).
-                    comp = comp.Split('\n', 2)[0].Trim();
-                    sb.Append(comp).Append('\n');
+                    c.Print($"Unknown help topic [{string.Join(' ', args.Select(a => a.Contains('`') || a.Any(char.IsControl) ? Go.Quote(a) : "`" + a + "`"))}]\n");
+                    CheckErr(c.Root.Usage);
+                    return Task.CompletedTask;
                 }
-                sb.Append(':').Append(directive).Append('\n');
-                Console.Out.Write(sb.ToString());
+                cmd.Context ??= c.Context;
+                cmd.InitDefaultHelpFlag(); // so the help text shows them
+                cmd.InitDefaultVersionFlag();
+                cmd.Help();
                 return Task.CompletedTask;
             },
         };
-        Add(complete);
-        try
-        {
-            if (Find(arguments).Command == complete) return;
-        }
-        catch (GoCommandException) { }
-        Remove(complete);
+        Remove(_helpCommand);
+        Add(_helpCommand);
     }
 
-    // cobra's getEnvConfig: <ROOT NAME>_<SUFFIX>, then COBRA_<SUFFIX>, with anything but A-Z, 0-9 and _ made "_".
-    private string GetEnvConfig(string suffix)
+    /// <summary>cobra's MinimumNArgs.</summary>
+    public static GoCommandFunc MinimumArgs(int n) => (_, args) => args.Count >= n ? Task.CompletedTask
+        : throw new GoCommandException($"requires at least {n} arg(s), only received {args.Count}");
+
+    /// <summary>cobra's NoArgs.</summary>
+    public static Task NoArgs(GoCommand command, IReadOnlyList<string> args) => args.Count == 0 ? Task.CompletedTask
+        : throw new GoCommandException($"unknown command {Go.Quote(args[0])} for {Go.Quote(command.CommandPath)}");
+
+    /// <summary>Prints the flags of the command and those below it (cobra's DebugFlags).</summary>
+    public void DebugFlags()
     {
-        static string Name(string prefix, string suffix)
+        Print($"DebugFlags called on {Name}\n");
+        void Line(GoFlag f, string kind) => Print($"  -{f.Shorthand}, --{f.Name} [{f.DefValue}]  {f.Value}   [{kind}]\n");
+        void Debug(GoCommand x)
         {
-            var v = (prefix + "_" + suffix).ToUpperInvariant().ToCharArray();
-            for (var i = 0; i < v.Length; i++) if (v[i] is not ((>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_')) v[i] = '_';
-            return new string(v);
+            if (x.HasFlags || x.HasPersistentFlags) Print(x.Name + "\n");
+            foreach (var f in x.Flags().All()) Line(f, x.HasPersistentFlags && x.PersistentFlag(f.Name) is not null ? "LP" : "L");
+            foreach (var f in x.PersistentFlags().All())
+                if (x.Flags().Lookup(f.Name) is null) Line(f, "P");
+            Print(x._flagErrors + "\n");
+            foreach (var y in x._commands) Debug(y);
         }
-        var value = Environment.GetEnvironmentVariable(Name(Root.Name, suffix));
-        return string.IsNullOrEmpty(value) ? Environment.GetEnvironmentVariable(Name("COBRA", suffix)) ?? "" : value;
+        Debug(this);
     }
-
-    // cobra's getCompletions, for the programs PocketBase's command line has: no completion functions, no required or
-    // grouped flags, no flag annotations; only commands, flag names and ValidArgs.
-    private (GoCommand Final, List<string> Completions, int Directive, string? Error) GetCompletions(IReadOnlyList<string> args)
-    {
-        var toComplete = args[^1];
-        var trimmedArgs = args.Take(args.Count - 1).ToList();
-        GoCommand finalCmd;
-        List<string> finalArgs;
-        try { (finalCmd, finalArgs) = Root.Find(trimmedArgs); }
-        catch (GoCommandException) { return (this, [], DirectiveDefault, $"unable to find a command for arguments: {GoList(trimmedArgs)}"); }
-
-        if (!finalCmd.DisableFlagParsing) finalCmd.InitDefaultFlags();
-        var (flag, flagArgs, lastArg, flagErr) = CheckIfFlagCompletion(finalCmd, finalArgs, toComplete);
-        finalArgs = flagArgs;
-        toComplete = lastArg;
-
-        // A "--" typed before (or interspersed flags off) ends the flags: no flag completion then.
-        var flagCompletion = true;
-        var newArgCount = 0;
-        var parsed = finalCmd.Flags();
-        if (!finalCmd.DisableFlagParsing)
-        {
-            var probe = finalCmd.Flags();
-            try { probe.Parse([.. finalArgs, "--"]); } catch (Exception ex) when (ex is GoFlagException or GoFlagHelpException) { }
-            newArgCount = probe.Args.Count;
-            try { parsed.Parse(finalArgs); }
-            catch (Exception ex) when (ex is GoFlagException or GoFlagHelpException)
-            {
-                return (finalCmd, [], DirectiveDefault, $"Error while parsing flags from args {GoList(finalArgs)}: {ex.Message}");
-            }
-            if (newArgCount > parsed.Args.Count) flagCompletion = false;
-        }
-        if (flagErr is not null && flagCompletion) return (finalCmd, [], DirectiveDefault, flagErr);
-
-        // --help or --version given: nothing more to complete.
-        if (!finalCmd.DisableFlagParsing && (parsed.Changed("help") || (finalCmd.Version.Length > 0 && parsed.Changed("version"))))
-            return (finalCmd, [], DirectiveNoFileComp, null);
-        if (!finalCmd.DisableFlagParsing) finalArgs = parsed.Args;
-
-        var completions = new List<string>();
-        int directive;
-        if (flag is null && toComplete.Length > 0 && toComplete[0] == '-' && !toComplete.Contains('=') && flagCompletion)
-        {
-            // The flag names: the inherited ones, then the command's own, each sorted by name; a flag already given
-            // only when it takes a list.
-            static IEnumerable<GoFlagSet.Flag> Sorted(IEnumerable<GoFlagSet.Flag> flags) => flags.OrderBy(f => f.Name, StringComparer.Ordinal);
-            foreach (var f in Sorted(finalCmd.InheritedFlags()).Concat(Sorted(finalCmd.LocalFlags())))
-            {
-                if (parsed.Changed(f.Name) && f.Type != GoFlagSet.Kind.StringSlice) continue;
-                if (("--" + f.Name).StartsWith(toComplete, StringComparison.Ordinal)) completions.Add("--" + f.Name + "\t" + f.Usage);
-                if (f.Shorthand != '\0' && ("-" + f.Shorthand).StartsWith(toComplete, StringComparison.Ordinal)) completions.Add("-" + f.Shorthand + "\t" + f.Usage);
-            }
-            directive = completions.Count == 1 && completions[0].EndsWith('=') ? DirectiveNoSpace : DirectiveNoFileComp;
-            if (!finalCmd.DisableFlagParsing) return (finalCmd, completions, directive, null);
-        }
-        else
-        {
-            directive = DirectiveDefault;
-            if (flag is null)
-            {
-                // A flag of the command's own (not persistent) given: no subcommands.
-                var foundLocalNonPersistentFlag = finalCmd._localFlags.Any(f => parsed.Changed(f.Name));
-                if (finalArgs.Count == 0 && !foundLocalNonPersistentFlag)
-                {
-                    foreach (var sub in finalCmd.Commands.OrderBy(c => c.Name, StringComparer.Ordinal))
-                    {
-                        if (!sub.IsAvailableCommand && sub != finalCmd.HelpCommand) continue;
-                        if (sub.Name.StartsWith(toComplete, StringComparison.Ordinal)) completions.Add(sub.Name + "\t" + sub.Short);
-                        directive = DirectiveNoFileComp;
-                    }
-                }
-                if (finalCmd.ValidArgs.Length > 0)
-                {
-                    // ValidArgs are for the first argument only.
-                    if (finalArgs.Count == 0)
-                    {
-                        foreach (var v in finalCmd.ValidArgs) if (v.StartsWith(toComplete, StringComparison.Ordinal)) completions.Add(v);
-                        directive = DirectiveNoFileComp;
-                    }
-                    return (finalCmd, completions, directive, null);
-                }
-            }
-        }
-        return (finalCmd, completions, directive, null);
-    }
-
-    // cobra's checkIfFlagCompletion: whether the word being completed is the value of a flag ("--http=" or after
-    // "--http"); a bool flag before it takes no value, so then it isn't.
-    private static (GoFlagSet.Flag? Flag, List<string> Args, string LastArg, string? Error) CheckIfFlagCompletion(GoCommand finalCmd, List<string> args, string lastArg)
-    {
-        if (finalCmd.DisableFlagParsing) return (null, args, lastArg, null);
-        var flagName = "";
-        var trimmedArgs = args;
-        var flagWithEqual = false;
-        var orgLastArg = lastArg;
-        if (lastArg.Length > 0 && lastArg[0] == '-')
-        {
-            var index = lastArg.IndexOf('=');
-            if (index < 0) return (null, args, lastArg, null); // a flag name
-            flagName = lastArg[..index].StartsWith("--", StringComparison.Ordinal) ? lastArg[2..index] : lastArg[(index - 1)..index];
-            lastArg = lastArg[(index + 1)..];
-            flagWithEqual = true;
-        }
-        if (flagName.Length == 0 && args.Count > 0)
-        {
-            var prevArg = args[^1];
-            if (IsFlagArg(prevArg) && !prevArg.Contains('='))
-            {
-                flagName = prevArg.StartsWith("--", StringComparison.Ordinal) ? prevArg[2..] : prevArg[^1..];
-                trimmedArgs = args[..^1];
-            }
-        }
-        if (flagName.Length == 0) return (null, trimmedArgs, lastArg, null);
-        var flag = FindFlag(finalCmd, flagName);
-        if (flag is null) return (null, args, orgLastArg, $"Subcommand '{finalCmd.Name}' does not support flag '{flagName}'");
-        if (!flagWithEqual && flag.Type == GoFlagSet.Kind.Bool)
-        {
-            trimmedArgs = args;
-            flag = null;
-        }
-        return (flag, trimmedArgs, lastArg, null);
-    }
-
-    private static bool IsFlagArg(string arg) =>
-        (arg.Length >= 3 && arg.StartsWith("--", StringComparison.Ordinal)) || (arg.Length >= 2 && arg[0] == '-' && arg[1] != '-');
-
-    // cobra's findFlag: a one-letter name is a shorthand.
-    private static GoFlagSet.Flag? FindFlag(GoCommand cmd, string name)
-    {
-        var all = cmd._localFlags.Concat(cmd.PersistentFlags).Concat(cmd.ParentsFlags()).ToList();
-        if (name.Length == 1)
-        {
-            var shorthand = all.FirstOrDefault(f => f.Shorthand == name[0]);
-            if (shorthand is null) return null;
-            name = shorthand.Name;
-        }
-        return all.FirstOrDefault(f => f.Name == name);
-    }
-
-    // Go's %v of a []string: "[a b c]".
-    private static string GoList(IEnumerable<string> items) => "[" + string.Join(' ', items) + "]";
 }

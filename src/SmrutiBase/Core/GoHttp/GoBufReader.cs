@@ -139,6 +139,30 @@ internal sealed class GoBufReader(Stream stream, Func<Exception, GoNetError> map
         }
     }
 
+    /// <summary>bufio.ReadSlice('\n'): the line with its "\n", or what was left when the stream ended first; "bufio: buffer full" for a longer one.</summary>
+    public async ValueTask<(byte[] Line, bool Eof)> TakeLineAsync(CancellationToken ct)
+    {
+        var searched = 0;
+        while (true)
+        {
+            var i = Array.IndexOf(_buf, (byte)'\n', _r + searched, _w - _r - searched);
+            var end = i >= 0 ? i + 1 : _w;
+            if (i < 0)
+            {
+                searched = _w - _r;
+                if (searched == _buf.Length) throw new GoNetError("bufio: buffer full");
+                if (await FillAsync(ct)) continue;
+                end = _w;
+            }
+            var line = _buf[_r..end];
+            _r = end;
+            return (line, i < 0);
+        }
+    }
+
+    /// <summary>What the buffer holds now (bufio.Peek(Buffered())), without a read.</summary>
+    public ReadOnlySpan<byte> Held => _buf.AsSpan(_r, _w - _r);
+
     /// <summary>Read: from the buffer, refilling it when empty; 0 at the end of the stream.</summary>
     public async ValueTask<int> ReadAsync(Memory<byte> dst, CancellationToken ct)
     {

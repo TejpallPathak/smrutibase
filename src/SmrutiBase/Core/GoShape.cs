@@ -319,11 +319,20 @@ internal sealed partial class GoShape
     {
         result = 0;
         if (value.Length == 0) return null; // setRegularReflectedValue reads "" as "0"
-        var syntax = $"strconv.ParseInt: parsing {Payload.GoQuote(value)}: invalid syntax";
+        if (!ParseInteger(value, out var n)) return $"strconv.ParseInt: parsing {Payload.GoQuote(value)}: invalid syntax";
+        if (n > long.MaxValue || n < long.MinValue) return $"strconv.ParseInt: parsing {Payload.GoQuote(value)}: value out of range";
+        result = (long)n;
+        return null;
+    }
+
+    /// <summary>The number strconv.ParseInt(value, 0, ...) reads, before its range check; false for a syntax error.</summary>
+    internal static bool ParseInteger(string value, out System.Numerics.BigInteger n)
+    {
+        n = 0;
         var s = value;
         var negative = false;
-        if (s[0] is '+' or '-') { negative = s[0] == '-'; s = s[1..]; }
-        if (s.Length == 0) return syntax;
+        if (s.Length > 0 && s[0] is '+' or '-') { negative = s[0] == '-'; s = s[1..]; }
+        if (s.Length == 0) return false;
         // ParseUint with base 0: the prefix picks the base; underscores are read here and checked by underscoreOK.
         var bas = 10;
         if (s[0] == '0')
@@ -335,7 +344,6 @@ internal sealed partial class GoShape
             }
             else { bas = 8; s = s[1..]; }
         }
-        System.Numerics.BigInteger n = 0;
         var underscores = false;
         foreach (var ch in s)
         {
@@ -347,14 +355,12 @@ internal sealed partial class GoShape
                 >= 'A' and <= 'Z' => ch - 'A' + 10,
                 _ => 99,
             };
-            if (digit >= bas) return syntax;
+            if (digit >= bas) return false;
             n = n * bas + digit;
         }
-        if (underscores && !UnderscoreOk(value)) return syntax;
+        if (underscores && !UnderscoreOk(value)) return false;
         if (negative) n = -n;
-        if (n > long.MaxValue || n < long.MinValue) return $"strconv.ParseInt: parsing {Payload.GoQuote(value)}: value out of range";
-        result = (long)n;
-        return null;
+        return true;
     }
 
     // Go's strconv.underscoreOK: underscores only between digits, or between a base prefix and a digit.

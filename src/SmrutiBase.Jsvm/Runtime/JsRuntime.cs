@@ -46,12 +46,30 @@ internal sealed class JsRuntime : IDisposable
     /// <summary>Whether .NET holds functions of this VM (<see cref="Keep"/>), so it must stay alive.</summary>
     public bool HasKept => _kept.Count > 0;
 
-    /// <summary>Holds a value for .NET code that uses it later (a command's functions), until the VM ends.</summary>
+    /// <summary>Holds a value for .NET code that uses it later (a command's functions), until the VM ends or its call does (<see cref="EndCall"/>).</summary>
     public JSValue Keep(JSValue value)
     {
         var kept = Vm.Dup(value);
         _kept.Add(kept);
         return kept;
+    }
+
+    /// <summary>Which call of the pool this VM runs: a value kept in an earlier one is gone.</summary>
+    public int Call { get; private set; }
+
+    /// <summary>Whether any thread may call this VM's kept functions, one at a time: the hooks files' own VM, which no request uses.</summary>
+    public bool Shared { get; set; }
+
+    /// <summary>
+    /// The end of a pooled VM's call: what .NET kept for it is let go, because the VM's next call may run on another
+    /// thread, and a handler that sets a query's hook would otherwise leave one function in the VM each time.
+    /// </summary>
+    public void EndCall()
+    {
+        if (_kept.Count == 0) return;
+        Call++;
+        foreach (var k in _kept) Vm.Free(k);
+        _kept.Clear();
     }
 
     /// <summary>The functions to run when the transaction this VM waits for ends; null outside one it started.</summary>
@@ -76,7 +94,7 @@ internal sealed class JsRuntime : IDisposable
             return false;
         }
         if (c.Variant?.Invoke(value) is { } variant) c = variant;
-        result = c.Items is { } items ? NewList(c, value, items(value)) : vm.NewHostObject(value, Prototype(c), c.GoStruct);
+        result = c.Slice is { } slice ? Binds.LiveViews.NewList(vm, value, slice, Prototype(c)) : c.Items is { } items ? NewList(c, value, items(value)) : vm.NewHostObject(value, Prototype(c), c.GoStruct);
         if (c.Decorate is { } decorate) Decorated(result, value, decorate);
         return true;
     }
@@ -291,6 +309,7 @@ internal sealed class VmPool : IDisposable
         }
         finally
         {
+            free.Runtime.EndCall();
             if (free.Runtime.Vm.ShouldDiscard)
             {
                 free.Runtime.Dispose();

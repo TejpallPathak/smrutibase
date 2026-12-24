@@ -87,6 +87,14 @@ internal sealed class NetUrl
 
     public NetUrl Clone() => (NetUrl)MemberwiseClone();
 
+    /// <summary>Go's <c>*u = *other</c>.</summary>
+    public void Assign(NetUrl other)
+    {
+        (Scheme, Opaque, Host, Path, RawPath) = (other.Scheme, other.Opaque, other.Host, other.Path, other.RawPath);
+        (RawQuery, Fragment, RawFragment, User) = (other.RawQuery, other.Fragment, other.RawFragment, other.User);
+        (ForceQuery, OmitHost) = (other.ForceQuery, other.OmitHost);
+    }
+
     // ---- escaping ------------------------------------------------------------------------------------------------------
 
     static bool IsHex(char c) => c is >= '0' and <= '9' or >= 'a' and <= 'f' or >= 'A' and <= 'F';
