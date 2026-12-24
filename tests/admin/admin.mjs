@@ -1,0 +1,1042 @@
+// Admin UI test in headless Chrome.
+//  1. Load cost of /_/ on PocketBase and the .NET prototype: cold-cache loads (new browser context each time),
+//     interleaved, median of N: time to the sign-in form, bytes over the wire, time from submit to the collections list.
+//  2. Functional walk-through of the .NET admin UI: browse, filter, create and delete a record, logs, backups,
+//     crons, collections with their field options and indexes, the SQL console. Every UI action is checked against the
+//     REST API.
+// Usage: node tests/admin/admin.mjs [--runs=5] [--json=out.json]
+import { generateKeyPairSync, verify } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+import { startS3 } from '../lib/s3.mjs';
+import { label, setupSchema, startServer } from '../lib/servers.mjs';
+import { mailParts, startSmtp } from '../lib/smtp.mjs';
+
+const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
+const runs = Number(arg('runs', '5'));
+const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+
+let browser;
+try {
+  browser = await chromium.launch({
+    headless: true,
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL ?? 'chrome' }),
+    args: process.env.CI ? ['--no-sandbox'] : [],
+  });
+} catch (err) {
+  console.error(`Chrome failed to launch (the browser's own output follows):\n${err.message}`);
+  process.exit(2);
+}
+
+const servers = {};
+const report = { chrome: browser.version(), load: {}, functional: [] };
+try {
+  for (const kind of ['pb', 'sb']) {
+    const s = await startServer(kind);
+    servers[kind] = s;
+    const token = await setupSchema(s);
+    s.token = token;
+    // A user and three notes, so the records view has something to show.
+    const api = (path, init = {}) => fetch(s.url + path, { ...init, headers: { 'content-type': 'application/json', authorization: token, ...(init.headers ?? {}) } });
+    const user = await (await api('/api/collections/users/records', { method: 'POST', body: JSON.stringify({ email: 'ann@example.test', password: 'password123', passwordConfirm: 'password123' }) })).json();
+    for (let i = 1; i <= 3; i++) await api('/api/collections/notes/records', { method: 'POST', body: JSON.stringify({ title: `seed note ${i}`, owner: user.id }) });
+    s.userId = user.id;
+    s.api = api;
+  }
+
+  // ---------- 1. Load cost, interleaved ----------
+  const samples = { pb: [], sb: [] };
+  for (let i = 0; i < runs; i++) {
+    for (const kind of i % 2 === 0 ? ['pb', 'sb'] : ['sb', 'pb']) {
+      const s = servers[kind];
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const cdp = await context.newCDPSession(page);
+      await cdp.send('Network.enable');
+      let bytes = 0, requests = 0;
+      cdp.on('Network.loadingFinished', (e) => { bytes += e.encodedDataLength; requests++; });
+      const t0 = performance.now();
+      await page.goto(`${s.url}/_/`, { waitUntil: 'commit' });
+      const password = page.locator('input[type=password]').first();
+      await password.waitFor({ state: 'visible', timeout: 20_000 });
+      const toForm = performance.now() - t0;
+      const loadBytes = bytes, loadRequests = requests;
+      await page.locator('input[type=email], input[name=identity], input[autocomplete=username]').first().fill(s.email);
+      await password.fill(s.password);
+      const t1 = performance.now();
+      await password.press('Enter');
+      // Visible text only (innerText skips hidden menus): the sidebar shows the "notes" collection.
+      await page.waitForFunction(() => document.body.innerText.split(/\r?\n/).some((l) => /^\s*notes\b/.test(l)), null, { timeout: 20_000 });
+      const toList = performance.now() - t1;
+      samples[kind].push({ toForm, toList, kb: loadBytes / 1024, requests: loadRequests, totalKb: bytes / 1024 });
+      await context.close();
+    }
+  }
+  for (const kind of ['pb', 'sb']) {
+    const xs = samples[kind];
+    report.load[label(kind)] = {
+      'cold load to sign-in form ms': +median(xs.map((x) => x.toForm)).toFixed(1),
+      'sign-in to collections list ms': +median(xs.map((x) => x.toList)).toFixed(1),
+      'transferred to sign-in form KB': +median(xs.map((x) => x.kb)).toFixed(1),
+      'requests to sign-in form': median(xs.map((x) => x.requests)),
+      'transferred incl. collections list KB': +median(xs.map((x) => x.totalKb)).toFixed(1),
+    };
+  }
+
+  // ---------- 2. Functional walk-through of the .NET admin UI ----------
+  const s = servers.sb;
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  const consoleErrors = [];
+  page.on('pageerror', (e) => consoleErrors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+  page.on('dialog', (d) => d.accept());
+  const step = async (name, fn) => {
+    const t0 = performance.now();
+    try {
+      const detail = await fn();
+      report.functional.push({ name, ok: true, ms: Math.round(performance.now() - t0), detail: detail ?? '' });
+    } catch (err) {
+      report.functional.push({ name, ok: false, ms: Math.round(performance.now() - t0), detail: err.message.split('\n')[0] });
+    }
+  };
+  const count = async (collection, filter = '') =>
+    (await (await s.api(`/api/collections/${collection}/records?perPage=1${filter ? `&filter=${encodeURIComponent(filter)}` : ''}`)).json()).totalItems;
+
+  await step('sign in', async () => {
+    await page.goto(`${s.url}/_/`);
+    await page.fill('input[name=email]', s.email);
+    await page.fill('input[name=password]', s.password);
+    await page.click('button[type=submit]');
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'notes' }).waitFor();
+    return `${await page.locator('nav[aria-label=Collections] a').count()} collection links`;
+  });
+  await step('open notes: rows match the API', async () => {
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'notes' }).click();
+    await page.locator('h1', { hasText: 'notes' }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('tbody tr').length >= 3);
+    const rows = await page.locator('tbody tr').count();
+    const api = await count('notes');
+    if (rows !== api) throw new Error(`UI shows ${rows} rows, API has ${api}`);
+    return `${rows} rows`;
+  });
+  await step('filter', async () => {
+    await page.fill('input[name=filter]', "title = 'seed note 2'");
+    await page.press('input[name=filter]', 'Enter');
+    await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1);
+    return '1 row';
+  });
+  await step('create a record in the dialog', async () => {
+    await page.fill('input[name=filter]', '');
+    await page.press('input[name=filter]', 'Enter');
+    await page.click('button:has-text("New record")');
+    const dialog = page.locator('dialog[open]');
+    await dialog.waitFor();
+    await dialog.locator('input[name=title]').fill('from the admin UI');
+    await dialog.locator('input[name=owner]').fill(s.userId);
+    await dialog.locator('button[type=submit]').click();
+    await dialog.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => dialog.waitFor({ state: 'hidden' }));
+    for (let i = 0; i < 50 && (await count('notes', "title = 'from the admin UI'")) !== 1; i++) await page.waitForTimeout(100);
+    if ((await count('notes', "title = 'from the admin UI'")) !== 1) throw new Error('record not found through the API');
+    return 'API confirms the record';
+  });
+  await step('delete a record', async () => {
+    const before = await count('notes');
+    const row = page.locator('tbody tr', { hasText: 'from the admin UI' });
+    await row.waitFor({ timeout: 5000 }).catch(async () => {
+      throw new Error(`row not in the table; table shows: ${(await page.locator('table').innerText()).replace(/\s+/g, ' ').slice(0, 300)}`);
+    });
+    await row.locator('button:has-text("Delete")').click();
+    for (let i = 0; i < 50 && (await count('notes')) !== before - 1; i++) await page.waitForTimeout(100);
+    const after = await count('notes');
+    if (after !== before - 1) throw new Error(`API count ${before} -> ${after}`);
+    return `${before} -> ${after}`;
+  });
+  await step('logs page lists requests', async () => {
+    await page.click('nav[aria-label=System] a:has-text("Logs")');
+    await page.locator('h1', { hasText: 'Request logs' }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('tbody tr').length > 0);
+    return `${await page.locator('tbody tr').count()} rows on page 1`;
+  });
+  await step('create a backup', async () => {
+    await page.click('nav[aria-label=System] a:has-text("Backups")');
+    await page.locator('h1', { hasText: 'Backups' }).waitFor();
+    await page.click('button:has-text("Create backup")');
+    await page.waitForFunction(() => document.body.innerText.includes('.zip'), null, { timeout: 30_000 });
+    const list = await (await s.api('/api/backups')).json();
+    if (!Array.isArray(list) || list.length !== 1) throw new Error(`API lists ${list.length} backups`);
+    return `${list[0].key}, ${(list[0].size / 1024).toFixed(0)} KB`;
+  });
+  await step('crons: jobs match the API, Run starts one', async () => {
+    await page.click('nav[aria-label=System] a:has-text("Crons")');
+    await page.locator('h1', { hasText: 'Crons' }).waitFor();
+    const jobs = (await (await s.api('/api/crons')).json()).map((j) => j.id);
+    await page.waitForFunction((n) => document.querySelectorAll('tbody tr').length === n, jobs.length);
+    const shown = await page.locator('tbody tr td:first-child').allInnerTexts();
+    if (shown.join() !== jobs.join()) throw new Error(`UI shows ${shown.join()}, API lists ${jobs.join()}`);
+    await page.locator('tbody tr', { hasText: '__pbLogsCleanup__' }).locator('button:has-text("Run")').click();
+    await page.locator('p.ok', { hasText: 'Started __pbLogsCleanup__.' }).waitFor();
+    const filter = encodeURIComponent("data.url = '/api/crons/__pbLogsCleanup__' && data.status = 204");
+    let logged = 0;
+    for (let i = 0; i < 50 && !logged; i++) {
+      logged = (await (await s.api(`/api/logs?perPage=1&filter=${filter}`)).json()).totalItems;
+      if (!logged) await page.waitForTimeout(100);
+    }
+    if (!logged) throw new Error('the request log has no 204 for the run');
+    return `${jobs.length} jobs, run logged with 204`;
+  });
+  await step('create a collection', async () => {
+    await page.click('nav[aria-label=Collections] a:has-text("+ New")');
+    await page.fill('input[name=name]', 'tasks');
+    await page.click('button:has-text("+ Add field")');
+    // Wait for the new row: .last() would otherwise still find the default "title" row and rename it.
+    await page.locator('input[aria-label="Field name"]').nth(1).waitFor();
+    const fieldName = page.locator('input[aria-label="Field name"]').last();
+    await fieldName.fill('label');
+    await page.click('button:has-text("Save collection")');
+    for (let i = 0; i < 50; i++) {
+      const res = await s.api('/api/collections/tasks');
+      if (res.ok) {
+        const c = await res.json();
+        if (!c.fields.some((f) => f.name === 'label') || !c.fields.some((f) => f.name === 'title')) throw new Error(`collection exists with fields ${c.fields.map((f) => f.name)}`);
+        return `fields: ${c.fields.map((f) => f.name).join(', ')}`;
+      }
+      await page.waitForTimeout(100);
+    }
+    throw new Error('GET /api/collections/tasks never returned 200');
+  });
+  await step('geoPoint field: add it, then save a point in the dialog', async () => {
+    await page.click('nav[aria-label=Collections] a:has-text("+ New")');
+    await page.fill('input[name=name]', 'places');
+    await page.click('button:has-text("+ Add field")');
+    await page.locator('input[aria-label="Field name"]').nth(1).waitFor();
+    await page.locator('input[aria-label="Field name"]').last().fill('loc');
+    await page.locator('select[aria-label="Field type"]').last().selectOption('geoPoint');
+    await page.click('button:has-text("Save collection")');
+    await page.locator('h1', { hasText: 'places' }).waitFor();
+    await page.click('button:has-text("New record")');
+    const dialog = page.locator('dialog[open]');
+    await dialog.waitFor();
+    await dialog.locator('input[name=title]').fill('Sofia');
+    await dialog.locator('input[name="loc.lon"]').fill('23.3219');
+    await dialog.locator('input[name="loc.lat"]').fill('42.6977');
+    await dialog.locator('button[type=submit]').click();
+    await dialog.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => dialog.waitFor({ state: 'hidden' }));
+    const list = await (await s.api(`/api/collections/places/records?filter=${encodeURIComponent('loc.lat > 42 && loc.lon < 24')}`)).json();
+    if (list.totalItems !== 1) throw new Error(`API finds ${list.totalItems} matching records`);
+    return `API stores ${JSON.stringify(list.items[0].loc)}`;
+  });
+  await step('create a view collection: records are read-only', async () => {
+    await page.click('nav[aria-label=Collections] a:has-text("+ New")');
+    await page.fill('input[name=name]', 'note_titles');
+    await page.locator('select[name=type]').selectOption('view');
+    await page.fill('textarea[name=viewQuery]', 'SELECT id, title FROM notes');
+    await page.click('button:has-text("Save collection")');
+    await page.locator('h1', { hasText: 'note_titles' }).waitFor();
+    const c = await (await s.api('/api/collections/note_titles')).json();
+    if (c.type !== 'view' || c.fields.map((f) => f.name).join(',') !== 'id,title') throw new Error(`API shows ${c.type} with ${c.fields?.map((f) => f.name)}`);
+    await page.waitForFunction(() => document.querySelectorAll('tbody tr').length >= 3);
+    const rows = await page.locator('tbody tr').count();
+    const api = await count('note_titles');
+    if (rows !== api) throw new Error(`UI shows ${rows} rows, API has ${api}`);
+    if (await page.locator('button:has-text("New record"), tbody button:has-text("Delete")').count()) throw new Error('write buttons shown for a view');
+    await page.locator('tbody tr').first().click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.waitFor();
+    if (await dialog.locator('button[type=submit]').count()) throw new Error('the record dialog offers Save for a view');
+    if (!(await dialog.locator('input[name=title]').isDisabled())) throw new Error('view record inputs are editable');
+    await dialog.locator('button:has-text("Close")').click();
+    await dialog.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => dialog.waitFor({ state: 'hidden' }));
+    return `fields ${c.fields.map((f) => f.name).join(', ')}; ${rows} rows; no write controls`;
+  });
+  await step('import/export: the export lists every collection, a failed import shows its errors, an import adds one', async () => {
+    await page.click('nav[aria-label=System] a:has-text("Import/export")');
+    await page.waitForFunction(() => (document.querySelector('textarea[name=exportJson]')?.value ?? '').length > 0);
+    const exported = JSON.parse(await page.locator('textarea[name=exportJson]').inputValue());
+    const api = (await (await s.api('/api/collections?perPage=200')).json()).items;
+    if (exported.length !== api.length) throw new Error(`export has ${exported.length} collections, API ${api.length}`);
+    if (exported.some((c) => 'created' in c || 'updated' in c)) throw new Error('the export keeps timestamps');
+    const importButton = page.locator('button:text-is("Import")');
+    // the review names what deleteMissing would delete (nothing is imported here)
+    await page.fill('textarea[name=importJson]', JSON.stringify(exported.filter((c) => c.name !== 'tasks')));
+    await page.check('input[name=deleteMissing]');
+    await page.locator('.review .danger-text', { hasText: 'tasks' }).waitFor();
+    await page.click('button:text-is("Clear")');
+    // a failed check: the server's errors are shown and nothing is kept
+    await page.fill('textarea[name=importJson]', JSON.stringify([{ name: 'ui_bad', type: 'base', listRule: 'nope = 1' }]));
+    await page.locator('.review', { hasText: 'ui_bad' }).waitFor();
+    const errorsBefore = consoleErrors.length;
+    await importButton.click();
+    await page.locator('pre.error').waitFor();
+    // Chrome logs the expected 400 as a console error; keep any other error.
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
+    const errorText = await page.locator('pre.error').textContent();
+    if (!errorText.includes('listRule')) throw new Error(`error shown: ${errorText}`);
+    if ((await s.api('/api/collections/ui_bad')).ok) throw new Error('the failed import kept ui_bad');
+    // a good import: a new collection and a changed rule on an existing one
+    await page.fill('textarea[name=importJson]', JSON.stringify([
+      { name: 'ui_imported', type: 'base', listRule: '', fields: [{ name: 'title', type: 'text', max: 40 }] },
+      { name: 'tasks', viewRule: '' },
+    ]));
+    await page.locator('.review', { hasText: 'ui_imported' }).waitFor();
+    await importButton.click();
+    await page.locator('p.ok[role=status]', { hasText: 'Imported 2 collections' }).waitFor();
+    const c = await (await s.api('/api/collections/ui_imported')).json();
+    if (c.listRule !== '' || !c.fields?.some((f) => f.name === 'title' && f.max === 40)) throw new Error(`ui_imported: ${JSON.stringify(c).slice(0, 200)}`);
+    const tasks = await (await s.api('/api/collections/tasks')).json();
+    if (tasks.viewRule !== '' || !tasks.fields.some((f) => f.name === 'label')) throw new Error(`tasks after the import: viewRule ${tasks.viewRule}, fields ${tasks.fields.map((f) => f.name)}`);
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'ui_imported' }).waitFor();
+    return `${exported.length} collections exported; the failed import showed its errors; ui_imported created, tasks changed`;
+  });
+  await step('edit a collection: rename it and a field (data kept), then remove the field', async () => {
+    const before = await (await s.api('/api/collections/ui_imported')).json();
+    const titleId = before.fields.find((f) => f.name === 'title').id;
+    await s.api('/api/collections/ui_imported/records', { method: 'POST', body: JSON.stringify({ title: 'Hello' }) });
+    await page.locator('nav[aria-label=Collections] a[href$="/collections/ui_imported"]').click();
+    await page.locator('h1', { hasText: 'ui_imported' }).waitFor();
+    await page.click('button:has-text("Edit collection")');
+    await page.fill('input[aria-label="Collection name"]', 'ui_renamed');
+    const names = page.locator('input[aria-label="Field name"]');
+    await names.first().waitFor();
+    await names.first().fill('heading');
+    await page.click('button:has-text("Save collection")');
+    await page.locator('h1', { hasText: 'ui_renamed' }).waitFor();
+    const renamed = await (await s.api('/api/collections/ui_renamed')).json();
+    const heading = renamed.fields?.find((f) => f.name === 'heading');
+    if (heading?.id !== titleId) throw new Error(`fields after the rename: ${JSON.stringify(renamed.fields?.map((f) => [f.name, f.id]))}`);
+    const rows = (await (await s.api('/api/collections/ui_renamed/records')).json()).items;
+    if (rows.length !== 1 || rows[0].heading !== 'Hello') throw new Error(`records after the rename: ${JSON.stringify(rows)}`);
+    await page.click('button:has-text("Edit collection")');
+    await page.click('button[aria-label="Remove field heading"]');
+    await page.locator('button[aria-label="Keep field heading"]').waitFor();
+    await page.click('button:has-text("Save collection")');
+    for (let i = 0; i < 50; i++) {
+      const c = await (await s.api('/api/collections/ui_renamed')).json();
+      if (!c.fields.some((f) => f.name === 'heading')) return `ui_imported renamed to ui_renamed, title to heading (same id, data kept), then heading removed: ${c.fields.map((f) => f.name).join(', ')}`;
+      await page.waitForTimeout(100);
+    }
+    throw new Error('heading was never removed');
+  });
+  await step('auth options: identity field error, then manageRule and a token lifetime', async () => {
+    await page.locator('nav[aria-label=Collections] a[href$="/collections/users"]').click();
+    await page.locator('h1', { hasText: 'users' }).waitFor();
+    await page.click('button:has-text("Edit collection")');
+    await page.locator('input[name=identityFields]').waitFor();
+    // "name" has no UNIQUE index, so PocketBase's check refuses it.
+    await page.fill('input[name=identityFields]', 'email,name');
+    const errorsBefore = consoleErrors.length;
+    await page.click('button:has-text("Save collection")');
+    const error = page.locator('form p.error');
+    await error.waitFor();
+    // Chrome logs the expected 400 as a console error; keep any other error.
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
+    const message = await error.innerText();
+    if (!message.includes('UNIQUE')) throw new Error(`error shown: ${message}`);
+    await page.fill('input[name=identityFields]', 'email');
+    // Inputs with a bound [name] carry it only inside Angular's form; they are found by their aria-label.
+    await page.locator('input[aria-label="manageRule locked"]').uncheck();
+    await page.fill('input[aria-label="manageRule"]', '@request.auth.id = "nobody"');
+    await page.fill('input[aria-label="authToken duration"]', '3600');
+    await page.click('button:has-text("Save collection")');
+    await page.locator('input[name=identityFields]').waitFor({ state: 'detached' });
+    const c = await (await s.api('/api/collections/users')).json();
+    if (c.manageRule !== '@request.auth.id = "nobody"' || c.authToken?.duration !== 3600 || c.passwordAuth?.identityFields?.join() !== 'email')
+      throw new Error(`API shows manageRule ${c.manageRule}, authToken ${c.authToken?.duration}, identityFields ${c.passwordAuth?.identityFields}`);
+    return `"${message.slice(0, 60)}", then manageRule, authToken ${c.authToken.duration} s`;
+  });
+  await step('OAuth2: missing secret error, then a provider that auth-methods lists', async () => {
+    await page.locator('nav[aria-label=Collections] a[href$="/collections/users"]').click();
+    await page.locator('h1', { hasText: 'users' }).waitFor();
+    await page.click('button:has-text("Edit collection")');
+    await page.locator('input[name=oauth2Enabled]').check();
+    await page.locator('select[aria-label="Provider to add"]').selectOption('github');
+    await page.click('button:has-text("+ Add provider")');
+    await page.fill('input[aria-label="github client id"]', 'admin-ui-client');
+    const errorsBefore = consoleErrors.length;
+    await page.click('button:has-text("Save collection")');
+    const error = page.locator('form p.error');
+    await error.waitFor();
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
+    const message = await error.innerText();
+    if (!message.includes('oauth2.providers.0.clientSecret')) throw new Error(`error shown: ${message}`);
+    await page.fill('input[aria-label="github client secret"]', 'admin-ui-secret');
+    await page.click('button:has-text("Save collection")');
+    await page.locator('input[name=oauth2Enabled]').waitFor({ state: 'detached' });
+    const methods = await (await fetch(`${s.url}/api/collections/users/auth-methods`)).json();
+    const github = methods.oauth2?.providers?.find((p) => p.name === 'github');
+    if (!methods.oauth2?.enabled || !github?.authURL.includes('client_id=admin-ui-client'))
+      throw new Error(`auth-methods: ${JSON.stringify(methods.oauth2).slice(0, 200)}`);
+    return `"${message.slice(0, 70)}", then auth-methods lists ${github.displayName}`;
+  });
+  await step('OAuth2: Apple client secret generated in the form', async () => {
+    await page.locator('nav[aria-label=Collections] a[href$="/collections/users"]').click();
+    await page.locator('h1', { hasText: 'users' }).waitFor();
+    await page.click('button:has-text("Edit collection")');
+    await page.locator('select[aria-label="Provider to add"]').selectOption('apple');
+    await page.click('button:has-text("+ Add provider")');
+    await page.fill('input[aria-label="apple client id"]', 'com.example.web');
+    await page.click('button:has-text("Generate secret")');
+    await page.fill('input[aria-label="Apple team id"]', 'ABCDE12345');
+    await page.fill('input[aria-label="Apple key id"]', 'KEY1234567');
+    // No key yet: the server's validation error is shown.
+    const errorsBefore = consoleErrors.length;
+    await page.click('button:has-text("Generate and fill the client secret")');
+    const error = page.locator('.provider [role=alert]');
+    await error.waitFor();
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
+    const message = await error.innerText();
+    if (!message.includes('privateKey: Cannot be blank.')) throw new Error(`error shown: ${message}`);
+    const key = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    await page.fill('textarea[aria-label="Apple private key"]', key.privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    await page.click('button:has-text("Generate and fill the client secret")');
+    await page.locator('.provider [role=status]').waitFor();
+    const secret = await page.locator('input[aria-label="apple client secret"]').inputValue();
+    const [h, c, sig] = secret.split('.');
+    const claims = JSON.parse(Buffer.from(c ?? '', 'base64url').toString() || '{}');
+    const verifies = !!sig && verify('sha256', Buffer.from(`${h}.${c}`), { key: key.publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url'));
+    if (!verifies || claims.sub !== 'com.example.web' || claims.iss !== 'ABCDE12345' || claims.exp - claims.iat !== 15777000)
+      throw new Error(`secret in the form: verifies ${verifies}, claims ${JSON.stringify(claims)}`);
+    await page.click('button:has-text("Save collection")');
+    await page.locator('input[name=oauth2Enabled]').waitFor({ state: 'detached' });
+    const methods = await (await fetch(`${s.url}/api/collections/users/auth-methods`)).json();
+    const apple = methods.oauth2?.providers?.find((p) => p.name === 'apple');
+    if (!apple?.authURL.includes('client_id=com.example.web')) throw new Error(`auth-methods: ${JSON.stringify(methods.oauth2).slice(0, 200)}`);
+    return `"${message.slice(0, 60)}", then a secret that verifies (${claims.exp - claims.iat} s); auth-methods lists ${apple.displayName}`;
+  });
+  await step('settings: validation error, then save', async () => {
+    await page.click('nav[aria-label=System] a:has-text("Settings")');
+    await page.locator('h1', { hasText: 'Settings' }).waitFor();
+    await page.locator('input[name=appName]').waitFor();
+    await page.fill('input[name=appURL]', 'not a url');
+    const errorsBefore = consoleErrors.length;
+    await page.click('button:has-text("Save settings")');
+    await page.locator('p.error', { hasText: 'Must be a valid URL.' }).first().waitFor({ timeout: 5000 });
+    // Chrome logs the expected 400 as a console error; keep any other error.
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
+    await page.fill('input[name=appURL]', 'https://admin-test.example.com');
+    await page.fill('input[name=appName]', 'Admin UI test');
+    await page.fill('input[name=maxDays]', '9');
+    await page.click('button:has-text("Save settings")');
+    await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+    const saved = await (await s.api('/api/settings')).json();
+    const got = `${saved.meta.appName} | ${saved.meta.appURL} | maxDays ${saved.logs.maxDays}`;
+    if (got !== 'Admin UI test | https://admin-test.example.com | maxDays 9') throw new Error(`API shows ${got}`);
+    return 'API confirms the invalid URL was refused and the new values saved';
+  });
+  await step('settings: enable the batch API, then a batch request works', async () => {
+    const batch = () => s.api('/api/batch', { method: 'POST', body: JSON.stringify({ requests: [
+      { method: 'POST', url: '/api/collections/notes/records', body: { title: 'batch from admin test', owner: s.userId } }] }) });
+    const off = (await batch()).status;
+    if (off !== 403) throw new Error(`batch before enabling answered ${off}, expected 403`);
+    await page.check('input[name=batchEnabled]');
+    await page.fill('input[name=batchMaxRequests]', '10');
+    await page.click('button:has-text("Save settings")');
+    await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+    const saved = (await (await s.api('/api/settings')).json()).batch;
+    if (!saved.enabled || saved.maxRequests !== 10) throw new Error(`API shows batch ${JSON.stringify(saved)}`);
+    const on = await batch();
+    if (on.status !== 200 || (await count('notes', "title = 'batch from admin test'")) !== 1) throw new Error(`batch after enabling answered ${on.status}`);
+    // Leave the data as the restore step expects it.
+    await s.api(`/api/collections/notes/records/${(await on.json())[0].body.id}`, { method: 'DELETE' });
+    return 'batch refused while off; enabled in the UI; a batch create then worked';
+  });
+  await step('settings: a rate limit rule limits guests, then off again', async () => {
+    const section = page.locator('[data-rate-limits]');
+    const save = async (expected) => {
+      await page.click('button:has-text("Save settings")');
+      await expected.waitFor({ timeout: 5000 });
+    };
+    const saved = page.locator('[role=status]', { hasText: 'Saved.' });
+    const health = async (n) => { const out = []; for (let i = 0; i < n; i++) out.push((await fetch(`${s.url}/api/health`)).status); return out.join(' '); };
+    await section.locator('input[name=rateEnabled]').check();
+    await section.locator('.rule').first().waitFor(); // the default rules, drawn after the check
+    const before = await section.locator('.rule').count();
+    await section.locator('button:has-text("Add rule")').click();
+    const rule = section.locator('.rule').nth(before);
+    await rule.waitFor();
+    const errorsBefore = consoleErrors.length;
+    await save(section.locator('p.error', { hasText: 'Cannot be blank.' }));
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 400/.test(m)));
+    await rule.locator('input[name=ruleLabel]').fill('GET /api/health');
+    await rule.locator('input[name=ruleMax]').fill('2');
+    await rule.locator('input[name=ruleDuration]').fill('60');
+    await rule.locator('select[name=ruleAudience]').selectOption('@guest');
+    await save(saved);
+    const stored = (await (await s.api('/api/settings')).json()).rateLimits;
+    const last = JSON.stringify(stored.rules.at(-1));
+    if (!stored.enabled || stored.rules.length !== before + 1 || !/"label":"GET \/api\/health"/.test(last) || !/"audience":"@guest"/.test(last)) throw new Error(`API shows ${JSON.stringify(stored)}`);
+    const limited = await health(3);
+    if (limited !== '200 200 429') throw new Error(`three guest requests answered ${limited}`);
+    await rule.locator('button:has-text("Remove")').click();
+    await section.locator('input[name=rateEnabled]').uncheck();
+    await save(saved);
+    for (let i = 0; i < 50 && (await (await s.api('/api/settings')).json()).rateLimits.enabled; i++) await page.waitForTimeout(100);
+    const after = (await (await s.api('/api/settings')).json()).rateLimits;
+    if (after.enabled || after.rules.length !== before || (await health(3)) !== '200 200 200') throw new Error(`after switching off: ${JSON.stringify(after)}`);
+    return 'an empty rule refused; 2 a minute for guests: 200 200 429; removed and off again: no limit';
+  });
+  await step('settings: automatic backups scheduled, shown on the Backups page, then off again', async () => {
+    const section = page.locator('[data-backup-schedule]');
+    const save = async () => { await page.click('button:has-text("Save settings")'); await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 }); };
+    const stored = async () => { const b = (await (await s.api('/api/settings')).json()).backups; return `${b.cron}|${b.cronMaxKeep}`; };
+    const until = async (want) => { let got; for (let i = 0; i < 50; i++) { got = await stored(); if (got === want) return; await page.waitForTimeout(100); } throw new Error(`API shows ${got}, expected ${want}`); };
+    await section.locator('select[name=backupPreset]').selectOption('0 0 * * 0');
+    await section.locator('input[name=backupKeep]').fill('4');
+    await save();
+    await until('0 0 * * 0|4');
+    await section.locator('select[name=backupPreset]').selectOption('custom');
+    await section.locator('input[name=backupCron]').fill('30 2 * * *');
+    await save();
+    await until('30 2 * * *|4');
+    const jobs = await (await s.api('/api/crons')).json();
+    if (!jobs.some((j) => j.id === '__pbAutoBackup__' && j.expression === '30 2 * * *')) throw new Error(`cron jobs: ${JSON.stringify(jobs)}`);
+    await page.click('nav[aria-label=System] a:has-text("Backups")');
+    await page.locator('[data-schedule]', { hasText: '30 2 * * * (UTC), the newest 4 kept' }).waitFor({ timeout: 5000 });
+    await page.click('[data-schedule] a');
+    await section.locator('select[name=backupPreset]').waitFor();
+    if ((await section.locator('select[name=backupPreset]').inputValue()) !== 'custom') throw new Error('the page does not show the custom schedule');
+    await section.locator('select[name=backupPreset]').selectOption('');
+    await save();
+    await until('|4');
+    return 'weekly, then a custom time, each in the API and as a cron job; the Backups page shows it; off again';
+  });
+  await step('settings: S3 for files and backups, test buttons, then off again', async () => {
+    const s3 = await startS3({ buckets: ['files', 'backups'] });
+    try {
+      const fill = async (test, form, bucket) => {
+        const section = page.locator(`fieldset[data-s3=${test}]`);
+        await section.locator(`input[name=${form}Enabled]`).check();
+        await section.locator(`input[name=${form}Endpoint]`).fill(s3.url);
+        await section.locator(`input[name=${form}Bucket]`).fill(bucket);
+        await section.locator(`input[name=${form}Region]`).fill(s3.region);
+        await section.locator(`input[name=${form}AccessKey]`).fill(s3.accessKey);
+        await section.locator(`input[name=${form}Secret]`).fill(s3.secret);
+        await section.locator(`input[name=${form}ForcePathStyle]`).check();
+        return section;
+      };
+      const files = await fill('storage', 's3', 'files');
+      const backups = await fill('backups', 'backupsS3', 'backups');
+      await page.click('button:has-text("Save settings")');
+      await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+      for (const section of [files, backups]) {
+        await section.locator('button:has-text("Test the saved settings")').click();
+        await section.locator('[role=status]', { hasText: 'Connection works' }).waitFor({ timeout: 10_000 });
+      }
+      // A record file and a backup now go to the buckets.
+      const form = new FormData();
+      form.append('title', 'note on S3');
+      form.append('owner', s.userId);
+      form.append('attachment', new Blob(['stored on S3\n']), 'on-s3.txt');
+      const rec = await (await fetch(`${s.url}/api/collections/notes/records`, { method: 'POST', headers: { authorization: s.token }, body: form })).json();
+      if (!s3.keys('files').some((k) => k.endsWith('/' + rec.attachment))) throw new Error(`files bucket holds: ${s3.keys('files').join(', ') || 'nothing'}`);
+      await s.api(`/api/collections/notes/records/${rec.id}`, { method: 'DELETE' });
+      const created = await s.api('/api/backups', { method: 'POST', body: JSON.stringify({ name: 'on_s3.zip' }) });
+      if (created.status !== 204 || !s3.keys('backups').includes('on_s3.zip')) throw new Error(`backup on S3: ${created.status}, bucket holds ${s3.keys('backups').join(', ') || 'nothing'}`);
+      await s.api('/api/backups/on_s3.zip', { method: 'DELETE' });
+      // Off again, so the restore step below uses the local backups.
+      await files.locator('input[name=s3Enabled]').uncheck();
+      await backups.locator('input[name=backupsS3Enabled]').uncheck();
+      await page.click('button:has-text("Save settings")');
+      await page.locator('[role=status]', { hasText: 'Saved.' }).waitFor({ timeout: 5000 });
+      let saved; // "Saved." is still shown from the first save, so ask the API until the change is there
+      for (let i = 0; i < 50; i++) {
+        saved = await (await s.api('/api/settings')).json();
+        if (!saved.s3.enabled && !saved.backups.s3.enabled) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (saved.s3.enabled || saved.backups.s3.enabled) throw new Error('API still shows S3 enabled');
+      return 'saved in the UI, both tests passed, a record file and a backup reached the buckets, switched off';
+    } finally {
+      await s3.stop();
+    }
+  });
+  // Emails (B8) through a fake SMTP server (tests/lib/smtp.mjs); the links in the emails open the public confirm pages.
+  const smtp = await startSmtp({ username: 'mailer', password: 'mail-pass' });
+  try {
+    const linkIn = (m, kind) => new RegExp(`href="([^"]*/_/#/auth/confirm-${kind}/[^"]+)"`).exec(mailParts(m.raw)['text/html'] ?? '')?.[1];
+    const subjectOf = (m) => /^Subject: (.*)$/m.exec(m.raw)?.[1];
+    // A page of its own for the email links, as a user would open them from a mail client.
+    const openLink = async (url) => {
+      const p = await context.newPage();
+      p.on('pageerror', (e) => consoleErrors.push(e.message));
+      p.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+      await p.goto(url);
+      return p;
+    };
+    await step('mail settings: SMTP saved in the UI, then a test email arrives', async () => {
+      await page.click('nav[aria-label=System] a:has-text("Settings")');
+      await page.locator('h1', { hasText: 'Settings' }).waitFor();
+      const mail = page.locator('fieldset[data-mail]');
+      await mail.locator('input[name=senderName]').waitFor();
+      await page.fill('input[name=appURL]', s.url); // the email links then open this server
+      await mail.locator('input[name=senderName]').fill('Admin Test');
+      await mail.locator('input[name=senderAddress]').fill('noreply@example.test');
+      await mail.locator('input[name=smtpEnabled]').check();
+      await mail.locator('input[name=smtpHost]').fill('127.0.0.1');
+      await mail.locator('input[name=smtpPort]').fill(String(smtp.port));
+      await mail.locator('input[name=smtpUsername]').fill('mailer');
+      await mail.locator('input[name=smtpPassword]').fill('mail-pass');
+      await page.click('button:has-text("Save settings")');
+      let saved; // "Saved." may still show from an earlier save, so ask the API until the change is there
+      for (let i = 0; i < 50; i++) {
+        saved = await (await s.api('/api/settings')).json();
+        if (saved.smtp.enabled) break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      if (!saved.smtp.enabled || saved.smtp.port !== smtp.port || saved.meta.senderAddress !== 'noreply@example.test')
+        throw new Error(`API shows smtp ${JSON.stringify(saved.smtp)}, sender ${saved.meta.senderAddress}`);
+      if ('password' in saved.smtp) throw new Error('the API returned the SMTP password');
+      await mail.locator('input[name=testTo]').fill('test-to@example.test');
+      await mail.locator('select[name=testTemplate]').selectOption('password-reset');
+      await mail.locator('select[name=testCollection]').selectOption('users');
+      await mail.locator('button:has-text("Send test email")').click();
+      await mail.locator('[role=status]', { hasText: 'Sent to test-to@example.test' }).waitFor({ timeout: 10_000 });
+      const m = await smtp.waitFor((x) => x.to.includes('test-to@example.test'));
+      if (!/Reset your Admin UI test password/.test(subjectOf(m) ?? '')) throw new Error(`test email subject: ${subjectOf(m)}`);
+      return `SMTP on port ${smtp.port}; test email "${subjectOf(m)}" from ${m.from}`;
+    });
+    await step('email templates: a new verification subject is used', async () => {
+      await page.locator('nav[aria-label=Collections] a[href$="/collections/users"]').click();
+      await page.locator('h1', { hasText: 'users' }).waitFor();
+      await page.click('button:has-text("Edit collection")');
+      await page.locator('details.template summary', { hasText: 'Verification' }).click();
+      await page.fill('input[aria-label="verificationTemplate subject"]', 'Please verify your {APP_NAME} account');
+      await page.click('button:has-text("Save collection")');
+      await page.locator('input[name=otpEnabled]').waitFor({ state: 'detached' });
+      const c = await (await s.api('/api/collections/users')).json();
+      if (c.verificationTemplate?.subject !== 'Please verify your {APP_NAME} account' || !c.resetPasswordTemplate?.body.includes('{TOKEN}'))
+        throw new Error(`API shows ${JSON.stringify(c.verificationTemplate).slice(0, 120)}`);
+      smtp.clear();
+      const res = await fetch(`${s.url}/api/collections/users/request-verification`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ann@example.test' }) });
+      const m = await smtp.waitFor((x) => x.to.includes('ann@example.test'));
+      if (res.status !== 204 || subjectOf(m) !== 'Please verify your Admin UI test account') throw new Error(`request ${res.status}, subject ${subjectOf(m)}`);
+      return `subject "${subjectOf(m)}"; other templates untouched`;
+    });
+    await step('email links: the confirm pages verify, reset the password and change the email', async () => {
+      const done = [];
+      // A token without its claims is refused on the page, without a request.
+      let p = await openLink(`${s.url}/_/#/auth/confirm-verification/not-a-token`);
+      await p.locator('[role=alert]', { hasText: 'Invalid or expired verification token.' }).waitFor();
+      await p.close();
+      // Verification: confirmed as the page opens.
+      const verify = linkIn(await smtp.waitFor((x) => x.to.includes('ann@example.test')), 'verification');
+      if (!verify?.startsWith(s.url)) throw new Error(`verification link: ${verify}`);
+      p = await openLink(verify);
+      await p.locator('[role=status]', { hasText: 'Successfully verified ann@example.test.' }).waitFor({ timeout: 10_000 });
+      await p.close();
+      const user = () => s.api(`/api/collections/users/records/${s.userId}`).then((r) => r.json());
+      if (!(await user()).verified) throw new Error('the API shows the user unverified');
+      done.push('verified');
+      // Password reset: the new password, twice.
+      smtp.clear();
+      await fetch(`${s.url}/api/collections/users/request-password-reset`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'ann@example.test' }) });
+      p = await openLink(linkIn(await smtp.waitFor((x) => x.to.includes('ann@example.test')), 'password-reset'));
+      await p.locator('text=Type your new password for').waitFor();
+      await p.fill('input[name=password]', 'new-password-1');
+      await p.fill('input[name=passwordConfirm]', 'new-password-1');
+      await p.click('button:has-text("Set new password")');
+      await p.locator('[role=status]', { hasText: 'The password was successfully changed.' }).waitFor({ timeout: 10_000 });
+      await p.close();
+      const signIn = (identity, password) => fetch(`${s.url}/api/collections/users/auth-with-password`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity, password }) });
+      const signedIn = await signIn('ann@example.test', 'new-password-1');
+      if (signedIn.status !== 200) throw new Error(`sign-in with the new password answered ${signedIn.status}`);
+      done.push('password reset');
+      // Email change: requested by the signed-in user, confirmed with the password.
+      smtp.clear();
+      const annToken = (await signedIn.json()).token;
+      const req = await fetch(`${s.url}/api/collections/users/request-email-change`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: annToken }, body: JSON.stringify({ newEmail: 'ann2@example.test' }) });
+      if (req.status !== 204) throw new Error(`request-email-change answered ${req.status}`);
+      p = await openLink(linkIn(await smtp.waitFor((x) => x.to.includes('ann2@example.test')), 'email-change'));
+      await p.locator('strong', { hasText: 'ann2@example.test' }).waitFor();
+      await p.fill('input[name=password]', 'new-password-1');
+      await p.click('button:has-text("Confirm new email")');
+      await p.locator('[role=status]', { hasText: 'The email was successfully changed.' }).waitFor({ timeout: 10_000 });
+      await p.close();
+      if ((await user()).email !== 'ann2@example.test' || (await signIn('ann2@example.test', 'new-password-1')).status !== 200)
+        throw new Error(`the API shows ${(await user()).email}`);
+      done.push('email changed');
+      return done.join(', ') + ' through the links in the emails';
+    });
+    await step('superuser: "Forgotten password" emails a link to the reset page', async () => {
+      // Not submitted: a new superuser password would end this test's own superuser session.
+      smtp.clear();
+      const p = await openLink(`${s.url}/_/#/login`);
+      await p.click('a:has-text("Forgotten password")');
+      // The sign-in page has an email input too: wait for the reset form, or a slow machine fills the old page's input
+      // and the form is sent empty (a 400).
+      await p.locator('button:has-text("Send recovery link")').waitFor();
+      await p.fill('input[name=email]', s.email);
+      await p.click('button:has-text("Send recovery link")');
+      await p.locator('[role=status]', { hasText: 'for the recovery link!' }).waitFor({ timeout: 10_000 });
+      await p.close();
+      const link = linkIn(await smtp.waitFor((x) => x.to.includes(s.email)), 'password-reset');
+      const reset = await openLink(link);
+      await reset.locator('strong', { hasText: s.email }).waitFor();
+      const shown = await reset.locator('input[name=passwordConfirm]').count();
+      await reset.close();
+      if (shown !== 1) throw new Error('the reset page shows no password form');
+      return 'recovery email sent; its link opens the new-password form for the superuser';
+    });
+  } finally {
+    await smtp.stop();
+  }
+
+  await step('backups: restore brings the old data back', async () => {
+    // The backup from 'create a backup' has the seed notes; add one more, restore, and the extra note must be gone.
+    const before = await count('notes');
+    await s.api('/api/collections/notes/records', { method: 'POST', body: JSON.stringify({ title: 'after the backup', owner: s.userId }) });
+    if ((await count('notes')) !== before + 1) throw new Error('could not add the extra note');
+    await page.click('nav[aria-label=System] a:has-text("Backups")');
+    await page.locator('h1', { hasText: 'Backups' }).waitFor();
+    const key = (await (await s.api('/api/backups')).json())[0].key;
+    await page.locator('tbody tr', { hasText: key }).locator('button:has-text("Restore")').click();
+    await page.locator('[role=status]', { hasText: 'Restored' }).waitFor({ timeout: 30_000 });
+    const after = await count('notes');
+    const extra = await count('notes', "title = 'after the backup'");
+    if (extra !== 0 || after !== before) throw new Error(`after restore: ${after} notes (expected ${before}), extra note count ${extra}`);
+    return `${before + 1} -> ${after} notes`;
+  });
+  await step('backups: upload, download link, delete', async () => {
+    const key = (await (await s.api('/api/backups')).json())[0].key;
+    const token = (await (await s.api('/api/files/token', { method: 'POST' })).json()).token;
+    const bytes = Buffer.from(await (await fetch(`${s.url}/api/backups/${encodeURIComponent(key)}?token=${token}`)).arrayBuffer());
+    await page.setInputFiles('input[name=upload]', { name: 'uploaded_copy.zip', mimeType: 'application/zip', buffer: bytes });
+    await page.locator('tbody tr', { hasText: 'uploaded_copy.zip' }).waitFor({ timeout: 10_000 });
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 10_000 }),
+      page.locator('tbody tr', { hasText: 'uploaded_copy.zip' }).locator('button:has-text("Download")').click(),
+    ]);
+    if (download.suggestedFilename() !== 'uploaded_copy.zip') throw new Error(`download named ${download.suggestedFilename()}`);
+    await page.locator('tbody tr', { hasText: 'uploaded_copy.zip' }).locator('button:has-text("Delete")').click();
+    await page.locator('tbody tr', { hasText: 'uploaded_copy.zip' }).waitFor({ state: 'detached', timeout: 10_000 });
+    const keys = (await (await s.api('/api/backups')).json()).map((b) => b.key);
+    if (keys.includes('uploaded_copy.zip')) throw new Error('API still lists the deleted backup');
+    return `uploaded ${(bytes.length / 1024).toFixed(0)} KB, downloaded, deleted`;
+  });
+  await step('truncate a collection: every record deleted', async () => {
+    await s.api('/api/collections', { method: 'POST', body: JSON.stringify({ name: 'ui_truncate', type: 'base', listRule: '', viewRule: '', fields: [{ name: 'title', type: 'text' }] }) });
+    for (const t of ['one', 'two', 'three'])
+      await s.api('/api/collections/ui_truncate/records', { method: 'POST', body: JSON.stringify({ title: t }) });
+    await page.goto(`${s.url}/_/#/collections/ui_truncate`);
+    await page.reload();
+    await page.locator('h1', { hasText: 'ui_truncate' }).waitFor();
+    await page.locator('tbody tr.clickable').first().waitFor();
+    const before = await count('ui_truncate');
+    await page.click('button:has-text("Truncate")');
+    const ask = page.locator('dialog[open]');
+    await ask.locator('input[name=confirmName]').fill('ui_truncate');
+    await ask.locator('button[type=submit]').click();
+    await page.locator('tbody td', { hasText: 'No records.' }).waitFor({ timeout: 10_000 });
+    const after = await count('ui_truncate');
+    await s.api('/api/collections/ui_truncate', { method: 'DELETE' });
+    if (after !== 0) throw new Error(`${after} records left`);
+    return `${before} -> ${after} records`;
+  });
+  // ---------- the tools that came with TASKS B37 ----------
+  const until = async (what, test) => {
+    for (let i = 0; i < 60; i++) { const v = await test(); if (v) return v; await page.waitForTimeout(100); }
+    throw new Error(`never happened: ${what}`);
+  };
+  const json = async (path, init) => (await s.api(path, init)).json();
+  const post = (path, body) => json(path, { method: 'POST', body: JSON.stringify(body) });
+  const open = async (name) => {
+    await page.goto(`${s.url}/_/#/collections/${name}`);
+    await page.reload();
+    await page.locator('h1', { hasText: name }).waitFor();
+  };
+  // Chrome logs an expected 400 as a console error; any other error is kept.
+  const expect400 = async (work) => {
+    const before = consoleErrors.length;
+    await work();
+    consoleErrors.push(...consoleErrors.splice(before).filter((m) => !/status of 400/.test(m)));
+  };
+  const confirmName = async (name) => {
+    const dialog = page.locator('dialog[open]');
+    await dialog.waitFor();
+    const button = dialog.locator('button[type=submit]');
+    await dialog.locator('input[name=confirmName]').fill(name + 'x');
+    if (!(await button.isDisabled())) throw new Error('the button works without the right name');
+    await dialog.locator('input[name=confirmName]').fill(name);
+    await button.click();
+  };
+  const fieldBox = (name) => page.locator(`.field[data-field="${name}"]`);
+
+  await step('field options: a select, limits and a relation in a new collection, then changed and reordered', async () => {
+    await page.click('nav[aria-label=Collections] a:has-text("+ New")');
+    await page.fill('input[name=name]', 'ui_opts');
+    await fieldBox('title').locator('summary').click();
+    await fieldBox('title').locator('input[name=max]').fill('12');
+    await fieldBox('title').locator('input[name=pattern]').fill('^[a-z ]+$');
+    await fieldBox('title').locator('input[name=help]').fill('Lower case only');
+    const add = async (name, type) => {
+      const n = await page.locator('input[aria-label="Field name"]').count();
+      await page.click('button:has-text("+ Add field")');
+      await page.locator('input[aria-label="Field name"]').nth(n).waitFor();
+      await page.locator('input[aria-label="Field name"]').nth(n).fill(name);
+      await page.locator('select[aria-label="Field type"]').nth(n).selectOption(type);
+      await fieldBox(name).waitFor();
+    };
+    await add('state', 'select');
+    await fieldBox('state').locator('textarea[name=values]').fill('new\nin progress, waiting\ndone');
+    await add('note', 'relation');
+    await page.locator('select[aria-label="Related collection of note"]').selectOption({ label: 'notes' });
+    await add('score', 'number');
+    await fieldBox('score').locator('summary').click();
+    await fieldBox('score').locator('input[name=min]').fill('-2');
+    await fieldBox('score').locator('input[name=onlyInt]').check();
+    await page.click('button:has-text("Save collection")');
+    await page.locator('h1', { hasText: 'ui_opts' }).waitFor();
+    let c = await json('/api/collections/ui_opts');
+    const f = (name) => c.fields.find((x) => x.name === name);
+    const notes = await json('/api/collections/notes');
+    if (f('title').max !== 12 || f('title').pattern !== '^[a-z ]+$' || f('title').help !== 'Lower case only') throw new Error(`title: ${JSON.stringify(f('title'))}`);
+    if (f('state').values.join('|') !== 'new|in progress, waiting|done' || f('state').maxSelect !== 1) throw new Error(`state: ${JSON.stringify(f('state'))}`);
+    if (f('note').collectionId !== notes.id) throw new Error(`note: ${JSON.stringify(f('note'))}`);
+    if (f('score').min !== -2 || f('score').max !== null || f('score').onlyInt !== true) throw new Error(`score: ${JSON.stringify(f('score'))}`);
+    const ids = Object.fromEntries(c.fields.map((x) => [x.name, x.id]));
+    await page.click('button:has-text("Edit collection")');
+    await fieldBox('state').locator('summary').click();
+    await fieldBox('state').locator('input[name=maxSelect]').fill('2');
+    await page.click('button[aria-label="Move score up"]');
+    await page.click('button[aria-label="Move score up"]');
+    await page.click('button:has-text("Save collection")');
+    c = await until('the change saved', async () => { const x = await json('/api/collections/ui_opts'); return x.fields.find((y) => y.name === 'state').maxSelect === 2 && x; });
+    const order = c.fields.map((x) => x.name).join();
+    if (order !== 'id,title,score,state,note,created,updated') throw new Error(`order: ${order}`);
+    if (c.fields.some((x) => ids[x.name] !== x.id)) throw new Error('a field lost its id');
+    return `title max 12 with a pattern, 3 select values, a relation, a number; then maxSelect 2 and the order ${order}`;
+  });
+  await step('indexes: a unique one is added, follows a renamed field, and goes with a removed one', async () => {
+    await open('ui_opts');
+    await page.click('button:has-text("Edit collection")');
+    await page.check('input[aria-label="Index on title"]');
+    await page.check('input[name=indexUnique]');
+    await page.click('button:has-text("+ Add index")');
+    await page.locator('textarea[aria-label="Index 1"]').waitFor();
+    await page.check('input[aria-label="Index on score"]');
+    await page.check('input[aria-label="Index on state"]');
+    await page.click('button:has-text("+ Add index")');
+    await page.locator('textarea[aria-label="Index 2"]').waitFor();
+    await page.click('button:has-text("Save collection")');
+    let c = await until('two indexes', async () => { const x = await json('/api/collections/ui_opts'); return x.indexes.length === 2 && x; });
+    if (!/^CREATE UNIQUE INDEX `idx_\w{10}` ON `ui_opts` \(`title`\)$/.test(c.indexes[0])) throw new Error(`index: ${c.indexes[0]}`);
+    await page.locator('textarea[aria-label="Index 1"]').waitFor({ state: 'detached' });
+    await page.click('button:has-text("Edit collection")');
+    await page.locator('input[aria-label="Field name"]').first().fill('heading');
+    await page.click('button[aria-label="Remove field score"]');
+    await page.click('button:has-text("Save collection")');
+    c = await until('one index left', async () => { const x = await json('/api/collections/ui_opts'); return x.indexes.length === 1 && x; });
+    if (!c.indexes[0].includes('(`heading`)')) throw new Error(`index after the rename: ${c.indexes[0]}`);
+    await post('/api/collections/ui_opts/records', { heading: 'same' });
+    const twice = await s.api('/api/collections/ui_opts/records', { method: 'POST', body: JSON.stringify({ heading: 'same' }) });
+    if (twice.status !== 400) throw new Error(`the second record with the same heading: ${twice.status}`);
+    return `${c.indexes[0]}; a second record with the same heading is refused`;
+  });
+  await step('view query: "Try the query" shows the error, then the fields and a sample', async () => {
+    await page.click('nav[aria-label=Collections] a:has-text("+ New")');
+    await page.locator('select[name=type]').selectOption('view');
+    await page.fill('textarea[name=viewQuery]', 'SELECT title FROM notes');
+    await expect400(async () => {
+      await page.click('button:has-text("Try the query")');
+      await page.locator('p.error', { hasText: 'missing required id column' }).waitFor();
+    });
+    await page.fill('textarea[name=viewQuery]', 'SELECT id, title FROM notes');
+    await page.click('button:has-text("Try the query")');
+    const table = page.locator('[aria-label="Sample of the view\'s records"]');
+    await table.waitFor();
+    const rows = await table.locator('tbody tr').count();
+    if (rows !== await count('notes')) throw new Error(`${rows} sample rows`);
+    await page.click('button:has-text("Cancel")');
+    return `the reason, then ${rows} rows of id and title`;
+  });
+  await step('auth options: OTP, MFA with a rule, and tokens made invalid', async () => {
+    const user = `ui-token-${Date.now()}@example.test`;
+    await post('/api/collections/users/records', { email: user, password: 'password123', passwordConfirm: 'password123' });
+    const signedIn = await post('/api/collections/users/auth-with-password', { identity: user, password: 'password123' });
+    const refresh = () => s.api('/api/collections/users/auth-refresh', { method: 'POST', headers: { authorization: signedIn.token } });
+    if ((await refresh()).status !== 200) throw new Error('the token does not work before');
+    await open('users');
+    await page.click('button:has-text("Edit collection")');
+    await page.check('input[name=otpEnabled]');
+    await page.fill('input[name=otpDuration]', '240');
+    await page.fill('input[name=otpLength]', '6');
+    await page.check('input[name=mfaEnabled]');
+    await page.fill('input[name=mfaDuration]', '900');
+    await page.fill('input[name=mfaRule]', 'name = "two factors"');
+    await page.check('input[aria-label="Invalidate auth tokens"]');
+    await page.click('button:has-text("Save collection")');
+    await page.locator('input[name=identityFields]').waitFor({ state: 'detached' });
+    const c = await json('/api/collections/users');
+    if (c.otp.duration !== 240 || c.otp.length !== 6 || !c.otp.enabled || !c.mfa.enabled || c.mfa.duration !== 900 || c.mfa.rule !== 'name = "two factors"')
+      throw new Error(`API shows ${JSON.stringify([c.otp, c.mfa])}`);
+    const after = (await refresh()).status;
+    if (after !== 401) throw new Error(`the old token still gives ${after}`);
+    await s.api('/api/collections/users', { method: 'PATCH', body: JSON.stringify({ mfa: { enabled: false }, otp: { enabled: false } }) });
+    return 'OTP 240 s with 6 digits, MFA 900 s with a rule; the old token gives 401';
+  });
+  await step('record dialog: pick a relation, then duplicate the record', async () => {
+    const note = (await json(`/api/collections/notes/records?filter=${encodeURIComponent("title = 'seed note 2'")}`)).items[0];
+    await open('ui_opts');
+    await page.click('button:has-text("New record")');
+    const dialog = page.locator('dialog[open]').first();
+    await dialog.locator('input[name=heading]').fill('picked');
+    if (!(await dialog.innerText()).includes('Lower case only')) throw new Error('the help text is missing');
+    await dialog.locator('button[aria-label="Pick note"]').click();
+    const picker = page.locator('sb-record-picker dialog[open]');
+    await picker.waitFor();
+    await picker.locator('input[name=pickerSearch]').fill('note 2');
+    await picker.locator('button:has-text("Search")').click();
+    await picker.locator('li', { hasText: 'seed note 2' }).waitFor();
+    await until('one match', async () => (await picker.locator('li').count()) === 1);
+    await picker.locator('li input').check();
+    await picker.locator('button:text-is("Use")').click();
+    await picker.waitFor({ state: 'detached' });
+    if ((await dialog.locator('input[name=note]').inputValue()) !== note.id) throw new Error('the id is not in the box');
+    await dialog.locator('button[type=submit]').click();
+    const row = page.locator('tbody tr', { hasText: 'picked' });
+    await row.waitFor();
+    await row.click();
+    await page.locator('dialog[open] button:has-text("Duplicate")').click();
+    await page.locator('dialog[open] h2', { hasText: 'New record' }).waitFor();
+    await page.locator('dialog[open] input[name=heading]').fill('picked again');
+    await page.locator('dialog[open] button[type=submit]').click();
+    await page.locator('tbody tr', { hasText: 'picked again' }).waitFor();
+    const n = await count('ui_opts', `note = '${note.id}'`);
+    if (n !== 2) throw new Error(`${n} records point to the note`);
+    return 'found by text, saved, and duplicated with the same relation';
+  });
+  await step('records: hide a column, then delete the ticked ones', async () => {
+    await open('ui_opts');
+    await page.locator('tbody tr.clickable').first().waitFor();
+    await page.locator('details.columns summary').click();
+    await page.uncheck('input[aria-label="Show column updated"]');
+    await page.locator('thead button', { hasText: 'updated' }).waitFor({ state: 'detached' });
+    await page.reload();
+    await page.locator('tbody tr.clickable').first().waitFor();
+    if (await page.locator('thead button', { hasText: 'updated' }).count()) throw new Error('the choice was forgotten');
+    const before = await count('ui_opts');
+    await page.locator('tbody tr', { hasText: 'picked again' }).locator('input[type=checkbox]').check();
+    await page.locator('tbody tr', { hasText: 'same' }).locator('input[type=checkbox]').check();
+    await page.click('button:has-text("Delete selected")');
+    await until('two records fewer', async () => (await count('ui_opts')) === before - 2);
+    return `${before} -> ${before - 2} records; the column stays hidden after a reload`;
+  });
+  await step('account actions: a token for a user works', async () => {
+    await open('users');
+    await page.locator('tbody tr', { hasText: 'ann' }).first().click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.locator('.account summary').click();
+    await dialog.locator('input[name=tokenSeconds]').fill('120');
+    await dialog.locator('button:has-text("Make a token")').click();
+    await dialog.locator('textarea[name=impersonateToken]').waitFor();
+    const token = await dialog.locator('textarea[name=impersonateToken]').inputValue();
+    const me = await s.api(`/api/collections/users/records/${s.userId}`, { headers: { authorization: token } });
+    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+    if (me.status !== 200 || claims.id !== s.userId || claims.refreshable !== false) throw new Error(`status ${me.status}, refreshable ${claims.refreshable}`);
+    await dialog.locator('button:has-text("Cancel")').click();
+    return 'a 120 s token that signs in as the user and cannot be renewed';
+  });
+  await step('SQL console: a query, an error, a change, and the earlier queries', async () => {
+    await page.click('nav[aria-label=System] a:has-text("SQL console")');
+    await page.fill('#sql-query', 'SELECT id, title, NULL AS empty_one FROM notes ORDER BY title');
+    await page.press('#sql-query', 'Control+Enter');
+    const table = page.locator('[aria-label="Query result"]');
+    await table.waitFor();
+    const rows = await table.locator('tbody tr').count();
+    if (rows !== await count('notes')) throw new Error(`${rows} rows`);
+    if (!(await table.innerText()).includes('NULL')) throw new Error('NULL is not shown');
+    await expect400(async () => {
+      await page.fill('#sql-query', 'SELECT nope FROM notes');
+      await page.click('button:text-is("Run")');
+      await page.locator('pre.error', { hasText: 'no such column: nope' }).waitFor();
+    });
+    await page.fill('#sql-query', "UPDATE notes SET title = 'seed note 3!' WHERE title = 'seed note 3'");
+    await page.click('button:text-is("Run")');
+    await page.locator('p[role=status]', { hasText: '1 row(s) changed' }).waitFor();
+    if (await count('notes', "title = 'seed note 3!'") !== 1) throw new Error('the change is not in the API');
+    const earlier = await page.locator('select[name=history] option').count();
+    if (earlier !== 3) throw new Error(`${earlier - 1} earlier queries listed`); // the one that failed isn't kept
+    return `${rows} rows, the error text, 1 row changed, 2 earlier queries`;
+  });
+  await step('logs: an entry opens, then every entry is deleted', async () => {
+    await page.click('nav[aria-label=System] a:has-text("Logs")');
+    await page.locator('tbody tr.clickable').first().click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.locator('pre', { hasText: '"status"' }).waitFor();
+    await dialog.locator('button:has-text("Close")').click();
+    await dialog.waitFor({ state: 'detached' });
+    await page.click('button:has-text("Delete all entries")');
+    const left = await until('an almost empty log', async () => { const l = await json('/api/logs?perPage=1'); return l.totalItems < 20 && { n: l.totalItems }; });
+    if (!(await page.locator('footer').innerText()).includes('kept')) throw new Error('how long entries are kept is not shown');
+    return `the entry's data shown; ${left.n} entries after it`;
+  });
+  await step('delete a collection: only once its name is typed', async () => {
+    await open('ui_opts');
+    await page.click('button:has-text("Delete collection")');
+    await page.locator('dialog[open] button:has-text("Cancel")').click();
+    await page.locator('dialog[open]').waitFor({ state: 'detached' });
+    if ((await s.api('/api/collections/ui_opts')).status !== 200) throw new Error('Cancel deleted it');
+    await page.click('button:has-text("Delete collection")');
+    await confirmName('ui_opts');
+    await page.locator('nav[aria-label=Collections] a[href$="/collections/ui_opts"]').waitFor({ state: 'detached' });
+    const status = (await s.api('/api/collections/ui_opts')).status;
+    if (status !== 404) throw new Error(`the API still answers ${status}`);
+    // a collection that a relation points to can't be deleted: the reason is shown
+    await post('/api/collections', { name: 'ui_target', type: 'base' });
+    await post('/api/collections', { name: 'ui_source', type: 'base', fields: [{ name: 'to', type: 'relation', collectionId: (await json('/api/collections/ui_target')).id }] });
+    await open('ui_target');
+    await expect400(async () => {
+      await page.click('button:has-text("Delete collection")');
+      await confirmName('ui_target');
+      await page.locator('p.error[role=alert]').waitFor();
+    });
+    const reason = await page.locator('p.error[role=alert]').innerText();
+    for (const name of ['ui_source', 'ui_target']) await s.api(`/api/collections/${name}`, { method: 'DELETE' });
+    return `deleted; one in use answers "${reason.slice(0, 90)}"`;
+  });
+  await step('installer page: a bad token is refused, a static token creates a superuser and signs in', async () => {
+    // The server opens #/pbinstall/{token} on its first start with a 30-minute token of its installer superuser; here a
+    // static token of the test's own superuser (impersonate) stands in for it, in a signed-out browser context.
+    const su = (await (await s.api(`/api/collections/_superusers/records?filter=${encodeURIComponent(`email='${s.email}'`)}`)).json()).items[0];
+    const token = (await (await s.api(`/api/collections/_superusers/impersonate/${su.id}`, { method: 'POST', body: JSON.stringify({ duration: 1800 }) })).json()).token;
+    const guest = await browser.newContext();
+    try {
+      const p = await guest.newPage();
+      p.on('pageerror', (e) => consoleErrors.push(e.message));
+      await p.goto(`${s.url}/_/#/pbinstall/not-a-token`);
+      await p.locator('[role=alert]', { hasText: 'The installer token is invalid or has expired.' }).waitFor();
+      await p.goto('about:blank');
+      await p.goto(`${s.url}/_/#/pbinstall/${token}`);
+      const email = `installer-${Date.now()}@example.com`;
+      const password = `Pw-${Math.random().toString(36).slice(2)}-installer`;
+      await p.fill('input[name=email]', email);
+      await p.fill('input[name=password]', password);
+      await p.fill('input[name=passwordConfirm]', password);
+      await p.click('button:has-text("Create superuser and sign in")');
+      await p.locator('nav[aria-label=Collections] a', { hasText: 'notes' }).waitFor({ timeout: 10_000 });
+      const found = (await (await s.api(`/api/collections/_superusers/records?filter=${encodeURIComponent(`email='${email}'`)}`)).json()).items;
+      if (found.length !== 1) throw new Error('the API does not list the new superuser');
+      await s.api(`/api/collections/_superusers/records/${found[0].id}`, { method: 'DELETE' });
+      return 'bad token refused; new superuser created and signed in, then deleted';
+    } finally {
+      await guest.close();
+    }
+  });
+  report.functional.push({ name: 'console errors', ok: consoleErrors.length === 0, ms: 0, detail: consoleErrors.slice(0, 3).join(' | ') || 'none' });
+  await context.close();
+} finally {
+  await browser.close();
+  for (const s of Object.values(servers)) await s.stop();
+}
+
+console.log(`Chrome ${report.chrome}, ${runs} cold loads per server (interleaved, median)\n`);
+const kinds = Object.keys(report.load);
+console.log(`| Admin UI /_/ | ${kinds.join(' | ')} |`);
+console.log(`|---|${kinds.map(() => '---|').join('')}`);
+for (const metric of Object.keys(report.load[kinds[0]])) console.log(`| ${metric} | ${kinds.map((k) => report.load[k][metric]).join(' | ')} |`);
+console.log('\n| .NET admin UI step | Result | ms | Detail |\n|---|---|---|---|');
+for (const f of report.functional) console.log(`| ${f.name} | ${f.ok ? 'pass' : 'FAIL'} | ${f.ms} | ${f.detail} |`);
+const json = arg('json');
+if (json) writeFileSync(json, JSON.stringify(report, null, 2));
+process.exitCode = report.functional.every((f) => f.ok) ? 0 : 1;

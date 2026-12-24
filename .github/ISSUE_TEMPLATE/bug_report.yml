@@ -1,0 +1,42 @@
+name: Bug, or a difference from PocketBase
+description: Something fails, or answers differently from PocketBase
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please leave out passwords, tokens, keys and personal data. For a security problem, use **Report a vulnerability** on the Security page instead of this form.
+  - type: input
+    id: version
+    attributes:
+      label: SmrutiBase version
+      description: What `smrutibase --version` prints, or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and CPU
+      placeholder: Ubuntu 24.04, x64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to see it
+      description: The smallest request, SDK call, hook or C# code that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+      description: If you can, add what PocketBase answers to the same request, and its version.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Server output
+      description: Anything the server printed. `serve --dev` prints more.
+      render: text

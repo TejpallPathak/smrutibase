@@ -1,0 +1,416 @@
+# Releases (TASKS A4, decisions D12 and D18; the maintainer's steps are in docs/RELEASING.md).
+# A tag vX.Y.Z pushed on main builds the 6 release platforms (linux-x64, linux-musl-x64, linux-arm64, win-x64,
+# win-arm64, osx-arm64) and checks each binary (--version and the 15-step smoke test). It packs the NuGet package with
+# every static SQLite library and checks the sample built from it. Then it makes a DRAFT release with checksums.txt.
+# The maintainer reviews the draft and publishes it by hand.
+# A manual run (Actions > Release > Run workflow) is a dry run: everything is built and checked, the files stay on
+# the run page for 1 day, and no release is made.
+# On a public repository the runners are free. On a private fork, macOS minutes count 10x and Windows 2x.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  NG_CLI_ANALYTICS: 'false'
+
+jobs:
+  # Refuses early, before any platform is built.
+  check:
+    name: Check the tag, the version and CI on main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Version, tag and CI
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          lib=$(grep -oP '<Version>\K[^<]+' src/SmrutiBase/SmrutiBase.csproj)
+          sample=$(grep -oP 'Include="SmrutiBase" Version="\K[^"]+' samples/custom-server/CustomServer.csproj)
+          echo "SmrutiBase.csproj: $lib; the sample's reference: $sample"
+          if [ "$lib" != "$sample" ]; then echo "::error::the sample references SmrutiBase $sample, the library is $lib"; exit 1; fi
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME
+            if ! echo "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then echo "::error::the tag $tag isn't vMAJOR.MINOR.PATCH"; exit 1; fi
+            if [ "${tag#v}" != "$lib" ]; then echo "::error::the tag $tag doesn't match <Version>$lib</Version> in src/SmrutiBase/SmrutiBase.csproj"; exit 1; fi
+            git fetch --no-tags origin main
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then echo "::error::the tagged commit $GITHUB_SHA isn't on main"; exit 1; fi
+            # The newest CI run on main at or before the tagged commit must have passed. CI skips a push that only
+            # changes docs and images (its paths-ignore), so anything changed since that run must be such files.
+            found=""
+            while read -r sha conclusion; do
+              if git merge-base --is-ancestor "$sha" "$GITHUB_SHA" 2> /dev/null; then found="$sha $conclusion"; break; fi
+            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=50" --jq '.workflow_runs[] | "\(.head_sha) \(.conclusion // "running")"')
+            if [ -z "$found" ]; then echo "::error::no CI run on main reaches $GITHUB_SHA"; exit 1; fi
+            set -- $found
+            if [ "$2" != success ]; then echo "::error::CI on main for $1 is '$2': wait for it to pass, or fix main first"; exit 1; fi
+            other=$(git diff --name-only "$1" "$GITHUB_SHA" | grep -vE '\.md$|^docs/|\.(png|jpg|svg)$' || true)
+            if [ -n "$other" ]; then echo "::error::these files changed after the last passing CI run on main ($1), so CI must run first:"; echo "$other"; exit 1; fi
+            echo "CI passed on main for $1$([ "$1" != "$GITHUB_SHA" ] && echo ", and only docs changed since")."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "A dry run: no release is made."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$lib" >> "$GITHUB_OUTPUT"
+
+  admin-ui:
+    name: Admin UI (built once, embedded into every build)
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - name: Build and embed
+        working-directory: src/admin-ui
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/@angular/cli/bin/ng.js build
+          node ../../tools/embed-admin.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admin-ui
+          path: src/SmrutiBase/AdminUi/
+          retention-days: 1
+          if-no-files-found: error
+
+  # Built inside containers with tools/release/build-linux.sh, as the matrix's distro jobs build them: glibc builds in
+  # AlmaLinux 8 (glibc 2.28), the musl build in the .NET SDK's Alpine image. Each binary is checked inside the oldest
+  # image it supports.
+  linux:
+    name: ${{ matrix.rid }}
+    needs: [check, admin-ui]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # one run shows every platform's result
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-24.04, build: 'almalinux:8', run: 'almalinux:8-minimal' }
+          - { rid: linux-musl-x64, os: ubuntu-24.04, build: 'mcr.microsoft.com/dotnet/sdk:11.0-alpine-aot', run: 'alpine:latest' }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm, build: 'almalinux:8', run: 'almalinux:8-minimal' }
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: admin-ui
+          path: src/SmrutiBase/AdminUi
+
+      - name: SQLite and QuickJS-ng sources (pinned, hashes verified)
+        run: |
+          node tools/get-sqlite.mjs
+          node tools/get-quickjs.mjs
+
+      - name: Build ${{ matrix.rid }} in ${{ matrix.build }}
+        run: docker run --rm -v "$PWD:/src" ${{ matrix.build }} sh /src/tools/release/build-linux.sh server ${{ matrix.rid }} out/${{ matrix.rid }} --sqlite-out=out/static-sqlite --version="$VERSION"
+
+      - name: Test packages
+        working-directory: tests
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the binary in ${{ matrix.run }} (--version, then the smoke test)
+        run: node tools/release/smoke-binary.mjs --exe=out/${{ matrix.rid }}/smrutibase --expect-version="$VERSION" --image=${{ matrix.run }} --label="${{ matrix.rid }} in ${{ matrix.run }}"
+
+      - name: Archive
+        run: node tools/release/pack-archive.mjs --rid=${{ matrix.rid }} --version="$VERSION" --from=out/${{ matrix.rid }} --out=dist | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.rid }}
+          path: dist/*
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sqlite-${{ matrix.rid }}
+          path: out/static-sqlite/${{ matrix.rid }}/libe_sqlite3.a
+          retention-days: 1
+          if-no-files-found: error
+
+  # One file each: SQLite 3.53.x linked in (decision D1), built with MSVC from tools/sqlite/VERSION.windows.
+  windows:
+    name: ${{ matrix.rid }}
+    needs: [check, admin-ui]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # one run shows every platform's result
+      matrix:
+        include:
+          - { rid: win-x64, os: windows-latest, arch: x64 }
+          - { rid: win-arm64, os: windows-11-arm, arch: arm64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: admin-ui
+          path: src/SmrutiBase/AdminUi
+
+      # The matrix's caches on main are read, never written: a release adds nothing to the Actions storage.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/bin/quickjs
+          key: quickjs-${{ matrix.rid }}-${{ hashFiles('tools/quickjs/**', 'tools/build-quickjs.mjs', 'tools/get-quickjs.mjs') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/bin/sqlite
+          key: sqlite-${{ matrix.rid }}-${{ hashFiles('tools/sqlite/**', 'tools/build-sqlite.mjs', 'tools/get-sqlite.mjs') }}
+
+      - name: QuickJS-ng and SQLite static libraries (${{ matrix.rid }})
+        run: |
+          node tools/build-quickjs.mjs --rid=${{ matrix.rid }}
+          node tools/build-sqlite.mjs --rid=${{ matrix.rid }}
+
+      - name: Publish Native AOT (${{ matrix.rid }})
+        run: |
+          dotnet publish src/SmrutiBase.Server -c Release -r ${{ matrix.rid }} -p:Version="$VERSION" -o out/${{ matrix.rid }} 2>&1 | tee publish.log
+          if grep -E "warning (IL|AOT)[0-9]+" publish.log; then echo "::error::trim/AOT warnings"; exit 1; fi
+
+      - name: Test packages
+        working-directory: tests
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the binary (--version, then the smoke test)
+        run: node tools/release/smoke-binary.mjs --exe=out/${{ matrix.rid }}/smrutibase.exe --expect-version="$VERSION"
+
+      - name: Archive
+        run: node tools/release/pack-archive.mjs --rid=${{ matrix.rid }} --version="$VERSION" --from=out/${{ matrix.rid }} --out=dist | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.rid }}
+          path: dist/*
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sqlite-${{ matrix.rid }}
+          path: tools/bin/sqlite/${{ matrix.rid }}/e_sqlite3.lib
+          retention-days: 1
+          if-no-files-found: error
+
+  # Apple silicon only (D18: no osx-x64). The NuGet SQLite library ships beside the program (D18: not one file).
+  # Last of the platforms: no macOS runner is used when a Linux or Windows build fails.
+  macos:
+    name: osx-arm64
+    needs: [check, admin-ui, linux, windows]
+    runs-on: macos-latest
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: admin-ui
+          path: src/SmrutiBase/AdminUi
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/bin/quickjs
+          key: quickjs-osx-arm64-${{ hashFiles('tools/quickjs/**', 'tools/build-quickjs.mjs', 'tools/get-quickjs.mjs') }}
+
+      - name: QuickJS-ng static library (osx-arm64)
+        run: node tools/build-quickjs.mjs --rid=osx-arm64
+
+      - name: Publish Native AOT (osx-arm64)
+        run: |
+          dotnet publish src/SmrutiBase.Server -c Release -r osx-arm64 -p:Version="$VERSION" -o out/osx-arm64 2>&1 | tee publish.log
+          if grep -E "warning (IL|AOT)[0-9]+" publish.log; then echo "::error::trim/AOT warnings"; exit 1; fi
+
+      - name: Test packages
+        working-directory: tests
+        run: npm ci --no-audit --no-fund
+
+      - name: Check the binary (--version, then the smoke test)
+        run: node tools/release/smoke-binary.mjs --exe=out/osx-arm64/smrutibase --expect-version="$VERSION"
+
+      - name: Archive
+        run: node tools/release/pack-archive.mjs --rid=osx-arm64 --version="$VERSION" --from=out/osx-arm64 --out=dist | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-osx-arm64
+          path: dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  # The developer kit (D12): the package with every static SQLite library, so a developer's own Linux and Windows
+  # builds are one file; then the sample published from that package in AlmaLinux 8 and checked (12 steps).
+  package:
+    name: NuGet package, guide and sample
+    needs: [check, admin-ui, linux, windows]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: admin-ui
+          path: src/SmrutiBase/AdminUi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sqlite-*
+          path: out/downloads
+
+      - name: Pack with the static SQLite libraries of linux-x64, linux-musl-x64, linux-arm64, win-x64 and win-arm64
+        run: |
+          for d in out/downloads/sqlite-*; do
+            rid=${d##*/sqlite-}
+            mkdir -p "out/static-sqlite/$rid"
+            mv "$d"/* "out/static-sqlite/$rid/"
+          done
+          rm -f samples/custom-server/packages/*.nupkg
+          dotnet pack src/SmrutiBase -c Release -o samples/custom-server/packages -p:SqliteStaticLibs="$PWD/out/static-sqlite"
+          nupkg=samples/custom-server/packages/SmrutiBase.$VERSION.nupkg
+          unzip -l "$nupkg" | grep -E 'native/' | tee native.txt
+          n=$(grep -cE 'native/(linux-x64|linux-musl-x64|linux-arm64)/libe_sqlite3\.a|native/(win-x64|win-arm64)/e_sqlite3\.lib' native.txt || true)
+          if [ "$n" != 5 ]; then echo "::error::the package holds $n of the 5 static SQLite libraries"; exit 1; fi
+
+      - name: Sample - published from the package in AlmaLinux 8, then checked
+        run: |
+          docker run --rm -v "$PWD:/src" almalinux:8 sh /src/tools/release/build-linux.sh sample linux-x64 artifacts/custom-server-linux-x64
+          (cd tests && npm ci --no-audit --no-fund)
+          node tests/sample/sample.mjs --no-build --static-sqlite=out/static-sqlite
+
+      - name: The developer kit
+        run: |
+          mkdir -p dist
+          cp "samples/custom-server/packages/SmrutiBase.$VERSION.nupkg" docs/EXTENDING.md dist/
+          (cd samples && zip -qr "../dist/smrutibase-sample-$VERSION.zip" custom-server -x 'custom-server/packages/*.nupkg' 'custom-server/bin/*' 'custom-server/obj/*')
+          unzip -l "dist/smrutibase-sample-$VERSION.zip"
+          ls -l dist | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-kit
+          path: dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Checksums and the draft release
+    needs: [check, linux, windows, macos, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: checksums.txt
+        run: |
+          cd dist
+          sha256sum * > ../checksums.txt
+          mv ../checksums.txt .
+          {
+            echo "## SmrutiBase $VERSION: release files"
+            echo
+            echo "| File | Bytes | SHA-256 |"
+            echo "|---|---|---|"
+            for f in *; do echo "| $f | $(wc -c < "$f" | tr -d ' ') | \`$(sha256sum "$f" | cut -c1-64)\` |"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          missing=0
+          for f in smrutibase-"$VERSION"-{linux-x64,linux-musl-x64,linux-arm64,osx-arm64}.tar.gz smrutibase-"$VERSION"-{win-x64,win-arm64}.zip \
+                   "SmrutiBase.$VERSION.nupkg" EXTENDING.md "smrutibase-sample-$VERSION.zip" checksums.txt; do
+            if [ ! -f "$f" ]; then echo "::error::$f is missing"; missing=1; fi
+          done
+          if [ "$missing" != 0 ]; then exit 1; fi
+
+      - name: Draft release v${{ needs.check.outputs.version }}
+        if: needs.check.outputs.release == 'true'
+        run: |
+          cat > notes.md <<EOF
+          SmrutiBase $VERSION.
+
+          **Edit these notes before publishing: say what changed since the last release.**
+
+          | Archive | Platform |
+          |---|---|
+          | \`smrutibase-$VERSION-linux-x64.tar.gz\` | Linux x64, glibc 2.28 or newer (one file) |
+          | \`smrutibase-$VERSION-linux-musl-x64.tar.gz\` | Alpine Linux x64 (one file) |
+          | \`smrutibase-$VERSION-linux-arm64.tar.gz\` | Linux ARM64, glibc 2.28 or newer (one file) |
+          | \`smrutibase-$VERSION-osx-arm64.tar.gz\` | macOS on Apple silicon (with \`libe_sqlite3.dylib\` beside it) |
+          | \`smrutibase-$VERSION-win-x64.zip\` | Windows x64 (one file) |
+          | \`smrutibase-$VERSION-win-arm64.zip\` | Windows on ARM64 (one file) |
+
+          Each archive's README.txt gives the requirements and a quick start.
+
+          For developers: \`SmrutiBase.$VERSION.nupkg\` (with static SQLite for linux-x64, linux-musl-x64, linux-arm64,
+          win-x64 and win-arm64), \`EXTENDING.md\` and \`smrutibase-sample-$VERSION.zip\`.
+
+          \`checksums.txt\` lists the SHA-256 of every file.
+          EOF
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "SmrutiBase $VERSION" --notes-file notes.md
+          echo "Draft release v$VERSION made: review it on the Releases page, then publish it." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Dry run - checksums kept on the run page for 1 day
+        if: needs.check.outputs.release != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: dist/checksums.txt
+          retention-days: 1

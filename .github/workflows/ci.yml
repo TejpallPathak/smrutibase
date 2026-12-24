@@ -1,0 +1,135 @@
+# Everyday CI on Linux only: full tests on pull requests, quick checks on main.
+# The OS/CPU matrix lives in matrix.yml and runs only when started by hand.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', '**/*.png', '**/*.jpg', '**/*.svg']
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', '**/*.png', '**/*.jpg', '**/*.svg']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  NG_CLI_ANALYTICS: 'false'
+  SMRUTIBASE_EXE: ${{ github.workspace }}/artifacts/smrutibase-linux-x64/smrutibase
+  POCKETBASE_EXE: ${{ github.workspace }}/tools/bin/pocketbase
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+
+      - name: PocketBase (pinned version, sha256-verified)
+        run: node tools/get-pocketbase.mjs
+
+      - name: Admin UI
+        working-directory: src/admin-ui
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/@angular/cli/bin/ng.js build
+          node ../../tools/embed-admin.mjs
+
+      # QuickJS-ng (the JavaScript engine the server links in for JS hooks) is compiled from the pinned source in
+      # tools/quickjs/VERSION. The free Actions cache keeps the library between runs while the version and build
+      # scripts stay the same; a cache saved on main is also read by pull requests.
+      - name: QuickJS-ng build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/bin/quickjs
+          key: quickjs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/quickjs/**', 'tools/build-quickjs.mjs', 'tools/get-quickjs.mjs') }}
+
+      - name: QuickJS-ng static library (pinned source, SHA-256 verified)
+        run: node tools/build-quickjs.mjs --rid=linux-x64
+
+      - name: Publish Native AOT (zero trim/AOT warnings)
+        run: |
+          dotnet publish src/SmrutiBase.Server -c Release -r linux-x64 -o artifacts/smrutibase-linux-x64 2>&1 | tee publish.log
+          if grep -E "warning (IL|AOT)[0-9]+" publish.log; then echo "::error::trim/AOT warnings"; exit 1; fi
+
+      # Every test below runs once these are installed (so after a good publish), even when an earlier test failed:
+      # one run shows every failure instead of stopping at the first.
+      - name: Test packages
+        id: packages
+        working-directory: tests
+        run: npm ci --no-audit --no-fund
+
+      - name: Crypto checks (OpenSSL-free SHA-256/HMAC vs RFC vectors and the platform)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: dotnet run -c Release --project tests/crypto
+
+      - name: Type detection checks (port of gabriel-vasile/mimetype vs its own test vectors)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: dotnet run -c Release --project tests/mimetype
+
+      - name: Hook system checks (port of PocketBase's tools/hook vs its own tests)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: dotnet run -c Release --project tests/hookcheck
+
+      - name: JavaScript engine binding checks, QuickJS-ng under Native AOT (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: node tests/jsvm/jsvm.mjs
+
+      - name: API compatibility with PocketBase
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/compat/compat.mjs
+
+      - name: Custom routes and request hooks vs PocketBase's pb_hooks (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: node tests/hooks/hooks.mjs
+
+      - name: JavaScript hooks, the same pb_hooks files on both servers (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: node tests/jshooks/jshooks.mjs
+
+      - name: Updates of one record at the same time, none lost (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: node tests/probe/concurrent-updates-probe.mjs sb
+
+      - name: Migrations and the migrate command vs PocketBase's pb_migrations (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: node tests/migrations/migrations.mjs
+
+      - name: Sample server from the NuGet package, SQLite linked in (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: |
+          node tools/get-sqlite.mjs
+          sh tools/sqlite/build-static.sh tools/bin/sqlite artifacts/static-sqlite/linux-x64/libe_sqlite3.a
+          node tests/sample/sample.mjs --static-sqlite=artifacts/static-sqlite
+
+      - name: Frontends (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        working-directory: tests/frontends
+        run: |
+          npm ci --no-audit --no-fund
+          node build.mjs
+          node run.mjs
+
+      - name: Admin UI in the browser (pull requests only)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: node tests/admin/admin.mjs --runs=1
+
+      - name: Logs (only on failure, kept 3 days)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-logs
+          path: publish.log
+          retention-days: 3

@@ -1,0 +1,141 @@
+// Starts PocketBase ("pb") or SmrutiBase ("sb") on a throwaway data folder and a free 127.0.0.1 port.
+// The superuser is created before `serve` with a random password that is never printed.
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const ext = process.platform === 'win32' ? '.exe' : '';
+
+export function exePath(kind) {
+  if (kind === 'pb') return process.env.POCKETBASE_EXE ?? join(root, 'tools', 'bin', 'pocketbase' + ext);
+  if (kind === 'sb') {
+    if (process.env.SMRUTIBASE_EXE) return process.env.SMRUTIBASE_EXE;
+    const rid = `${{ win32: 'win', darwin: 'osx', linux: 'linux' }[process.platform]}-${process.arch}`;
+    return join(root, 'artifacts', `smrutibase-${rid}`, 'smrutibase' + ext);
+  }
+  throw new Error(`unknown server kind ${kind}`);
+}
+
+export const label = (kind) => (kind === 'pb' ? 'PocketBase' : '.NET (SmrutiBase)');
+
+export function freePort() {
+  return new Promise((ok, fail) => {
+    const srv = createServer();
+    srv.once('error', fail);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => ok(port));
+    });
+  });
+}
+
+/** @returns {Promise<{kind,url,port,dataDir,email,password,proc,log:()=>string,stdout:()=>string,stderr:()=>string,stop:()=>Promise<void>}>} */
+export async function startServer(kind, { publicDir, port, extraArgs = [], env = {} } = {}) {
+  const exe = exePath(kind);
+  if (!existsSync(exe)) throw new Error(`${label(kind)} not found at ${exe}`);
+  port ??= await freePort();
+  const dataDir = mkdtempSync(join(tmpdir(), `${kind}-test-`));
+  const email = 'admin@example.test';
+  // A letter first: a base64url password can start with "-", which PocketBase's CLI (cobra) reads as a flag.
+  const password = 'p' + randomBytes(18).toString('base64url');
+
+  // Both look for their hooks and migrations folders next to the data dir (pb_hooks and pb_migrations, sb_hooks and
+  // sb_migrations): point them at missing folders inside it, unless the test gives its own (the last flag wins).
+  const dirs = kind === 'pb'
+    ? [`--hooksDir=${join(dataDir, 'pb_hooks')}`, `--migrationsDir=${join(dataDir, 'pb_migrations')}`]
+    : [`--hooksDir=${join(dataDir, 'sb_hooks')}`, `--migrationsDir=${join(dataDir, 'sb_migrations')}`];
+  // The superuser is created without the test's own hooks (they would run for the command too).
+  const su = spawnSync(exe, ['superuser', 'create', email, password, `--dir=${dataDir}`, ...dirs], { encoding: 'utf8', timeout: 60_000 });
+  if (su.status !== 0) throw new Error(`${label(kind)} superuser create failed (${su.status}): ${su.stderr || su.stdout}`);
+
+  const args = ['serve', `--http=127.0.0.1:${port}`, `--dir=${dataDir}`, '--dev=false', '--automigrate=false'];
+  if (publicDir) args.push(`--publicDir=${publicDir}`);
+  args.push(...dirs, ...extraArgs);
+
+  let output = '', stdout = '', stderr = '';
+  const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  proc.stdout.on('data', (d) => { output += d; stdout += d; });
+  proc.stderr.on('data', (d) => { output += d; stderr += d; });
+  const url = `http://127.0.0.1:${port}`;
+  const started = performance.now();
+  for (;;) {
+    if (proc.exitCode !== null) throw new Error(`${label(kind)} exited (${proc.exitCode}) during startup:\n${output}`);
+    try {
+      const res = await fetch(url + '/api/health');
+      if (res.ok) break;
+    } catch { /* not listening yet */ }
+    if (performance.now() - started > 20_000) {
+      proc.kill();
+      throw new Error(`${label(kind)} did not become healthy in 20 s:\n${output}`);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  return {
+    kind, url, port, dataDir, email, password, proc,
+    log: () => output,
+    stdout: () => stdout,
+    stderr: () => stderr,
+    async stop() {
+      if (proc.exitCode === null) {
+        const exited = new Promise((r) => proc.once('exit', r));
+        proc.kill();
+        await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+      }
+      for (let i = 0; i < 20; i++) {
+        try { rmSync(dataDir, { recursive: true, force: true }); break; }
+        catch { await new Promise((r) => setTimeout(r, 100)); }
+      }
+    },
+  };
+}
+
+/** The schema used by every test and benchmark (tests/lib/schema.json), sent as the same JSON to both servers. */
+export const schema = Object.fromEntries(JSON.parse(readFileSync(join(root, 'tests', 'lib', 'schema.json'), 'utf8')).map((c) => [c.name, c]));
+
+/** Signs in as superuser over raw HTTP and creates the shared schema. Returns the superuser token. */
+export async function setupSchema(server) {
+  const auth = await fetch(`${server.url}/api/collections/_superusers/auth-with-password`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ identity: server.email, password: server.password }),
+  });
+  if (!auth.ok) throw new Error(`superuser login failed: ${auth.status} ${await auth.text()}`);
+  const { token } = await auth.json();
+  for (const c of Object.values(schema)) {
+    const res = await fetch(`${server.url}/api/collections`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify(c),
+    });
+    if (!res.ok) throw new Error(`create collection ${c.name} failed: ${res.status} ${await res.text()}`);
+  }
+  return token;
+}
+
+/** A small valid PNG (RGB gradient) for upload and thumbnail tests. */
+export async function makePng(width = 64, height = 48) {
+  const { deflateSync, crc32 } = await import('node:zlib');
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    const row = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x++) row.set([(x * 4) & 255, (y * 5) & 255, 128], 1 + x * 3);
+    rows.push(row);
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+export const pngSize = (buf) => (buf.length > 24 && buf.readUInt32BE(12) === 0x49484452 ? `${buf.readUInt32BE(16)}x${buf.readUInt32BE(20)}` : 'not-png');

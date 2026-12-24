@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks the server's OpenSSL-free crypto (src/SmrutiBase/Core/Crypto.cs) against RFC vectors and the
+       platform's own implementation. Usage: dotnet run -c Release (project folder tests/crypto) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/SmrutiBase/Core/Crypto.cs" Link="Crypto.cs" />
+    <Compile Include="../../src/SmrutiBase/Core/OAuth2/Signatures.cs" Link="Signatures.cs" />
+    <Compile Include="../../src/SmrutiBase/Core/OAuth2/PemKeys.cs" Link="PemKeys.cs" />
+    <Compile Include="../../src/SmrutiBase/Core/AesGcm.cs" Link="AesGcm.cs" />
+    <Compile Include="../../src/SmrutiBase/Core/GoBase64.cs" Link="GoBase64.cs" />
+    <PackageReference Include="BCrypt.Net-Next" Version="4.2.1" />
+  </ItemGroup>
+</Project>

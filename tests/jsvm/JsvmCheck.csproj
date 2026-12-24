@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Checks the QuickJS-ng binding layer (src/SmrutiBase.Jsvm/QuickJs) linked into a Native AOT program: values both
+       ways, strings, host functions and objects, exceptions both ways, deep recursion on every kind of thread, the
+       time and memory limits, promise jobs, threads and leaks. tests/jsvm/jsvm.mjs builds QuickJS-ng, publishes this
+       with Native AOT (zero IL/AOT warnings) and runs it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <PublishAot>true</PublishAot>
+    <AssemblyName>jsvm-check</AssemblyName>
+    <RootNamespace>JsvmCheck</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SmrutiBase.Jsvm\SmrutiBase.Jsvm.csproj" />
+  </ItemGroup>
+
+  <Import Project="..\..\src\SmrutiBase.Jsvm\build\SmrutiBase.Jsvm.targets" />
+
+</Project>

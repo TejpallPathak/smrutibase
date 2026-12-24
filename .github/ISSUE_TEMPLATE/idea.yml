@@ -1,0 +1,19 @@
+name: Idea or missing feature
+description: Something PocketBase has and SmrutiBase lacks, or something new
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        What is already known to be missing is in [docs/TASKS.md](https://github.com/TejpallPathak/smrutibase/blob/main/docs/TASKS.md). An issue still helps: it shows what people need first.
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need, and what for?
+    validations:
+      required: true
+  - type: textarea
+    id: pocketbase
+    attributes:
+      label: How does PocketBase do it?
+      description: A link to its documentation, or "it doesn't".

@@ -1,0 +1,78 @@
+:root {
+  --bg: #ffffff;
+  --fg: #1d2330;
+  --panel: #f5f6f8;
+  --line: #e1e4ea;
+  --hover: #eef0f4;
+  --muted: #687083;
+  --accent: #2f5bd3;
+  --accent-soft: #e6ecfb;
+  --danger: #c4314b;
+  --mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d;
+    --fg: #e4e7ee;
+    --panel: #1b1f27;
+    --line: #2b313c;
+    --hover: #232833;
+    --muted: #949cad;
+    --accent: #7d9cf5;
+    --accent-soft: #212b45;
+    --danger: #f07b8f;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); }
+input, select, textarea, button { font: inherit; color: inherit; }
+input:not([type=checkbox]), select, textarea {
+  background: var(--bg); border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .55rem;
+}
+textarea { font-family: var(--mono); font-size: .85rem; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px;
+}
+button {
+  background: var(--panel); border: 1px solid var(--line); border-radius: .4rem; padding: .4rem .8rem; cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--hover); }
+button:disabled { opacity: .55; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--danger); }
+button.link { background: none; border: 0; padding: 0; font-weight: 600; }
+.small { font-size: .8rem; padding: .2rem .5rem; }
+a { color: var(--accent); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; }
+label { display: grid; gap: .25rem; }
+.muted { color: var(--muted); }
+.error { color: var(--danger); margin: .25rem 0; }
+.tag { font-size: .7rem; padding: .05rem .4rem; border-radius: 1rem; background: var(--hover); color: var(--muted); font-weight: 500; }
+.ok { color: var(--accent); margin: .25rem 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+dialog { border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; background: var(--bg); color: var(--fg); }
+/* Scrolling in a dialog or over its backdrop leaves the page behind it alone. */
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: rgb(0 0 0 / .4); overflow: hidden; overscroll-behavior: contain; }
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: .5rem 0; }
+.actions { display: flex; gap: .5rem; align-items: center; }
+
+/* The OAuth2 redirect pages (/api/oauth2-redirect) keep PocketBase's markup and link this stylesheet. */
+.wrapper { max-width: 34rem; margin: 0 auto; }
+.wrapper.sm { max-width: 22rem; }
+.p-base { padding: 2.5rem 1.25rem; }
+.m-t-base { margin-top: 1rem; }
+.txt-center { text-align: center; }
+.txt-lg { font-size: 1.05rem; }
+.btn { display: inline-block; font-weight: 600; }
+.btn.lg { padding: .65rem 1rem; }
+.btn.block { width: 100%; }
+.btn:not(.transparent), .btn:not(.transparent):hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.transparent { background: transparent; border-color: transparent; }
+.btn.danger { color: var(--danger); }

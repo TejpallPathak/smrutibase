@@ -1,0 +1,631 @@
+# Full cross-platform matrix, started by hand (Actions tab > "Cross-platform matrix" > Run workflow).
+# One run is roughly 2 macOS + 2 Windows + 4 Linux jobs of 15-25 minutes each. Keep it manual; pick only the targets a
+# change needs, and run all of them before a release. On a private fork, macOS minutes count 10x and Windows 2x.
+name: Cross-platform matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'Comma-separated: linux-x64, linux-arm64, osx-arm64, osx-x64, win-x64, win-arm64, distros, distros-arm64 (or "all")'
+        default: all
+        type: string
+
+permissions:
+  contents: read
+
+# A new run cancels an older one only when both test the same branch and the same targets.
+concurrency:
+  group: matrix-${{ github.ref }}-${{ inputs.targets }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  NG_CLI_ANALYTICS: 'false'
+
+jobs:
+  # Picks the targets to run, so a re-run doesn't pay for macOS (10x) and Windows (2x) jobs it doesn't need.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      distros: ${{ steps.pick.outputs.distros }}
+      distros_arm64: ${{ steps.pick.outputs.distros_arm64 }}
+    steps:
+      - id: pick
+        env:
+          TARGETS: ${{ inputs.targets }}
+        run: |
+          all='[
+            {"rid":"linux-x64","os":"ubuntu-24.04","arch":"x64","browser":"chrome","ext":""},
+            {"rid":"linux-arm64","os":"ubuntu-24.04-arm","arch":"arm64","browser":"","ext":""},
+            {"rid":"osx-arm64","os":"macos-latest","arch":"arm64","browser":"chrome","ext":""},
+            {"rid":"osx-x64","os":"macos-15-intel","arch":"x64","browser":"chrome","ext":""},
+            {"rid":"win-x64","os":"windows-latest","arch":"x64","browser":"chrome","ext":".exe"},
+            {"rid":"win-arm64","os":"windows-11-arm","arch":"arm64","browser":"msedge","ext":".exe"}
+          ]'
+          t=",${TARGETS// /},"
+          if [ "$t" = ",all," ]; then sel="$all"; else sel=$(echo "$all" | jq -c --arg t "$t" '[.[] | select(. as $x | $t | contains("," + $x.rid + ","))]'); fi
+          echo "matrix={\"include\":$(echo "$sel" | jq -c .)}" >> "$GITHUB_OUTPUT"
+          if [ "$t" = ",all," ] || [[ "$t" == *",distros,"* ]]; then echo "distros=true" >> "$GITHUB_OUTPUT"; else echo "distros=false" >> "$GITHUB_OUTPUT"; fi
+          if [ "$t" = ",all," ] || [[ "$t" == *",distros-arm64,"* ]]; then echo "distros_arm64=true" >> "$GITHUB_OUTPUT"; else echo "distros_arm64=false" >> "$GITHUB_OUTPUT"; fi
+
+  platform:
+    name: ${{ matrix.rid }}
+    needs: plan
+    if: needs.plan.outputs.matrix != '{"include":[]}'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      SMRUTIBASE_EXE: ${{ github.workspace }}/artifacts/smrutibase-${{ matrix.rid }}/smrutibase${{ matrix.ext }}
+      POCKETBASE_EXE: ${{ github.workspace }}/tools/bin/pocketbase${{ matrix.ext }}
+      BROWSER_CHANNEL: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+          architecture: ${{ matrix.arch }}
+
+      - name: Versions
+        run: |
+          dotnet --version
+          node -p "process.version + ' ' + process.platform + '/' + process.arch"
+          uname -a || true
+
+      - name: PocketBase (pinned version, sha256-verified)
+        run: node tools/get-pocketbase.mjs
+
+      - name: Admin UI (Angular build, embedded into the binary)
+        working-directory: src/admin-ui
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/@angular/cli/bin/ng.js build
+          node ../../tools/embed-admin.mjs
+
+      # QuickJS-ng (linked into the server for JS hooks) from the pinned source with this OS's compiler (MSVC on
+      # Windows, clang on macOS, gcc on Linux). The free Actions cache keeps the library while the source and build
+      # scripts stay the same.
+      - name: QuickJS-ng build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/bin/quickjs
+          key: quickjs-${{ matrix.rid }}-${{ hashFiles('tools/quickjs/**', 'tools/build-quickjs.mjs', 'tools/get-quickjs.mjs') }}
+
+      - name: QuickJS-ng static library (${{ matrix.rid }})
+        run: node tools/build-quickjs.mjs --rid=${{ matrix.rid }}
+
+      # Windows links SQLite into smrutibase.exe (one file, decision D1): built with MSVC from the Windows pin,
+      # tools/sqlite/VERSION.windows (3.53.x), which the server project links by default for win-* runtime ids.
+      - name: SQLite build cache (Windows)
+        if: startsWith(matrix.rid, 'win-')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/bin/sqlite
+          key: sqlite-${{ matrix.rid }}-${{ hashFiles('tools/sqlite/**', 'tools/build-sqlite.mjs', 'tools/get-sqlite.mjs') }}
+
+      - name: SQLite static library (${{ matrix.rid }}, Windows pin)
+        if: startsWith(matrix.rid, 'win-')
+        run: node tools/build-sqlite.mjs --rid=${{ matrix.rid }}
+
+      - name: Publish Native AOT (${{ matrix.rid }})
+        run: |
+          dotnet publish src/SmrutiBase.Server -c Release -r ${{ matrix.rid }} -o artifacts/smrutibase-${{ matrix.rid }} 2>&1 | tee artifacts-publish.log
+          if grep -E "warning (IL|AOT)[0-9]+" artifacts-publish.log; then echo "::error::trim/AOT warnings"; exit 1; fi
+          echo "BINARY_BYTES=$(wc -c < "$SMRUTIBASE_EXE" | tr -d ' ')" >> "$GITHUB_ENV"
+
+      # Every test below runs once these are installed (so after a good publish), even when an earlier test failed:
+      # one run shows every failure instead of stopping at the first.
+      - name: Test packages
+        id: packages
+        working-directory: tests
+        run: npm ci --no-audit --no-fund
+
+      - name: Crypto checks (OpenSSL-free SHA-256/HMAC vs RFC vectors and the platform)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: dotnet run -c Release --project tests/crypto
+
+      # The binding layer's checks under Native AOT (QuickJS-ng was built before the publish).
+      - name: JavaScript engine binding checks, QuickJS-ng under Native AOT (${{ matrix.rid }})
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/jsvm/jsvm.mjs --rid=${{ matrix.rid }} | tee artifacts/jsvm.txt
+
+      # A developer's own server on this OS: the library packed, samples/custom-server published with Native AOT from
+      # the package (the package's build files add what each OS needs, such as osx-x64's linker flag), then checked
+      # through the API. On Windows the package carries the static SQLite built above, as a release's will, so the
+      # sample must come out as one file. About 2 minutes per job.
+      - name: Sample server from the NuGet package (${{ matrix.rid }})
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/sample/sample.mjs ${{ startsWith(matrix.rid, 'win-') && '--static-sqlite=tools/bin/sqlite' || '' }} | tee artifacts/sample.txt
+
+      - name: API compatibility (official JS SDK, same steps on PocketBase and .NET)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/compat/compat.mjs --json=artifacts/compat.json | tee artifacts/compat.txt
+
+      # The same pb_hooks files on both servers; on Linux and macOS its watcher case restarts the process (execve).
+      - name: JavaScript hooks (same pb_hooks files on PocketBase and .NET)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/jshooks/jshooks.mjs --json=artifacts/jshooks.json | tee artifacts/jshooks.txt
+
+      - name: Frontends (HTML, Angular, React, Vue, Svelte; same-origin and CORS)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && matrix.browser != '' }}
+        working-directory: tests/frontends
+        run: |
+          npm ci --no-audit --no-fund
+          node build.mjs
+          node run.mjs --json=../../artifacts/frontends.json | tee ../../artifacts/frontends.txt
+
+      - name: Admin UI in the browser
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && matrix.browser != '' }}
+        run: node tests/admin/admin.mjs --runs=3 --json=artifacts/admin.json | tee artifacts/admin.txt
+
+      - name: Short benchmark (indicative only; shared runners are noisy)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: >-
+          dotnet run -c Release tests/bench/bench.cs --
+          --pb="$POCKETBASE_EXE" --sb="$SMRUTIBASE_EXE"
+          --rounds=1 --seconds=1.5 --notes=2000 --rtClients=100 --out=artifacts/bench.json | tee artifacts/bench.txt
+
+      # .NET 11's Arm64 minimum on Linux is armv8.0-a (Windows also needs LSE atomics, as Windows 11 does; macOS is
+      # unchanged; TASKS A3). QEMU user mode emulates older CPUs on this runner and reports their features to the
+      # program, as a real one would: cortex-a53 (armv8.0 without LSE, Raspberry Pi 3/4 class: the minimum), cortex-a55
+      # (armv8.2) and neoverse-n1 (armv8.2, cloud ARM). Each gets --help. cortex-a53 also gets the smoke test against
+      # `serve` (SQLite, bcrypt, files and thumbnails, realtime, backups, the S3 and SMTP fakes) and a JS route
+      # (QuickJS-ng), PocketBase beside it; the newer cores only add features to it. Emulation is slow: a few minutes.
+      - name: Old Arm64 CPUs (QEMU user mode; --help, then the smoke test and a JS route on the armv8.0 minimum)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' && matrix.rid == 'linux-arm64' }}
+        run: |
+          sudo apt-get update -qq > /dev/null
+          sudo apt-get install -y -qq qemu-user > /dev/null
+          email=admin@example.test
+          password=$(openssl rand -hex 16); echo "::add-mask::$password"
+          export SMOKE_EMAIL=$email SMOKE_PASSWORD=$password
+          mkdir -p /tmp/qh /tmp/qm
+          echo 'routerAdd("GET", "/qemu-js", (e) => e.json(200, { sum: [1, 2, 3].map((x) => x * 2).reduce((a, b) => a + b, 0), text: "ab".repeat(3) }))' > /tmp/qh/qemu.pb.js
+          echo "| CPU | Server | --help | Smoke test | JS route |" > artifacts/oldcpu.txt
+          echo "|---|---|---|---|---|" >> artifacts/oldcpu.txt
+          port=18190
+          for cpu in cortex-a53 cortex-a55 neoverse-n1; do
+            for kind in smrutibase pocketbase; do
+              # Without --automigrate=false the first server writes created_notes.js into the shared migrations folder, and
+              # the second applies it before the smoke test creates "notes" (2026-12-22).
+              exe="$SMRUTIBASE_EXE"; extra="--automigrate=false --dev=false"
+              if [ "$kind" = pocketbase ]; then exe="$POCKETBASE_EXE"; fi
+              q="qemu-aarch64 -cpu $cpu"
+              if out=$(timeout 120 $q "$exe" --help 2>&1); then help=runs; else help="fails: $(echo "$out" | head -2 | tr '\n|' '  ')"; fi
+              smoke="-"; js="-"
+              if [ "$cpu" = cortex-a53 ]; then
+                port=$((port + 1)); dir=$(mktemp -d)
+                if timeout 180 $q "$exe" superuser create "$email" "$password" --dir="$dir/d" > "$dir/create.log" 2>&1; then
+                  $q "$exe" serve --http=127.0.0.1:$port --dir="$dir/d" --hooksDir=/tmp/qh --migrationsDir=/tmp/qm $extra > "$dir/serve.log" 2>&1 &
+                  pid=$!
+                  for i in $(seq 1 600); do curl -fs "http://127.0.0.1:$port/api/health" > /dev/null && break; sleep 0.2; done
+                  if timeout 480 node tests/smoke/smoke.mjs --url="http://127.0.0.1:$port" --label="$cpu ($kind)" > "$dir/smoke.txt" 2>&1; then smoke=pass; else smoke=FAIL; fi
+                  cat "$dir/smoke.txt"
+                  smoke="$smoke: $(head -1 "$dir/smoke.txt" | sed 's/.*: //' | tr '|' '/')"
+                  if body=$(curl -fs "http://127.0.0.1:$port/qemu-js" 2>&1); then js="pass: $body"; else js="FAIL: $body"; fi
+                  kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+                  if echo "$smoke $js" | grep -q FAIL; then echo "::group::server log: $cpu ($kind)"; tail -40 "$dir/serve.log"; echo "::endgroup::"; fi
+                else
+                  smoke="FAIL: superuser create: $(tail -2 "$dir/create.log" | tr '\n|' '  ')"
+                fi
+                rm -rf "$dir"
+              fi
+              echo "| $cpu | $kind | $help | $smoke | $js |" | tee -a artifacts/oldcpu.txt
+            done
+          done
+          ! grep -qE '\| (fails|FAIL)' artifacts/oldcpu.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## ${{ matrix.rid }} (${{ matrix.os }})"
+            echo
+            echo "Native AOT binary: ${BINARY_BYTES:-?} bytes"
+            for f in jsvm sample compat frontends admin bench oldcpu; do
+              if [ -f "artifacts/$f.txt" ]; then echo; echo "### $f"; echo; grep -E '^\|' "artifacts/$f.txt" || true; fi
+            done
+            # The JavaScript hooks suite has a row per step; its totals and known differences are enough here.
+            if [ -f artifacts/jshooks.txt ]; then echo; echo "### jshooks"; echo; grep -E '^(Identical|Known):' artifacts/jshooks.txt || true; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Also in the log, so the tables can be read with `gh run view --log`.
+          grep -hE '^\||Identical:|^jsvm:' artifacts/*.txt 2>/dev/null || true
+
+      - name: Logs (only on failure, kept 3 days)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.rid }}
+          path: |
+            artifacts/*.txt
+            artifacts/*.json
+            artifacts-publish.log
+          retention-days: 3
+
+  linux-distros:
+    name: Linux distros (glibc builds, musl build, old x64 CPUs)
+    needs: plan
+    if: needs.plan.outputs.distros == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+
+      - name: Admin UI (embedded into every build below)
+        working-directory: src/admin-ui
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/@angular/cli/bin/ng.js build
+          node ../../tools/embed-admin.mjs
+
+      - name: SQLite source (pinned in tools/sqlite/VERSION, SHA3-256 verified)
+        run: node tools/get-sqlite.mjs
+
+      - name: QuickJS-ng source (pinned in tools/quickjs/VERSION, SHA-256 verified)
+        run: node tools/get-quickjs.mjs
+
+      - name: Build A - on this runner (Ubuntu 24.04, glibc 2.39), default NuGet SQLite library
+        run: |
+          node tools/build-quickjs.mjs --rid=linux-x64
+          dotnet publish src/SmrutiBase.Server -c Release -r linux-x64 -o out/ubuntu2404
+
+      # tools/release/build-linux.sh is the release workflow's Linux build too, so a release ships what this job tests.
+      - name: Build B - in AlmaLinux 8 (glibc 2.28, for older distros), SQLite linked in
+        run: docker run --rm -v "$PWD:/src" almalinux:8 sh /src/tools/release/build-linux.sh server linux-x64 out/alma8 --sqlite-out=out/static-sqlite --jsvm=out/jsvm-alma8
+
+      - name: Build C - in Alpine (musl), SQLite linked in
+        run: docker run --rm -v "$PWD:/src" mcr.microsoft.com/dotnet/sdk:11.0-alpine-aot sh /src/tools/release/build-linux.sh server linux-musl-x64 out/musl --sqlite-out=out/static-sqlite --jsvm=out/jsvm-musl
+
+      - name: Sample - the library packed with Build B's and C's SQLite, the sample published from it in AlmaLinux 8
+        # The same publish as samples/custom-server/.github/workflows/build.yml: the package's static SQLite is linked in.
+        run: |
+          rm -f samples/custom-server/packages/*.nupkg
+          dotnet pack src/SmrutiBase -c Release -o samples/custom-server/packages -p:SqliteStaticLibs="$PWD/out/static-sqlite"
+          docker run --rm -v "$PWD:/src" almalinux:8 sh /src/tools/release/build-linux.sh sample linux-x64 artifacts/custom-server-linux-x64
+          mkdir -p out/sample && cp artifacts/custom-server-linux-x64/custom-server out/sample/
+
+      - name: Which glibc symbols each build needs
+        run: |
+          echo "sample: $(objdump -T out/sample/custom-server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1); ships: $(ls artifacts/custom-server-linux-x64 | grep -v -E '[.](pdb|dbg|json)$' | tr '\n' ' ')" | tee glibc.txt
+          for b in ubuntu2404 alma8; do
+            echo "$b: $(objdump -T out/$b/smrutibase | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1); libraries: $(objdump -p out/$b/smrutibase | awk '/NEEDED/{print $2}' | tr '\n' ' ')"
+            for f in out/$b/*.so; do if [ -f "$f" ]; then echo "  $(basename "$f") beside it needs $(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"; fi; done
+          done | tee -a glibc.txt
+          for b in ubuntu2404 alma8 musl; do echo "$b ships: $(ls out/$b | grep -v -E '[.](pdb|dbg|json)$' | tr '\n' ' ')"; done | tee -a glibc.txt
+
+      - name: Test packages
+        working-directory: tests
+        run: npm ci --no-audit --no-fund
+
+      # The tests below run once every build above and this reference are ready, each even when an earlier test failed.
+      - name: PocketBase linux-x64 (reference for the distro table)
+        id: ready
+        run: |
+          node tools/get-pocketbase.mjs
+          mkdir -p out/pocketbase && cp tools/bin/pocketbase out/pocketbase/
+
+      - name: Smoke test each build on each distro (minimal images, nothing installed)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          email=admin@example.test
+          password=$(openssl rand -hex 16); echo "::add-mask::$password"
+          export SMOKE_EMAIL=$email SMOKE_PASSWORD=$password
+          port=18090
+          echo "| Image | Server / build | Result | Detail |" > distros.md
+          echo "|---|---|---|---|" >> distros.md
+          # tests/smoke/hooks for both servers (the sample has no JS plugin): its route tries what depends on the platform
+          # (the engine's stack, files, a child process, HTTP, ...) and answers 200 only when every part works.
+          run_one() {
+            image=$1; build=$2; port=$((port + 1))
+            exe=/app/smrutibase; extra="--hooksDir=/hooks"
+            if [ "$build" = sample ]; then exe=/app/custom-server; extra=""; fi
+            if [ "$build" = pocketbase ]; then
+              exe=/app/pocketbase
+              extra="--automigrate=false --dev=false --hooksDir=/hooks --migrationsDir=/tmp/m"
+            fi
+            docker rm -f smoke > /dev/null 2>&1 || true
+            docker pull -q "$image" > /dev/null 2>&1 || { echo "| $image | $build | skipped | image not available |" >> distros.md; return 0; }
+            docker run -d --name smoke --network host -e PW="$password" -v "$PWD/out/$build:/app:ro" -v "$PWD/tests/smoke/hooks:/hooks:ro" "$image" \
+              sh -c "$exe superuser create $email \"\$PW\" --dir=/tmp/d && exec $exe serve --http=127.0.0.1:$port --dir=/tmp/d $extra" > /dev/null
+            for i in $(seq 1 100); do curl -fs "http://127.0.0.1:$port/api/health" > /dev/null && break; sleep 0.1; done
+            if node tests/smoke/smoke.mjs --url="http://127.0.0.1:$port" --label="$image ($build)" > smoke.txt 2>&1; then r=pass; else r=FAIL; fi
+            cat smoke.txt
+            detail=$(head -1 smoke.txt | sed 's/.*: //')
+            if [ "$build" != sample ]; then
+              if js=$(curl -s --fail-with-body "http://127.0.0.1:$port/smoke-js" 2>&1); then detail="$detail; JS route $js"; else r=FAIL; detail="$detail; JS route FAIL: $(echo "$js" | tr '|' '/' | cut -c1-600)"; fi
+            fi
+            if [ "$r" = FAIL ]; then
+              echo "::group::server log: $image ($build)"; docker logs smoke 2>&1 | tail -40; echo "::endgroup::"
+              detail="$detail; server: $(docker logs smoke 2>&1 | grep -v '^\s*$' | grep -v '^\s*at ' | tail -4 | tr '\n' ' ' | tr '|' '/' | cut -c1-400)"
+            fi
+            echo "| $image | $build | $r | $detail |" >> distros.md
+            docker rm -f smoke > /dev/null
+          }
+          for image in ubuntu:20.04 ubuntu:22.04 ubuntu:24.04 debian:11-slim debian:12-slim debian:13-slim \
+                       almalinux:8-minimal almalinux:9-minimal rockylinux/rockylinux:10-minimal fedora:latest \
+                       amazonlinux:2023 opensuse/leap:15.6; do
+            run_one "$image" ubuntu2404
+            run_one "$image" alma8
+            run_one "$image" pocketbase
+          done
+          # The sample (a developer's server from the package) on the oldest glibc images.
+          for image in ubuntu:20.04 debian:11-slim almalinux:8-minimal; do
+            run_one "$image" sample
+          done
+          for image in alpine:3.20 alpine:latest; do
+            run_one "$image" musl
+            run_one "$image" pocketbase
+          done
+          cat distros.md
+
+      # The JavaScript engine binding checks on old and new distros: the AlmaLinux 8 build on the glibc images, the
+      # Alpine build on Alpine (musl's main thread reports its stack differently, which the checks cover).
+      - name: JavaScript engine binding checks on each distro
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          version=$(cut -d' ' -f1 tools/quickjs/VERSION | sed 's/^v//')
+          echo "| Image | Build | Result |" > jsvm.md
+          echo "|---|---|---|" >> jsvm.md
+          fail=0
+          jsvm_one() {
+            if docker run --rm -v "$PWD/out/$2:/app:ro" "$1" /app/jsvm-check --expect-version="$version" > jsvm-run.txt 2>&1; then r=pass; else r=FAIL; fail=1; fi
+            echo "::group::$1 ($2)"; cat jsvm-run.txt; echo "::endgroup::"
+            echo "| $1 | $2 | $r: $(tail -1 jsvm-run.txt) |" >> jsvm.md
+          }
+          # The stack and timing tables of the last run of each build (glibc on Fedora, musl on Alpine).
+          stack_table() { { echo; echo "Stack limits and timings, $1:"; echo; grep -E '^\|' jsvm-run.txt || true; } >> jsvm-stack.md; }
+          for image in ubuntu:20.04 debian:11-slim almalinux:8-minimal ubuntu:24.04 fedora:latest; do jsvm_one "$image" jsvm-alma8; done
+          stack_table "glibc build on fedora:latest"
+          for image in alpine:3.20 alpine:latest; do jsvm_one "$image" jsvm-musl; done
+          stack_table "musl build on alpine:latest"
+          cat jsvm.md jsvm-stack.md
+          exit $fail
+
+      - name: Sample checks (its migration, hooks, route and cron job through the API)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: node tests/sample/sample.mjs --no-build --static-sqlite=out/static-sqlite
+
+      - name: Speed, default build vs SQLite linked in (same runner, interleaved rounds)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          dotnet run -c Release tests/bench/bench.cs -- --pb=out/ubuntu2404/smrutibase --sb=out/alma8/smrutibase \
+            --names="Build A (NuGet SQLite library),Build B (SQLite linked in)" \
+            --rounds=3 --seconds=1.5 --notes=2000 --rtClients=100 --out=bench-static.json | tee bench-static.txt
+
+      - name: Old x64 CPUs (QEMU user mode; .NET 11 needs x86-64-v2)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          sudo apt-get update -qq > /dev/null
+          sudo apt-get install -y -qq qemu-user > /dev/null
+          node tools/get-pocketbase.mjs
+          echo "| CPU model | x86-64 level | .NET (SmrutiBase) | PocketBase |" > oldcpu.md
+          echo "|---|---|---|---|" >> oldcpu.md
+          for cpu in "core2duo v1" "Nehalem v2" "Haswell v3"; do
+            set -- $cpu
+            sb=$(timeout 60 qemu-x86_64 -cpu "$1" out/alma8/smrutibase --help > /tmp/o 2>&1 && echo runs || echo "fails: $(head -c 160 /tmp/o | tr '\n' ' ')")
+            pb=$(timeout 60 qemu-x86_64 -cpu "$1" tools/bin/pocketbase --help > /tmp/o 2>&1 && echo runs || echo "fails: $(head -c 160 /tmp/o | tr '\n' ' ')")
+            echo "| $1 | $2 | $sb | $pb |" >> oldcpu.md
+          done
+          cat oldcpu.md
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Linux distros"
+            echo; echo '```'; cat glibc.txt 2>/dev/null || true; echo '```'; echo
+            for b in ubuntu2404 alma8 musl; do if [ -f "out/$b/smrutibase" ]; then echo "- build $b: $(wc -c < out/$b/smrutibase) bytes"; fi; done
+            echo; cat distros.md 2>/dev/null || true
+            echo; cat jsvm.md 2>/dev/null || true
+            cat jsvm-stack.md 2>/dev/null || true
+            echo; grep '^|' bench-static.txt 2>/dev/null || true
+            echo; cat oldcpu.md 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs (only on failure, kept 3 days)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-linux-distros
+          path: |
+            distros.md
+            oldcpu.md
+            glibc.txt
+            smoke.txt
+            jsvm.md
+            jsvm-run.txt
+            out/*-publish.log
+            artifacts/*-publish.log
+            bench-static.txt
+          retention-days: 3
+
+  # The Linux ARM64 release build (TASKS A1): built in AlmaLinux 8 arm64 with SQLite and QuickJS-ng linked in, so one
+  # file runs on glibc 2.28+, then smoke-tested on arm64 distro images beside the runner's own build (NuGet SQLite
+  # library, glibc 2.34+) and PocketBase. Also the sample packed with the arm64 static SQLite, and the binding checks.
+  linux-distros-arm64:
+    name: Linux distros, ARM64 (AlmaLinux 8 build, SQLite linked in)
+    needs: plan
+    if: needs.plan.outputs.distros_arm64 == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '11.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: lts/*
+
+      - name: Admin UI (embedded into every build below)
+        working-directory: src/admin-ui
+        run: |
+          npm ci --no-audit --no-fund
+          node node_modules/@angular/cli/bin/ng.js build
+          node ../../tools/embed-admin.mjs
+
+      - name: SQLite source (pinned in tools/sqlite/VERSION, SHA3-256 verified)
+        run: node tools/get-sqlite.mjs
+
+      - name: QuickJS-ng source (pinned in tools/quickjs/VERSION, SHA-256 verified)
+        run: node tools/get-quickjs.mjs
+
+      - name: Build A - on this runner (Ubuntu 24.04 arm64), default NuGet SQLite library
+        run: |
+          node tools/build-quickjs.mjs --rid=linux-arm64
+          dotnet publish src/SmrutiBase.Server -c Release -r linux-arm64 -o out/ubuntu2404
+
+      # tools/release/build-linux.sh is the release workflow's Linux build too, so a release ships what this job tests.
+      - name: Build B - in AlmaLinux 8 arm64 (glibc 2.28, for older distros), SQLite linked in
+        run: docker run --rm -v "$PWD:/src" almalinux:8 sh /src/tools/release/build-linux.sh server linux-arm64 out/alma8 --sqlite-out=out/static-sqlite --jsvm=out/jsvm-alma8
+
+      - name: Sample - the library packed with Build B's SQLite, the sample published from it in AlmaLinux 8 arm64
+        run: |
+          rm -f samples/custom-server/packages/*.nupkg
+          dotnet pack src/SmrutiBase -c Release -o samples/custom-server/packages -p:SqliteStaticLibs="$PWD/out/static-sqlite"
+          docker run --rm -v "$PWD:/src" almalinux:8 sh /src/tools/release/build-linux.sh sample linux-arm64 artifacts/custom-server-linux-arm64
+          mkdir -p out/sample && cp artifacts/custom-server-linux-arm64/custom-server out/sample/
+
+      - name: Which glibc symbols each build needs
+        run: |
+          echo "sample: $(objdump -T out/sample/custom-server | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1); ships: $(ls artifacts/custom-server-linux-arm64 | grep -v -E '[.](pdb|dbg|json)$' | tr '\n' ' ')" | tee glibc.txt
+          for b in ubuntu2404 alma8; do
+            echo "$b: $(objdump -T out/$b/smrutibase | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1); libraries: $(objdump -p out/$b/smrutibase | awk '/NEEDED/{print $2}' | tr '\n' ' ')"
+            for f in out/$b/*.so; do if [ -f "$f" ]; then echo "  $(basename "$f") beside it needs $(objdump -T "$f" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"; fi; done
+          done | tee -a glibc.txt
+          for b in ubuntu2404 alma8; do echo "$b ships: $(ls out/$b | grep -v -E '[.](pdb|dbg|json)$' | tr '\n' ' ')"; done | tee -a glibc.txt
+
+      - name: Test packages
+        working-directory: tests
+        run: npm ci --no-audit --no-fund
+
+      # The tests below run once every build above and this reference are ready, each even when an earlier test failed.
+      - name: PocketBase linux-arm64 (reference for the distro table)
+        id: ready
+        run: |
+          node tools/get-pocketbase.mjs
+          mkdir -p out/pocketbase && cp tools/bin/pocketbase out/pocketbase/
+
+      - name: Smoke test each build on each arm64 distro (minimal images, nothing installed)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          email=admin@example.test
+          password=$(openssl rand -hex 16); echo "::add-mask::$password"
+          export SMOKE_EMAIL=$email SMOKE_PASSWORD=$password
+          port=18090
+          echo "| Image (arm64) | Server / build | Result | Detail |" > distros.md
+          echo "|---|---|---|---|" >> distros.md
+          # tests/smoke/hooks for both servers (the sample has no JS plugin): its route tries what depends on the platform
+          # (the engine's stack, files, a child process, HTTP, ...) and answers 200 only when every part works.
+          run_one() {
+            image=$1; build=$2; port=$((port + 1))
+            exe=/app/smrutibase; extra="--hooksDir=/hooks"
+            if [ "$build" = sample ]; then exe=/app/custom-server; extra=""; fi
+            if [ "$build" = pocketbase ]; then
+              exe=/app/pocketbase
+              extra="--automigrate=false --dev=false --hooksDir=/hooks --migrationsDir=/tmp/m"
+            fi
+            docker rm -f smoke > /dev/null 2>&1 || true
+            docker pull -q "$image" > /dev/null 2>&1 || { echo "| $image | $build | skipped | image not available |" >> distros.md; return 0; }
+            docker run -d --name smoke --network host -e PW="$password" -v "$PWD/out/$build:/app:ro" -v "$PWD/tests/smoke/hooks:/hooks:ro" "$image" \
+              sh -c "$exe superuser create $email \"\$PW\" --dir=/tmp/d && exec $exe serve --http=127.0.0.1:$port --dir=/tmp/d $extra" > /dev/null
+            for i in $(seq 1 100); do curl -fs "http://127.0.0.1:$port/api/health" > /dev/null && break; sleep 0.1; done
+            if node tests/smoke/smoke.mjs --url="http://127.0.0.1:$port" --label="$image ($build)" > smoke.txt 2>&1; then r=pass; else r=FAIL; fi
+            cat smoke.txt
+            detail=$(head -1 smoke.txt | sed 's/.*: //')
+            if [ "$build" != sample ]; then
+              if js=$(curl -s --fail-with-body "http://127.0.0.1:$port/smoke-js" 2>&1); then detail="$detail; JS route $js"; else r=FAIL; detail="$detail; JS route FAIL: $(echo "$js" | tr '|' '/' | cut -c1-600)"; fi
+            fi
+            if [ "$r" = FAIL ]; then
+              echo "::group::server log: $image ($build)"; docker logs smoke 2>&1 | tail -40; echo "::endgroup::"
+              detail="$detail; server: $(docker logs smoke 2>&1 | grep -v '^\s*$' | grep -v '^\s*at ' | tail -4 | tr '\n' ' ' | tr '|' '/' | cut -c1-400)"
+            fi
+            echo "| $image | $build | $r | $detail |" >> distros.md
+            docker rm -f smoke > /dev/null
+          }
+          for image in ubuntu:20.04 ubuntu:22.04 ubuntu:24.04 debian:11-slim debian:12-slim debian:13-slim \
+                       almalinux:8-minimal almalinux:9-minimal rockylinux/rockylinux:10-minimal fedora:latest \
+                       amazonlinux:2023 opensuse/leap:15.6; do
+            run_one "$image" ubuntu2404
+            run_one "$image" alma8
+            run_one "$image" pocketbase
+          done
+          for image in ubuntu:20.04 debian:11-slim almalinux:8-minimal; do
+            run_one "$image" sample
+          done
+          cat distros.md
+
+      - name: JavaScript engine binding checks on each arm64 distro
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          version=$(cut -d' ' -f1 tools/quickjs/VERSION | sed 's/^v//')
+          echo "| Image (arm64) | Build | Result |" > jsvm.md
+          echo "|---|---|---|" >> jsvm.md
+          fail=0
+          for image in ubuntu:20.04 debian:11-slim almalinux:8-minimal ubuntu:24.04 fedora:latest; do
+            if docker run --rm -v "$PWD/out/jsvm-alma8:/app:ro" "$image" /app/jsvm-check --expect-version="$version" > jsvm-run.txt 2>&1; then r=pass; else r=FAIL; fail=1; fi
+            echo "::group::$image"; cat jsvm-run.txt; echo "::endgroup::"
+            echo "| $image | jsvm-alma8 | $r: $(tail -1 jsvm-run.txt) |" >> jsvm.md
+          done
+          { echo; echo "Stack limits and timings, glibc build on fedora:latest:"; echo; grep -E '^\|' jsvm-run.txt || true; } > jsvm-stack.md
+          cat jsvm.md jsvm-stack.md
+          exit $fail
+
+      - name: Sample checks (its migration, hooks, route and cron job through the API)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: node tests/sample/sample.mjs --no-build --static-sqlite=out/static-sqlite
+
+      - name: Speed, default build vs SQLite linked in (same runner, interleaved rounds)
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          dotnet run -c Release tests/bench/bench.cs -- --pb=out/ubuntu2404/smrutibase --sb=out/alma8/smrutibase \
+            --names="Build A (NuGet SQLite library),Build B (SQLite linked in)" \
+            --rounds=3 --seconds=1.5 --notes=2000 --rtClients=100 --out=bench-static.json | tee bench-static.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Linux distros, ARM64"
+            echo; echo '```'; cat glibc.txt 2>/dev/null || true; echo '```'; echo
+            for b in ubuntu2404 alma8; do if [ -f "out/$b/smrutibase" ]; then echo "- build $b: $(wc -c < out/$b/smrutibase) bytes"; fi; done
+            echo; cat distros.md 2>/dev/null || true
+            echo; cat jsvm.md 2>/dev/null || true
+            cat jsvm-stack.md 2>/dev/null || true
+            echo; grep '^|' bench-static.txt 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -hE '^\|' glibc.txt distros.md jsvm.md bench-static.txt 2>/dev/null || true
+
+      - name: Logs (only on failure, kept 3 days)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-linux-distros-arm64
+          path: |
+            distros.md
+            glibc.txt
+            smoke.txt
+            jsvm.md
+            jsvm-run.txt
+            out/*-publish.log
+            artifacts/*-publish.log
+            bench-static.txt
+          retention-days: 3

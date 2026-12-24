@@ -1,0 +1,595 @@
+// Checks SmrutiBase's QuickJS-ng binding layer (src/SmrutiBase.Jsvm/QuickJs) in a Native AOT program, on whatever OS
+// and CPU it runs on. Usage (through tests/jsvm/jsvm.mjs): jsvm-check [--expect-version=0.18.0]
+// Prints one line per failure, a table of the stack limits it measured, and "jsvm: all checks passed (N checks)".
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using SmrutiBase.Jsvm.QuickJs;
+
+Console.OutputEncoding = System.Text.Encoding.UTF8;
+var expectVersion = args.FirstOrDefault(a => a.StartsWith("--expect-version=", StringComparison.Ordinal))?.Split('=', 2)[1];
+var checks = 0;
+var failures = 0;
+var stackRows = new List<string>();
+var timings = new List<string>();
+
+void Check(string name, bool ok, string? detail = null)
+{
+    Interlocked.Increment(ref checks);
+    if (ok) return;
+    Interlocked.Increment(ref failures);
+    Console.WriteLine($"FAIL {name}{(detail is null ? "" : ": " + detail)}");
+}
+
+string Show(object? v) => v switch
+{
+    null => "null",
+    bool b => b ? "true" : "false",
+    string s => "\"" + s + "\"",
+    byte[] b => "bytes[" + string.Join(",", b) + "]",
+    System.Collections.IDictionary d => "{" + string.Join(",", d.Keys.Cast<object>().Select(k => k + ":" + Show(d[k]))) + "}",
+    System.Collections.IEnumerable e => "[" + string.Join(",", e.Cast<object?>().Select(Show)) + "]",
+    double x => x.ToString("R", CultureInfo.InvariantCulture) + "d",
+    long l => l + "L",
+    _ => v.ToString() + " (" + v.GetType().Name + ")",
+};
+
+void Equal(string name, object? expected, object? actual) => Check(name, Show(expected) == Show(actual), $"expected {Show(expected)}, got {Show(actual)}");
+
+T? Throws<T>(string name, Action action) where T : Exception
+{
+    try
+    {
+        action();
+        Check(name, false, $"expected {typeof(T).Name}, nothing was thrown");
+    }
+    catch (T e)
+    {
+        Check(name, true);
+        return e;
+    }
+    catch (Exception e)
+    {
+        Check(name, false, $"expected {typeof(T).Name}, got {e.GetType().Name}: {e.Message}");
+    }
+    return null;
+}
+
+object? Run(JsVm vm, string code)
+{
+    var v = vm.Eval(code, "check.js");
+    try
+    {
+        return vm.ToNet(v);
+    }
+    finally
+    {
+        vm.Free(v);
+    }
+}
+
+void Exec(JsVm vm, string code) => vm.Free(vm.Eval(code, "check.js"));
+
+static double Median(List<double> xs)
+{
+    xs.Sort();
+    return xs[xs.Count / 2];
+}
+
+// Host functions shared by several sections.
+var boom = new InvalidOperationException("boom");
+void AddHostFunctions(JsVm vm, JSValue counterProto)
+{
+    vm.Set(vm.Global, "add", vm.NewFunction("add", 2, (v, _, a) => JSValue.Number(v.ToNumber(JsVm.Arg(a, 0)) + v.ToNumber(JsVm.Arg(a, 1)))));
+    vm.Set(vm.Global, "argType", vm.NewFunction("argType", 2, (v, _, a) => v.NewString(JsVm.Arg(a, 1).IsUndefined ? "undefined" : "set")));
+    vm.Set(vm.Global, "self", vm.NewFunction("self", 0, (v, t, _) => v.Dup(t)));
+    vm.Set(vm.Global, "fail", vm.NewFunction("fail", 0, (_, _, _) => throw boom));
+    vm.Set(vm.Global, "callIt", vm.NewFunction("callIt", 1, (v, _, a) => v.Call(a[0], JSValue.Undefined)));
+    vm.Set(vm.Global, "makeMap", vm.NewFunction("makeMap", 0, (v, _, _) => v.ToJs(new Dictionary<string, object?>
+    {
+        ["name"] = "स्मृति", ["n"] = 42, ["big"] = 1L << 40, ["ok"] = true, ["none"] = null, ["list"] = new object?[] { 1, "two", 3.5 },
+    })));
+    vm.Set(vm.Global, "makeCounter", vm.NewFunction("makeCounter", 0, (v, _, _) => v.NewHostObject(new Counter(), counterProto)));
+}
+
+JSValue NewCounterProto(JsVm vm)
+{
+    var proto = vm.NewObject();
+    vm.Set(proto, "inc", vm.NewFunction("inc", 0, (v, t, _) => JSValue.Int32(++((Counter)v.GetHost(t)!).N)));
+    vm.DefineAccessor(proto, "n",
+        (v, t, _) => JSValue.Int32(((Counter)v.GetHost(t)!).N),
+        (v, t, a) =>
+        {
+            ((Counter)v.GetHost(t)!).N = (int)v.ToNumber(JsVm.Arg(a, 0));
+            return JSValue.Undefined;
+        });
+    return proto;
+}
+
+Console.WriteLine($"QuickJS-ng {JsVm.EngineVersion} on {RuntimeInformation.RuntimeIdentifier} ({RuntimeInformation.OSDescription.Trim()})");
+if (expectVersion is not null) Equal("engine version", expectVersion, JsVm.EngineVersion);
+
+// ---- Values from JavaScript ---------------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    Equal("int", 3L, Run(vm, "1 + 2"));
+    Equal("double", 0.30000000000000004, Run(vm, "0.1 + 0.2"));
+    Equal("2**53", 9007199254740992.0, Run(vm, "2 ** 53"));
+    Check("-0", Run(vm, "-0") is double nz && nz == 0 && double.IsNegative(nz), Show(Run(vm, "-0")));
+    Check("NaN", Run(vm, "0 / 0") is double nan && double.IsNaN(nan));
+    Equal("string", "abc", Run(vm, "'a' + 'bc'"));
+    Equal("bool", true, Run(vm, "1 < 2"));
+    Equal("null", null, Run(vm, "null"));
+    Equal("undefined", null, Run(vm, "undefined"));
+    Equal("bigint", 12345678901234L, Run(vm, "12345678901234n"));
+    Equal("date", new DateTime(2026, 12, 10, 1, 2, 3, 4, DateTimeKind.Utc), Run(vm, "new Date(Date.UTC(2026, 11, 10, 1, 2, 3, 4))"));
+    Equal("invalid date", null, Run(vm, "new Date(NaN)"));
+    Equal("object order", "{2:\"two\",b:1L,a:[1L,\"x\",null,{c:true}]}", Show(Run(vm, "({b: 1, a: [1, 'x', null, {c: true}], '2': 'two'})")));
+    Equal("Uint8Array", new byte[] { 1, 2, 255 }, Run(vm, "new Uint8Array([1, 2, 255])"));
+    Equal("Uint8Array view", new byte[] { 2, 3 }, Run(vm, "new Uint8Array([1, 2, 3, 4]).subarray(1, 3)"));
+    Equal("ArrayBuffer", new byte[] { 7, 8 }, Run(vm, "new Uint8Array([7, 8]).buffer"));
+    Equal("function", null, Run(vm, "(function f() {})"));
+    Equal("symbol", null, Run(vm, "Symbol('s')"));
+    Equal("getter runs", "{g:5L}", Show(Run(vm, "({get g() { return 5 }})")));
+    Equal("sparse array", "[1L,null,3L]", Show(Run(vm, "[1, , 3]")));
+    // As goja's Export: an object reached twice is one .NET object, so a cycle stays a cycle (and converts at once).
+    var cycle = Run(vm, "const cyc = { a: [1] }; cyc.self = cyc; cyc.again = cyc.a; cyc") as Dictionary<string, object?>;
+    Check("cycle", cycle is not null && ReferenceEquals(cycle["self"], cycle) && ReferenceEquals(cycle["again"], cycle["a"]), Show(cycle?.Keys.ToList()));
+    // a value nested 10,000 deep converts without recursion, both ways
+    var deepValue = Run(vm, "let d = 1; for (let i = 0; i < 10000; i++) d = { a: d }; d");
+    var depth = 0;
+    while (deepValue is Dictionary<string, object?> m) { depth++; deepValue = m["a"]; }
+    Equal("10,000 levels to .NET", 10000L, (long)depth);
+    object? nested = 1L;
+    for (var i = 0; i < 10000; i++) nested = new Dictionary<string, object?> { ["a"] = nested };
+    vm.Set(vm.Global, "nested", vm.ToJs(nested));
+    Equal("10,000 levels to JS", 10000L, Run(vm, "let n = 0, v = nested; while (typeof v === 'object') { n++; v = v.a } n"));
+}
+
+// ---- Strings both ways --------------------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    string[] samples = ["", "plain ascii", "é café", "स्मृति", "emoji 😀 pair", "a\0b", new string('x', 100_000), "ÿĀ", "\uD800 lone high", "lone low \uDC00", "end \uD83D"];
+    foreach (var s in samples)
+    {
+        var label = s.Length > 20 ? s[..20] + "…" : s;
+        vm.Set(vm.Global, "s", vm.NewString(s));
+        Equal($"string length in JS ({label})", (long)s.Length, Run(vm, "s.length"));
+        var expected = new string(s.Select((c, i) => char.IsSurrogate(c) && !(char.IsHighSurrogate(c) && i + 1 < s.Length && char.IsLowSurrogate(s[i + 1]))
+            && !(char.IsLowSurrogate(c) && i > 0 && char.IsHighSurrogate(s[i - 1])) ? '�' : c).ToArray());
+        Equal($"string back ({label})", expected, Run(vm, "s"));
+        Equal($"string code units ({label})", string.Join(",", s.Select(c => (int)c)), Run(vm, "Array.from({length: s.length}, (_, i) => s.charCodeAt(i)).join(',')"));
+    }
+    Equal("pair made in JS", "😀", Run(vm, "String.fromCharCode(0xD83D, 0xDE00)"));
+    Equal("lone made in JS", "a�b", Run(vm, "'a' + String.fromCharCode(0xD800) + 'b'"));
+    Equal("latin-1 made in JS", "café", Run(vm, "'caf\\u00e9'"));
+    Equal("ToNetString number", "0.30000000000000004", vm.ToNetString(JSValue.Float64(0.1 + 0.2)));
+    Equal("ToNetString int", "-7", vm.ToNetString(JSValue.Int32(-7)));
+    Equal("unicode source", "स्मृति 😀", Run(vm, "'स्मृति' + ' ' + '😀'"));
+    Equal("unicode key", "{स्मृति:1L}", Show(Run(vm, "({'स्मृति': 1})")));
+}
+
+// ---- Values from .NET, JSON -----------------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    var proto = NewCounterProto(vm);
+    AddHostFunctions(vm, proto);
+    Equal("map to JS", "{\"name\":\"स्मृति\",\"n\":42,\"big\":1099511627776,\"ok\":true,\"none\":null,\"list\":[1,\"two\",3.5]}", Run(vm, "JSON.stringify(makeMap())"));
+    var map = vm.ToJs(new Dictionary<string, object?> { ["b"] = 1, ["a"] = new List<object?> { "x", new byte[] { 1, 2 } }, ["d"] = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc) });
+    vm.Set(vm.Global, "m", map);
+    Equal("ToJs round trip", "{b:1L,a:[\"x\",bytes[1,2]],d:" + Show(new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc)) + "}", Show(Run(vm, "m")));
+    Equal("ToJs date in JS", "2026-01-02T03:04:05.000Z", Run(vm, "m.d.toISOString()"));
+    Equal("ToJs bytes in JS", "Uint8Array 2", Run(vm, "m.a[1].constructor.name + ' ' + m.a[1].length"));
+    Equal("ToJs long beyond int32", 1099511627776.0 * 1024, Run(vm, "makeMap().big * 1024"));
+    var parsed = vm.ParseJson("{\"a\":[1,2,{\"b\":\"स्मृति\"}],\"c\":null,\"d\":1.5e300}");
+    Equal("JSON round trip", "{\"a\":[1,2,{\"b\":\"स्मृति\"}],\"c\":null,\"d\":1.5e+300}", vm.Stringify(parsed));
+    vm.Free(parsed);
+    Equal("stringify undefined", null, vm.Stringify(JSValue.Undefined));
+    Throws<JsException>("bad JSON", () => vm.Free(vm.ParseJson("{\"a\":")));
+    vm.Free(proto);
+}
+
+// ---- Host functions and objects -----------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    var proto = NewCounterProto(vm);
+    AddHostFunctions(vm, proto);
+    Equal("host call", 5L, Run(vm, "add(2, 3)"));
+    Equal("host name and length", "add 2", Run(vm, "add.name + ' ' + add.length"));
+    Equal("missing argument", "undefined", Run(vm, "argType(1)"));
+    Equal("this", true, Run(vm, "const o = {self}; o.self() === o"));
+    var sw = Stopwatch.StartNew();
+    Equal("100k host calls", 100_000L, Run(vm, "let total = 0; for (let i = 0; i < 100000; i++) total = add(total, 1); total"));
+    timings.Add($"| host call from JS | {sw.Elapsed.TotalMilliseconds * 1000 / 100_000:0.000} µs |");
+
+    var counter = new Counter();
+    vm.Set(vm.Global, "counter", vm.NewHostObject(counter, proto));
+    Equal("host object methods and accessor", 13L, Run(vm, "counter.inc(); counter.inc(); counter.n = counter.n + 10; counter.inc()"));
+    Equal("host object state in .NET", 13, counter.N);
+    Check("host object comes back as itself", ReferenceEquals(Run(vm, "counter"), counter));
+    Equal("host object own keys", "[]", Run(vm, "JSON.stringify(Object.keys(counter))"));
+    Equal("host object takes properties", "x", Run(vm, "counter.extra = 'x'; counter.extra"));
+    var plain = vm.ToJs(new Counter { N = 4 });
+    Check("unknown .NET type becomes a host object", vm.GetHost(plain) is Counter { N: 4 });
+    vm.Free(plain);
+
+    var before = JsVm.LiveHandles;
+    Exec(vm, "for (let i = 0; i < 10000; i++) makeCounter().inc()");
+    Equal("host objects freed", before, JsVm.LiveHandles);
+    Exec(vm, "for (let i = 0; i < 1000; i++) { const a = makeCounter(); const b = {a}; a.b = b }");
+    vm.RunGC();
+    Equal("host objects in cycles freed by the GC", before, JsVm.LiveHandles);
+    vm.Free(proto);
+}
+
+// ---- Exceptions both ways -----------------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    var proto = NewCounterProto(vm);
+    AddHostFunctions(vm, proto);
+    var te = Throws<JsException>("JS TypeError", () => Exec(vm, "\n\nthrow new TypeError('bad thing')"));
+    Equal("JS error message", "TypeError: bad thing", te?.Message);
+    Equal("JS error name", "TypeError", te?.JsName);
+    Check("JS error stack", te?.JsStack?.Contains("check.js:3", StringComparison.Ordinal) == true, te?.JsStack);
+    var se = Throws<JsException>("syntax error", () => Exec(vm, "let x = ;"));
+    Equal("syntax error name", "SyntaxError", se?.JsName);
+    var re = Throws<JsException>("reference error", () => Exec(vm, "nope()"));
+    Equal("reference error", "ReferenceError: nope is not defined", re?.Message);
+    Equal("thrown string", "just text", Throws<JsException>("throw string", () => Exec(vm, "throw 'just text'"))?.Message);
+    Equal("thrown string has no name", null, Throws<JsException>("throw string 2", () => Exec(vm, "throw 'x'"))?.JsName);
+    Equal("thrown object", "[object Object]", Throws<JsException>("throw object", () => Exec(vm, "throw {a: 1}"))?.Message);
+    Equal("unprintable", "[unprintable value]", Throws<JsException>("throw unprintable", () => Exec(vm, "throw {toString() { throw 1 }}"))?.Message);
+    Equal("usable after errors", 2L, Run(vm, "1 + 1"));
+
+    // goja's NewGoError sets "value" as a plain property, so JSON.stringify shows it.
+    Equal(".NET exception caught in JS", "true boom true true", Run(vm, "try { fail(); 'no' } catch (e) { [e instanceof Error, e.message, Object.keys(e).includes('value'), e.value !== undefined].join(' ') }"));
+    Equal(".NET exception as JSON", "{\"value\":{}}", Run(vm, "(() => { try { fail() } catch (e) { return JSON.stringify(e) } })()"));
+    var back = Throws<InvalidOperationException>(".NET exception back in .NET", () => Exec(vm, "fail()"));
+    Check(".NET exception is the same object", ReferenceEquals(back, boom));
+    Check(".NET exception keeps its stack", back?.StackTrace?.Length > 0, back?.StackTrace);
+    Check(".NET exception through a callback", ReferenceEquals(Throws<InvalidOperationException>("nested .NET exception", () => Exec(vm, "callIt(fail)")), boom));
+    Equal("JS error passes through .NET unchanged", "true", Run(vm, "const err = new RangeError('inner'); let same; try { callIt(() => { throw err }) } catch (e) { same = e === err } String(same)"));
+    Equal("thrown primitive passes through .NET", "42", Run(vm, "let got; try { callIt(() => { throw 42 }) } catch (e) { got = e } String(got)"));
+    var outer = Throws<JsException>("JS error through .NET uncaught", () => Exec(vm, "callIt(() => { throw new SyntaxError('deep') })"));
+    Equal("JS error through .NET message", "SyntaxError: deep", outer?.Message);
+    // The JsException a host function saw is the one the outer call throws, so what .NET knew about it is kept.
+    JsException? seen = null;
+    vm.Set(vm.Global, "watchIt", vm.NewFunction("watchIt", 1, (v, _, a) =>
+    {
+        try
+        {
+            return v.Call(a[0], JSValue.Undefined);
+        }
+        catch (JsException ex)
+        {
+            seen = ex;
+            throw;
+        }
+    }));
+    var through = Throws<JsException>("JS error through .NET, same object", () => Exec(vm, "watchIt(() => { throw new TypeError('kept') })"));
+    Check("JS error through .NET comes back as the same exception", seen is not null && ReferenceEquals(seen, through), through?.Message);
+    Equal("ThrowError kinds", "TypeError RangeError Error", KindsCheck(vm));
+    vm.Free(proto);
+}
+
+// ---- Exceptions from another VM (a hook handler runs in a VM of its own) --------------------------------------------
+using (var vmA = new JsVm())
+using (var vmB = new JsVm())
+{
+    vmA.Set(vmA.Global, "other", vmA.NewFunction("other", 1, (v, _, a) =>
+    {
+        vmB.Free(vmB.Eval(v.ToNetString(a[0]), "other.js"));
+        return JSValue.Undefined;
+    }));
+    Equal("another VM's TypeError", "TypeError|TypeError: bad|bad|true", Run(vmA, "(() => { try { other(\"throw new TypeError('bad')\") } catch (e) { return [e.name, String(e), e.message, e instanceof TypeError].join('|') } })()"));
+    Equal("another VM's error keeps its own properties", "{\"code\":5,\"name\":\"Custom\"}|Custom: x", Run(vmA, "(() => { try { other(\"const e = new Error('x'); e.code = 5; e.name = 'Custom'; throw e\") } catch (e) { return JSON.stringify(e) + '|' + String(e) } })()"));
+    Equal("another VM's error named by its prototype", "MyError: y|{}", Run(vmA, "(() => { try { other(\"class MyError extends Error {}; MyError.prototype.name = 'MyError'; throw new MyError('y')\") } catch (e) { return String(e) + '|' + JSON.stringify(e) } })()"));
+    Equal("another VM's thrown object", "{\"a\":[1,2]}", Run(vmA, "(() => { try { other('throw {a: [1, 2]}') } catch (e) { return JSON.stringify(e) } })()"));
+    Equal("another VM's thrown string", "string x", Run(vmA, "(() => { try { other(\"throw 'x'\") } catch (e) { return typeof e + ' ' + e } })()"));
+    var far = Throws<JsException>("another VM's error, not caught", () => Exec(vmA, "other(\"\\n\\nthrow new RangeError('far')\")"));
+    Check("another VM's error comes back as the original exception", far?.JsStack?.Contains("other.js:3", StringComparison.Ordinal) == true && far.Message == "RangeError: far", far?.JsStack);
+    Equal("usable after another VM's errors", 2L, Run(vmA, "1 + 1"));
+}
+
+// ---- Go struct objects (goja's objectGoReflect: a fixed set of properties) and who the caller is --------------------
+using (var vm = new JsVm())
+{
+    var proto = vm.NewObject();
+    var box = new Counter { N = 1 };
+    var obj = vm.NewHostObject(box, proto, goStruct: true);
+    // A setter that refuses a negative value as goja's conversions do: a TypeError only where the assignment would
+    // throw (strict code, or a builtin such as Object.assign), silently in sloppy code.
+    vm.DefineAccessor(obj, "n",
+        (v, t, _) => JSValue.Int32(((Counter)v.GetHost(t)!).N),
+        (v, t, a) =>
+        {
+            var x = v.ToNumber(JsVm.Arg(a, 0));
+            if (x < 0) return v.CallerThrows ? v.ThrowError(JsErrorKind.TypeError, "negative") : JSValue.Undefined;
+            ((Counter)v.GetHost(t)!).N = (int)x;
+            return JSValue.Undefined;
+        });
+    vm.Set(vm.Global, "box", obj);
+    Equal("go struct: a known property", 5L, Run(vm, "box.n = 5; box.n"));
+    Equal("go struct: an unknown property, sloppy code", "undefined", Run(vm, "box.nope = 1; typeof box.nope"));
+    Equal("go struct: an unknown property, strict code", "TypeError: Cannot assign to property nope of a host object", Run(vm, "(() => { 'use strict'; try { box.nope = 1 } catch (e) { return String(e) } })()"));
+    Equal("go struct: an unknown property, Object.assign", "TypeError: Cannot assign to property nope of a host object", Run(vm, "(() => { try { Object.assign(box, { nope: 1 }) } catch (e) { return String(e) } })()"));
+    Equal("go struct: Reflect.set gives false", false, Run(vm, "Reflect.set(box, 'nope', 1)"));
+    Equal("go struct: no own key added", "[\"n\"]", Run(vm, "JSON.stringify(Object.keys(box))"));
+    Equal("caller throws: sloppy code", "5", Run(vm, "box.n = -1; String(box.n)"));
+    Equal("caller throws: strict code", "TypeError: negative", Run(vm, "(() => { 'use strict'; try { box.n = -1 } catch (e) { return String(e) } })()"));
+    Equal("caller throws: a builtin", "TypeError: negative", Run(vm, "(() => { try { Object.assign(box, { n: -1 }) } catch (e) { return String(e) } })()"));
+    Equal("caller throws: sloppy code inside strict code", "5", Run(vm, "(() => { 'use strict'; return (0, eval)('box.n = -1; String(box.n)') })()"));
+    Check("go struct: comes back as itself", ReferenceEquals(Run(vm, "box"), box));
+    vm.Free(proto);
+}
+
+// ---- Deep recursion on every kind of thread ------------------------------------------------------------------------
+const string deep = "(() => { let d = 0; function g() { d++; g() } try { g() } catch (e) { return (e instanceof RangeError) + ' ' + d } return 'no error' })()";
+void Recursion(string where, JsVmOptions? options = null)
+{
+    try
+    {
+        using var vm = options is null ? new JsVm() : new JsVm(options);
+        var result = Run(vm, deep) as string ?? "";
+        Check($"recursion stops with a RangeError ({where})", result.StartsWith("true ", StringComparison.Ordinal), result);
+        stackRows.Add($"| {where} | {vm.LastStackSize / 1024} KB | {result.Split(' ').Last()} |");
+    }
+    catch (InsufficientExecutionStackException e)
+    {
+        stackRows.Add($"| {where} | refused | {e.Message} |");
+        Check($"recursion ({where})", where.Contains("256 KB", StringComparison.Ordinal), e.Message);
+    }
+}
+Recursion("main thread");
+Task.Run(() => Recursion("thread pool")).Wait();
+// The JS hooks plugin's own setting (JsvmPlugin: MaxStackSize 1 GB, so the whole thread's stack but the reserve): these
+// rows show the stack a hook really gets, which on Linux and macOS comes from the System.Threading.DefaultStackSize
+// knob (build/SmrutiBase.Jsvm.targets) and on Windows from the executable's /STACK.
+var serverVm = new JsVmOptions { MaxStackSize = 1 << 30 };
+Recursion("main thread, the server's setting (whole stack)", serverVm);
+Task.Run(() => Recursion("thread pool, the server's setting (whole stack)", serverVm)).Wait();
+foreach (var kb in new[] { 16384, 1536, 1024, 512, 256 })
+{
+    var t = new Thread(() => Recursion($"new thread, {kb} KB stack"), kb * 1024);
+    t.Start();
+    t.Join();
+}
+
+using (var a = new JsVm())
+using (var b = new JsVm())
+{
+    // A host function of VM a runs VM b, which recurses: b throws a RangeError, and a sees the same RangeError (made
+    // again in a, as goja throws the other runtime's exception on as it is).
+    a.Set(a.Global, "inB", a.NewFunction("inB", 0, (v, _, _) =>
+    {
+        var r = b.Eval("(function g() { return g() })()");
+        b.Free(r);
+        return JSValue.Undefined;
+    }));
+    Equal("recursion in a nested VM", "RangeError Maximum call stack size exceeded", Run(a, "try { inB() } catch (e) { e.name + ' ' + e.message }"));
+
+    // JavaScript that recurses through a host function on the same VM.
+    a.Set(a.Global, "hop", a.NewFunction("hop", 1, (v, _, args) => v.Call(args[0], JSValue.Undefined)));
+    var hops = Run(a, "let h = 0; function viaHost() { h++; hop(viaHost) } try { viaHost() } catch (e) { (e instanceof RangeError) + ' ' + h }") as string ?? "";
+    Check("recursion through host functions", hops.StartsWith("true ", StringComparison.Ordinal), hops);
+    stackRows.Add($"| main thread, recursion through a host function | {a.LastStackSize / 1024} KB | {hops.Split(' ').Last()} |");
+
+    // Two VMs calling each other without end.
+    a.Set(a.Global, "toB", a.NewFunction("toB", 0, (v, _, _) =>
+    {
+        var r = b.Eval("pong()");
+        b.Free(r);
+        return JSValue.Undefined;
+    }));
+    b.Set(b.Global, "toA", b.NewFunction("toA", 0, (v, _, _) =>
+    {
+        var r = a.Eval("ping()");
+        a.Free(r);
+        return JSValue.Undefined;
+    }));
+    Exec(b, "function pong() { toA() }");
+    var pingPong = Throws<Exception>("two VMs calling each other", () => Exec(a, "function ping() { toB() } ping()"));
+    Check("two VMs calling each other end with a stack error", pingPong is JsException { Message: var m } && m.Contains("stack", StringComparison.OrdinalIgnoreCase)
+        || pingPong is InsufficientExecutionStackException, pingPong?.GetType().Name + ": " + pingPong?.Message);
+    Equal("VMs usable after deep recursion", "2 2", $"{Run(a, "1 + 1")} {Run(b, "1 + 1")}");
+}
+
+// ---- Time limit and interrupt ---------------------------------------------------------------------------------------
+using (var vm = new JsVm(new JsVmOptions { Timeout = TimeSpan.FromMilliseconds(200) }))
+{
+    var proto = NewCounterProto(vm);
+    AddHostFunctions(vm, proto);
+    var sw = Stopwatch.StartNew();
+    var ie = Throws<JsInterruptedException>("endless loop times out", () => Exec(vm, "for (;;) {}"));
+    Check("timed out flag", ie?.TimedOut == true);
+    Check("timed out near the limit", sw.ElapsedMilliseconds is >= 150 and < 5000, $"{sw.ElapsedMilliseconds} ms");
+    Throws<JsInterruptedException>("time limit can't be caught in JS", () => Exec(vm, "for (;;) { try { for (;;) {} } catch (e) {} }"));
+    Throws<JsInterruptedException>("time limit inside a host callback", () => Exec(vm, "try { callIt(() => { for (;;) {} }) } catch (e) { 'caught' }"));
+    Equal("usable after a time out", 2L, Run(vm, "1 + 1"));
+    Check("an interrupted VM is marked for replacing", vm.ShouldDiscard);
+    vm.Free(proto);
+}
+using (var vm = new JsVm(new JsVmOptions { Timeout = TimeSpan.FromMilliseconds(200) }))
+{
+    Check("a new VM isn't marked for replacing", !vm.ShouldDiscard);
+    Throws<JsInterruptedException>("endless promise jobs time out", () => Exec(vm, "function again() { Promise.resolve().then(again) } again()"));
+    Check("a VM left with promise jobs is marked for replacing", vm.ShouldDiscard);
+}
+using (var vm = new JsVm())
+{
+    using var running = new ManualResetEventSlim();
+    vm.Set(vm.Global, "started", vm.NewFunction("started", 0, (_, _, _) =>
+    {
+        running.Set();
+        return JSValue.Undefined;
+    }));
+    var task = Task.Run(() => Throws<JsInterruptedException>("interrupt from another thread", () => Exec(vm, "started(); while (true) {}")));
+    Check("loop started", running.Wait(10_000));
+    Thread.Sleep(50);
+    vm.Interrupt();
+    Check("interrupt stops the call", task.Wait(5000));
+    Check("interrupt is not a time out", task.IsCompleted && task.Result?.TimedOut == false);
+    Equal("usable after an interrupt", 2L, Run(vm, "1 + 1"));
+}
+
+// ---- Memory limit ---------------------------------------------------------------------------------------------------
+using (var vm = new JsVm(new JsVmOptions { MemoryLimit = 32 << 20 }))
+{
+    string outcome;
+    try
+    {
+        outcome = "returned: " + Run(vm, "(() => { try { const a = []; for (;;) a.push('x'.repeat(1024) + a.length) } catch (e) { return String(e) } })()");
+    }
+    catch (JsException e)
+    {
+        outcome = "threw: " + e.Message;
+    }
+    // QuickJS-ng throws InternalError "out of memory", or null when even that error object can't be allocated
+    // (JS_ThrowError2: "out of memory: throw JS_NULL to avoid recursing"). Which one depends on how much room the
+    // allocator leaves at the limit: Windows' gives the error, glibc's and macOS's gave null (first CI run, 2026-12-12).
+    Check("memory limit gives out of memory", outcome.Contains("out of memory", StringComparison.Ordinal) || outcome == "returned: null", outcome);
+    vm.RunGC();
+    Equal("usable after out of memory", 2L, Run(vm, "1 + 1"));
+    Check("heap back under the limit", vm.Memory().MallocSize < 8 << 20, vm.Memory().MallocSize.ToString(CultureInfo.InvariantCulture));
+}
+
+// ---- Promise jobs ---------------------------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    Exec(vm, "var r = 0; Promise.resolve(5).then(v => { r = v })");
+    Equal("promise job ran", 5L, Run(vm, "r"));
+    Exec(vm, "var r2; (async () => { await null; await null; r2 = 'done' })()");
+    Equal("async function finished", "done", Run(vm, "r2"));
+    Exec(vm, "Promise.reject(new Error('nobody listens'))");
+    Equal("unhandled rejection doesn't throw", 2L, Run(vm, "1 + 1"));
+}
+
+// ---- Threads --------------------------------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    for (var i = 0; i < 20; i++) Task.Run(() => Exec(vm, "globalThis.hits = (globalThis.hits ?? 0) + 1")).Wait();
+    Equal("one VM, many threads in turn", 20L, Run(vm, "hits"));
+    vm.Set(vm.Global, "fromOtherThread", vm.NewFunction("fromOtherThread", 0, (v, _, _) =>
+    {
+        Exception? seen = null;
+        var t = new Thread(() =>
+        {
+            try { Exec(v, "1"); }
+            catch (Exception e) { seen = e; }
+        });
+        t.Start();
+        t.Join();
+        return v.NewString(seen?.GetType().Name ?? "none");
+    }));
+    Equal("use from a second thread while running is refused", "InvalidOperationException", Run(vm, "fromOtherThread()"));
+}
+var parallelErrors = 0;
+Parallel.For(0, 8, i =>
+{
+    using var vm = new JsVm();
+    for (var j = 0; j < 2000; j++)
+    {
+        if (Run(vm, $"JSON.stringify({{i: {i}, j: {j}, s: 'स्मृति'.repeat({j % 5})}})") as string != $"{{\"i\":{i},\"j\":{j},\"s\":\"{string.Concat(Enumerable.Repeat("स्मृति", j % 5))}\"}}")
+            Interlocked.Increment(ref parallelErrors);
+    }
+});
+Equal("8 VMs on 8 threads at once", 0, parallelErrors);
+
+// ---- Leaks ----------------------------------------------------------------------------------------------------------
+using (var vm = new JsVm())
+{
+    var proto = NewCounterProto(vm);
+    AddHostFunctions(vm, proto);
+    const string work = """
+        (() => {
+          const m = makeMap();
+          const c = makeCounter(); c.inc(); c.n = c.n + 1;
+          let caught = 0;
+          try { fail() } catch (e) { caught++ }
+          try { callIt(() => { throw new TypeError('t') }) } catch (e) { caught++ }
+          const s = JSON.stringify({m, list: [1, 2, 3].map(x => x * 2), text: 'स्मृति 😀'.repeat(3)});
+          Promise.resolve(1).then(x => x + 1);
+          return {caught, len: s.length, sum: add(c.n, m.n), keys: Object.keys(m)};
+        })()
+        """;
+    void Round()
+    {
+        Run(vm, work);
+        try { Exec(vm, "callIt(fail)"); } catch (InvalidOperationException) { }
+        try { Exec(vm, "throw new Error('out')"); } catch (JsException) { }
+        var j = vm.ToJs(new Dictionary<string, object?> { ["a"] = new[] { 1, 2, 3 }, ["b"] = "स्मृति" });
+        vm.Free(j);
+    }
+    for (var i = 0; i < 50; i++) Round();
+    vm.RunGC();
+    var m1 = vm.Memory();
+    var h1 = JsVm.LiveHandles;
+    for (var i = 0; i < 3000; i++) Round();
+    vm.RunGC();
+    var m2 = vm.Memory();
+    Equal("no leaked objects after 3,000 rounds", m1.ObjectCount, m2.ObjectCount);
+    Equal("no leaked strings after 3,000 rounds", m1.StringCount, m2.StringCount);
+    Equal("no leaked atoms after 3,000 rounds", m1.AtomCount, m2.AtomCount);
+    Equal("no leaked allocations after 3,000 rounds", m1.MemoryUsedCount, m2.MemoryUsedCount);
+    Equal("no leaked handles after 3,000 rounds", h1, JsVm.LiveHandles);
+    vm.Free(proto);
+}
+
+// ---- VM start and size ----------------------------------------------------------------------------------------------
+{
+    var handles = JsVm.LiveHandles;
+    var starts = new List<double>();
+    long heap = 0;
+    for (var i = 0; i < 200; i++)
+    {
+        var sw = Stopwatch.StartNew();
+        var vm = new JsVm();
+        starts.Add(sw.Elapsed.TotalMicroseconds);
+        heap = vm.Memory().MallocSize;
+        vm.Set(vm.Global, "f", vm.NewFunction("f", 0, (_, _, _) => JSValue.Undefined));
+        vm.Free(vm.NewHostObject(new Counter()));
+        vm.Dispose();
+    }
+    Equal("handles freed with the VMs", handles, JsVm.LiveHandles);
+    timings.Add($"| new VM (runtime and context) | {Median(starts):0} µs |");
+    timings.Add($"| heap of a new VM | {heap / 1024.0:0} KB |");
+    var vmEval = new JsVm();
+    var evals = new List<double>();
+    for (var i = 0; i < 2000; i++)
+    {
+        var sw = Stopwatch.StartNew();
+        vmEval.Free(vmEval.Eval("var o = {a: 1, b: [1, 2, 3]}; JSON.stringify(o)"));
+        evals.Add(sw.Elapsed.TotalMicroseconds);
+    }
+    vmEval.Dispose();
+    timings.Add($"| eval of a one-line script | {Median(evals):0.0} µs |");
+}
+
+Console.WriteLine();
+Console.WriteLine("| Thread | JavaScript stack allowed | Recursion depth reached |");
+Console.WriteLine("|---|---|---|");
+foreach (var row in stackRows) Console.WriteLine(row);
+Console.WriteLine();
+Console.WriteLine("| Measure (indicative, one machine) | Median |");
+Console.WriteLine("|---|---|");
+foreach (var row in timings) Console.WriteLine(row);
+Console.WriteLine();
+if (failures == 0)
+{
+    Console.WriteLine($"jsvm: all checks passed ({checks} checks)");
+    return 0;
+}
+Console.WriteLine($"jsvm: {failures} of {checks} checks failed");
+return 1;
+
+// The ThrowError kinds, as a host function throws them into JavaScript.
+string KindsCheck(JsVm vm)
+{
+    vm.Set(vm.Global, "throwKind", vm.NewFunction("throwKind", 1, (v, _, a) => v.ThrowError((JsErrorKind)(int)v.ToNumber(a[0]), "k")));
+    return Run(vm, "[1, 2, 0].map(k => { try { throwKind(k) } catch (e) { return e.name } }).join(' ')") as string ?? "";
+}
+
+sealed class Counter
+{
+    public int N;
+}

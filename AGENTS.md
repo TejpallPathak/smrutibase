@@ -1,0 +1,29 @@
+# Instructions for agents
+
+This page is the way in for every coding agent (Codex, Copilot, Cursor, Gemini, Claude and others). The full instructions are in [CLAUDE.md](CLAUDE.md), and they apply to you whatever your name is.
+
+## Before you change anything
+
+1. Read [CLAUDE.md](CLAUDE.md) in full. It is long: read it in parts, to the end. It holds the goal, the rules, the map of the repository, the commands, and the decisions already made.
+2. If a file `CLAUDE.local.md` exists beside it, read that too. It holds private instructions for this machine. Follow it, and never commit it, quote it or copy from it into another file.
+3. Open [docs/TASKS.md](docs/TASKS.md). The "Open" table is the work list, and "Decisions" says what not to reopen without new measurements.
+4. Read the skill for your kind of work. Skills are plain Markdown files, so any agent can follow them:
+
+| Work | File |
+|---|---|
+| Build the admin UI, the server or a Linux release build | [.claude/skills/smrutibase-build/SKILL.md](.claude/skills/smrutibase-build/SKILL.md) |
+| Run and read the tests, add test steps, clean up | [.claude/skills/smrutibase-test/SKILL.md](.claude/skills/smrutibase-test/SKILL.md) |
+| Add or change a PocketBase feature | [.claude/skills/smrutibase-feature/SKILL.md](.claude/skills/smrutibase-feature/SKILL.md) |
+| Measure speed or memory | [.claude/skills/smrutibase-benchmark/SKILL.md](.claude/skills/smrutibase-benchmark/SKILL.md) |
+| Workflows and CI logs | [.claude/skills/smrutibase-ci/SKILL.md](.claude/skills/smrutibase-ci/SKILL.md) |
+
+## Rules that are never skipped
+
+- **The real PocketBase is the specification.** Compare with the pinned binary; don't guess, and don't write from memory.
+- **Don't commit, push, tag, release, open pull requests or start workflow runs on your own.** The maintainer does. Leave the changes in the working tree, list them, and suggest a commit message.
+- **This repository is public.** No secrets, names, email addresses, private paths, or details of other projects in any file.
+- **Native AOT:** a publish gives zero trim and AOT warnings.
+- **Tests** use throwaway servers on `127.0.0.1` with temporary data. `node tools/check.mjs --pr` must end with "Ready for a pull request" before the work is called ready.
+- **Every number** in a document comes from a script in this repository.
+- **Update the documents** in the same change: `docs/TASKS.md`, `docs/RESULTS.md`, `docs/TESTING.md`, `CLAUDE.md`.
+- **Stop everything you started** before you report, and say what you stopped.

@@ -1,0 +1,73 @@
+# Builds your server with Native AOT for Linux, Windows and macOS when you push a version tag (v1.2.3) or start it by
+# hand (Actions tab > Build > Run workflow). Each build is kept as a run artifact for 3 days. Copy the .github folder to
+# the root of your repository, with your project there too and the SmrutiBase package committed in packages/ (see
+# SmrutiBase's docs/EXTENDING.md).
+#
+# Cost: free on a public repository. On a private one, GitHub counts Linux minutes 1x, Windows 2x and macOS 10x against
+# your plan's included minutes, each job rounded up to a whole minute. Expect about 4 counted minutes for each Linux
+# build, 6 for Windows and 20 for macOS on Apple silicon, so about 34 for one run of the four builds below (an
+# estimate from SmrutiBase's own runner times). The commented-out macOS Intel build would add about 40. That is why it
+# runs on tags and by hand, not on every pull request; for a cheap pull request check, copy the job, keep only
+# linux-x64 and run it on pull_request.
+# Pin every action to a commit SHA and let Dependabot update them.
+name: Build
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-24.04 }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm }
+          - { rid: win-x64, os: windows-latest }
+          - { rid: osx-arm64, os: macos-latest }
+          # - { rid: osx-x64, os: macos-15-intel }
+          # - { rid: win-arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Linux: built inside AlmaLinux 8 (glibc 2.28), so the binary runs on Ubuntu 20.04, Debian 11, RHEL 8 and newer.
+      # When the SmrutiBase package carries a static SQLite for the runtime identifier, SQLite is linked in and the
+      # server is one file; otherwise libe_sqlite3.so sits beside it, and that file needs glibc 2.33 or newer.
+      - name: Publish (Linux, inside AlmaLinux 8)
+        if: startsWith(matrix.rid, 'linux')
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src almalinux:8 bash -euo pipefail -c '
+            dnf -y -q install clang lld binutils zlib-devel libicu tar gzip findutils which > /dev/null
+            curl -sSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
+            bash /tmp/dotnet-install.sh --channel 11.0 --install-dir /opt/dotnet > /dev/null
+            /opt/dotnet/dotnet publish -c Release -r ${{ matrix.rid }} -p:LinkerFlavor=lld -o out/${{ matrix.rid }}
+          '
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: "!startsWith(matrix.rid, 'linux')"
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish (Windows, macOS)
+        if: "!startsWith(matrix.rid, 'linux')"
+        run: dotnet publish -c Release -r ${{ matrix.rid }} -o out/${{ matrix.rid }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-${{ matrix.rid }}
+          path: |
+            out/${{ matrix.rid }}
+            !out/${{ matrix.rid }}/*.pdb
+            !out/${{ matrix.rid }}/*.dbg
+          retention-days: 3

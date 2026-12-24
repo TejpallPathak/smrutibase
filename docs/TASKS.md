@@ -1,0 +1,122 @@
+# Tasks and decisions
+
+What is built, what is open, and the technical decisions behind the code. Comments in the source refer to these numbers (`B9`, `C7`, `D1`), so numbers are never reused.
+
+- Measured evidence: [RESULTS.md](RESULTS.md). How to reproduce it: [TESTING.md](TESTING.md).
+- What PocketBase has and SmrutiBase doesn't: [RESULTS §8](RESULTS.md#8-what-pocketbase-has-that-smrutibase-doesnt-yet).
+- "Identical" below means: the same requests or scripts ran against the real PocketBase and against SmrutiBase, and the outputs matched. The probes are in `tests/probe/`, and each one lists its known differences in its header.
+
+## Open
+
+| # | Task | Notes |
+|---|---|---|
+| A4 | First public release, 0.1.0 | The workflow is ready (`.github/workflows/release.yml`, [RELEASING.md](RELEASING.md)). Before it: every target of the cross-platform matrix, run in this repository, and the per-OS results in [RESULTS §7](RESULTS.md) updated from that run |
+| B9 | Rare members of PocketBase's JavaScript API | 155 members of 27 types are missing, listed in `tools/types-unsupported.json`: cobra's completion and output internals, a hook's `trigger`, `e.router`'s methods, a filesystem's `onDelete` and `onNewWriter`, a field's `intercept`, the query builders' build and row hooks, `rows.columnTypes`, `multipartReader`, `providerClient`. Also `e.bindBody` of XML and a mailer's `onSend` |
+| B28 | `Object.keys` and `for...in` of host objects in JS hooks | goja shows a Go value's exported fields and methods as its own enumerable keys (69 for a record, 194 for `$app`). SmrutiBase's bound classes keep their members on the prototype, so `Object.keys` gives none, and a script that spreads a host object (`{...e.record}`) sees nothing. Probe the key lists and their order first, then give `JsClass` own enumerable keys |
+| B31 | `===` between two objects for the same Go value in JS hooks | goja compares the Go values two wrapper objects hold, so `info.mode() === info.mode()` is true. QuickJS-ng compares the objects, and SmrutiBase makes a new one each time, so it is false. A fix needs one object per Go value and VM, or a hook in the engine's strict equality; measure its cost first |
+| E1 | Admin UI: what PocketBase's still has and ours lacks | API preview docs, the relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions |
+| E2 | Automatic HTTPS (`serve domain.com`) and the `update` command | Today TLS ends at a reverse proxy. Built-in HTTPS on Linux would load OpenSSL, which the server avoids on purpose, so it needs a design first |
+| E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
+
+## Decisions
+
+Change one of these only with new measurements. More detail, with the evidence, is in `CLAUDE.md` section 5.
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | Windows ships as one file with **SQLite 3.53.x** linked in; Linux takes the latest SQLite | SQLite 3.54 switched its Windows mutexes to SRW locks, which made concurrent writes slower there (RESULTS §7.2). Linux isn't affected. The pin is `tools/sqlite/VERSION.windows`; measure again when SQLite changes its locks |
+| D2 | MIT license | `LICENSE`, and the notices of everything shipped or ported in `THIRD-PARTY-NOTICES.md` |
+| D5, D10 | Extensions: a C# library first, then JavaScript hooks on the same hook points | C# hooks are compiled in and cost nothing extra. JavaScript hooks then only bind what the library already has |
+| D6 | The name is SmrutiBase, the program `smrutibase`, the prefix `sb` | `sb_data`, `sb_public`, `sb_hooks`, `sb_backup_...`, as PocketBase uses `pb`. "Smruti" means memory or recollection in Hindi and Sanskrit |
+| D7 | Opening a PocketBase `pb_data` folder is not supported | Out of scope for now. Moving an app means importing its collections and copying its records through the API |
+| D9 | Outgoing TLS (S3, OAuth2, SMTP, `$http`) uses .NET's, loaded only when such a connection is made | The server itself needs no OpenSSL. On a Linux system without OpenSSL 3 only those features fail, with a clear error, and the server keeps running |
+| D11 | The JavaScript engine is **QuickJS-ng**, built from pinned, checksummed source and linked in | No AOT warnings, 1.37 MB, and a hook call 1.75x faster than Jint, which gave 101 warnings and added 7.64 MB (`tests/jsengine/`) |
+| D12 | Developers get the C# library as a `.nupkg` in each release | It works offline and needs no account. nuget.org is E3 |
+| D13 | The folders are `sb_hooks` and `sb_migrations` | PocketBase's folders work through `--hooksDir` and `--migrationsDir` |
+| D18 | A release has 6 platforms: linux-x64, linux-musl-x64, linux-arm64, win-x64, win-arm64, osx-arm64 | macOS carries `libe_sqlite3.dylib` beside the program. Intel Macs (`osx-x64`) are tested in the matrix and not shipped; there is no `linux-musl-arm64` build |
+| D20 | The request log's table is PocketBase's, with its three indexes | Measured first (RESULTS §3.2): writes cost little, and the admin UI's logs page is 13x faster |
+| D21 | The request log never drops an entry, and its memory is capped | When 64 MB of entries wait to be written, a request waits for room. PocketBase lets its memory grow instead |
+| D22 | While building a part: publish with no AOT warnings, and run that feature's own probe against PocketBase | The full suites run before a pull request (D24) and in CI |
+| D23 | The JavaScript API is exact where apps see it | Results, errors and texts match PocketBase. Introspection details (`Object.keys` of Go values, `===` between Go values, strict-mode texts) are listed, not chased. `html/template`'s escaping is always exact, because it is security |
+| D24 | `node tools/check.mjs --pr` must pass before a pull request | It builds every C# project and runs every suite that CI runs, in parallel, in a few minutes |
+| D25 | Updates of one record at the same time are exact, which PocketBase's aren't | An update writes only the fields that were set, on top of what is stored now, so counters, files and other fields aren't lost. Answers, errors and hooks stay PocketBase's (C7) |
+
+## Done: platforms (A)
+
+| # | Task | Result |
+|---|---|---|
+| A1 | Linux ARM64 as one file | Built in AlmaLinux 8 arm64 with SQLite and QuickJS-ng linked in; needs glibc 2.28. Tested on 12 arm64 images (RESULTS §7.2) |
+| A2 | Windows as one file (D1) | `tools/build-sqlite.mjs` builds SQLite 3.53.x with MSVC, for x64 and ARM64; the server project links it by default |
+| A3 | The oldest ARM CPUs | ARMv8.0 on Linux (Raspberry Pi 3 and 4 class). The matrix runs the smoke test and a JS route on an emulated Cortex-A53 (RESULTS §7.3) |
+| A4 | The release workflow | A tag builds and checks the 6 platforms, the NuGet package and the sample, and makes a draft release with checksums. A manual run is a dry run |
+
+## Done: PocketBase features (B)
+
+| # | Feature | Where to look |
+|---|---|---|
+| B1 | Settings API with PocketBase's shape, defaults, merge rules, validation and errors | `Core/Settings.cs`, `settings-probe.mjs` |
+| B2 | Backups: create, upload, download, delete, schedule, and a restore that works on every OS without a restart | `Core/Backups.cs`, `backups-probe.mjs`, `backups-cron-probe.mjs` |
+| B3 | Batch API: create, upsert, update and delete in one transaction | `Api/BatchApi.cs`, `batch-probe.mjs` |
+| B4 | View collections, `@collection.*` joins, `_via_` back-relations, `:changed`, `geoPoint`, `geoDistance()`, `strftime()` | `Core/RecordResolver.cs`, `Core/Views.cs`, `rules-probe.mjs`, `views-probe.mjs`, `geopoint-probe.mjs` |
+| B5 | Files: upload names, type detection, thumbnails, Range requests, protected files, S3 storage | `Core/Files.cs`, `Core/Thumbs.cs`, `Core/S3/`, `files-probe.mjs`, `s3-probe.mjs` |
+| B6 | Auth collection options and the `superuser` commands | `Core/AuthOptions.cs`, `auth-options-probe.mjs` |
+| B7 | One-time passwords, multi-factor sign-in, sign-in origins, and OAuth2 with PocketBase's 32 providers | `Core/AuthRecords.cs`, `Core/OAuth2/`, `otp-mfa-probe.mjs`, `oauth2-probe.mjs` |
+| B8 | Emails: verification, password reset, email change, one-time passwords, new-device alerts, over SMTP or sendmail | `Core/Mail/`, `Core/Mailer.cs`, `mail-probe.mjs` |
+| B9 | Extensions: the C# library, JavaScript hooks and migrations | See [the steps of B9](#the-steps-of-b9) |
+| B10 | Rate limits by rule, and the collections import | `Api/RateLimits.cs`, `SmrutiApp.Import.cs`, `ratelimit-probe.mjs`, `collections-import-probe.mjs` |
+| B11 | Settings encrypted with a key from an environment variable (`--encryptionEnv`), in PocketBase's format | `Core/SettingsCipher.cs`, `encryption-probe.mjs` |
+| B12 | PocketBase's checks for each kind of record field | `Core/RecordValidation.cs`, `field-checks-probe.mjs` |
+| B13 | Collection editing: fields and collections renamed, fields removed, every option checked, Go's regular expressions | `Core/CollectionValidation.cs`, `Core/FieldValidation.cs`, `Core/GoRegexp/`, `collections-edit-probe.mjs`, `regex-probe.mjs` |
+| B14 | `?fields=` on every JSON answer | `Respond` |
+| B15 | WebP thumbnails | `Core/WebP/`, `webp-thumbs-probe.mjs` |
+| B16 | JSON text escaped as Go's json v2 escapes it | `Core/GoJsonEncoder.cs`, `json-text-probe.mjs` |
+| B17, B19 | Request bodies read as PocketBase's `BindBody` reads them: JSON, forms, `@jsonPayload`, and Go's error texts in the log | `Core/GoShape.cs`, `body-probe.mjs`, `json-body-probe.mjs`, `form-body-probe.mjs`. One difference on purpose: a form never opens a collection rule it doesn't send (PocketBase turns a locked rule into a public one there) |
+| B18 | Backups hold the whole data folder | `backups-folder-probe.mjs` |
+| B20 | Validation errors worded in the request log as PocketBase words them | `Core/GoErrorText.cs`, `request-log-probe.mjs` |
+| B21 | Collection names matched ignoring case | `CollectionStore.Find`, `collection-case-probe.mjs` |
+| B22 | `--dev`, `--queryTimeout`, the first-run installer page, shell completion | `Api/Installer.cs`, `dev-probe.mjs`, `installer-probe.mjs`, `complete-probe.mjs` |
+| B23 | Collections: truncate and scaffolds | `truncate-scaffolds-probe.mjs` |
+| B24 | A thumbnail's original read from S3 with the same requests as PocketBase | `s3-probe.mjs` |
+| B25 | JSON nested up to Go's limit of 10,000 levels | `Json.MaxDepth`, `json-body-probe.mjs` |
+| B26 | PocketBase 0.43.1: only superusers expand a hidden relation | `Core/Expand.cs`, `expand-probe.mjs` |
+| B27 | The request log's table as PocketBase makes it (D20) | `Core/SystemTables.cs`, `system-tables-probe.mjs` |
+| B29 | No request-log entry lost under overload (D21) | `Core/Logs.cs`, `Core/LogQueue.cs`, `log-queue-probe.mjs` |
+| B30 | SQLite page caches of 32 MB for each connection, 512 MB in all | `Core/ReaderPool.cs`, RESULTS §3.5 |
+| B32 | PocketBase 0.43.3, with 0.43.2's security fix: a refused create could delete another record's file through a crafted id | `CheckIdForFiles`, `file-ids-probe.mjs` |
+| B33 | Public files: 206, 304, 412 and 416 as PocketBase answers them | `Core/ServeContent.cs`, `public-files-probe.mjs` |
+| B34 | Body limits on chunked requests, and URL-encoded forms parsed as Go parses them | `Apis.LimitBody`, `Core/Router/GoRequestForm.cs`, `body-probe.mjs` |
+| B35 | Admin UI: rate limits and the backup schedule | `src/admin-ui/src/app/settings.ts` |
+| B36 | The SQL console, emptying the log, the OAuth2 provider list, a view query's dry run | `Api/SqlApi.cs`, `superuser-tools-probe.mjs` |
+| B37 | Admin UI: every field option, indexes, a record picker, bulk delete, account actions, the SQL console page | `src/admin-ui/src/app/` |
+
+### The steps of B9
+
+| Step | What | Where to look |
+|---|---|---|
+| Phase 1, step 1 | The server split into a library (`src/SmrutiBase`) and the executable (`src/SmrutiBase.Server`) | |
+| Phase 1, step 2 | PocketBase's hook system | `Core/Hooks/`, `tests/hookcheck` |
+| Phase 1, steps 3–4 | The model layer: records, collections and settings saved through hooks, as PocketBase's `core/db.go` | `SmrutiApp.Models.cs`, `hook-order-probe.mjs` |
+| Phase 1, step 5 | PocketBase's router and middlewares, and its 30 request hooks | `Core/Router/`, `Api/Apis.cs`, `tests/hooks` |
+| Phase 1, step 6 | C# migrations, and the command line (ports of cobra and pflag) | `Migrations.cs`, `Core/GoCli.cs`, `tests/migrations`, `cli-flags-probe.mjs` |
+| Phase 1, step 7 | The cron scheduler, the system jobs and the crons API | `Core/Cron.cs`, `crons-probe.mjs` |
+| Phase 1, step 8 | The record and app API for programs, the public API record, the NuGet package, the sample and the guide | `Core/RecordValues.cs`, `samples/custom-server`, [EXTENDING.md](EXTENDING.md) |
+| Phase 2, step 1 | QuickJS-ng and the binding layer | `src/SmrutiBase.Jsvm/QuickJs/`, `tests/jsvm` |
+| Phase 2, step 2 | The hooks loader, the executors pool, `require`, the watcher | `src/SmrutiBase.Jsvm/`, `tests/jshooks` |
+| Phase 2, step 3 | The core of the JS API (`$app`, records, collections, the request) and JS migrations | `Binds/`, `tests/migrations` |
+| Phase 2, step 4 | The rest of the JS API, in parts: 1 `$security`, 2 `$app.db()` and `$dbx`, 3 `$mails`, 4 `$http`, 5 `$filesystem`, 6 `$os`, `$filepath` and `$os.cmd`, 7 `$template`, 8 the forms, 9 the request helpers, 10 the rest of `$app`, 11 `Buffer`, `Command` and hooks bound on `$app` | `Binds/`, the `*-js-probe.mjs` files |
+| Phase 2, step 5 | `types.d.ts`, `--automigrate`, `migrate collections` | `MigrationTemplates.cs`, `tests/migrations` |
+
+## Done: performance (C)
+
+The numbers and methods are in [RESULTS §3](RESULTS.md).
+
+| # | Task | Result |
+|---|---|---|
+| C1 | Queued writes share a transaction | Creates 1.61x and updates 2.06x faster; a single writer loses nothing (`Core/WriteGate.cs`, §3.6) |
+| C2 | Realtime delivery time that changed from run to run | Access checks for an event run in chunks, one for each CPU (§3.7) |
+| C3 | Peak memory | As many reads at a time as CPUs: on 4 CPUs the peak went from 739 to 212 MB and the filtered list became 1.35x faster (`Core/ReaderPool.cs`, §3.5) |
+| C4 | The rate limiter's cost for each request | 1–3%, only with rate limits on (§3.9) |
+| C5 | The cost of request logging | At full speed 1.9x the requests with half the memory, and a tenth or less of the disk writes (§3.4) |
+| C6 | File downloads slower than PocketBase | The stored type is remembered while the file keeps its time and size: 1.5x faster than before, faster than PocketBase (§3.8) |
+| C7 | Updates of one record at the same time lost changes | Exact now, and nothing measurable slower (D25, `concurrent-updates-probe.mjs`, §3.10) |
+| C8 | The full comparison with PocketBase on a quiet machine | 2026-12-23 (§3) |

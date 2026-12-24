@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Plain HTML + PocketBase SDK</title>
+  </head>
+  <body>
+    <h1>Plain HTML (no build step)</h1>
+    <ul id="steps"></ul>
+    <pre id="result" hidden></pre>
+    <script type="module">
+      // No bundler: the SDK's ES module file is loaded directly, as a plain-HTML developer would.
+      import PocketBase from './pocketbase.es.mjs';
+      import { runScenario, apiUrlFromPage, publish } from './scenario.js';
+
+      const list = document.getElementById('steps');
+      const steps = await runScenario(PocketBase, apiUrlFromPage(), (s) => {
+        list.replaceChildren(...s.map((x) => Object.assign(document.createElement('li'), { textContent: `${x.ok ? 'PASS' : 'FAIL'} ${x.name} (${x.detail})` })));
+      });
+      publish(steps);
+    </script>
+  </body>
+</html>

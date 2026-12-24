@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Checks the server's ports of PocketBase's tools/hook package (src/SmrutiBase/Core/Hooks) and tools/cron package
+       (src/SmrutiBase/Core/Cron.cs) against PocketBase's own tests (hook_test.go, tagged_test.go, event_test.go,
+       cron_test.go, job_test.go, schedule_test.go; the schedules in cron-schedules.json), then the database layer's own
+       parts (DbChecks.cs: grouped writes, the reader pool, the log queue).
+       Usage: dotnet run -c Release (project folder tests/hookcheck) -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The library itself, not a few of its source files: those broke this program when one of them began to use a type
+         from another file. -->
+    <ProjectReference Include="../../src/SmrutiBase/SmrutiBase.csproj" />
+  </ItemGroup>
+</Project>

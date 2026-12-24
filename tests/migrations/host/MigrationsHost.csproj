@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The migrations suite's SmrutiBase side: a program on the library whose C# migrations (migrations/*.cs) do what
+       tests/migrations/pb_migrations/*.js do for PocketBase. tests/migrations/migrations.mjs builds and runs it. It is
+       how a developer's program would add migrations; it is not part of the product. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>migrationshost</AssemblyName>
+    <ServerGarbageCollection>true</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/SmrutiBase/SmrutiBase.csproj" />
+  </ItemGroup>
+</Project>

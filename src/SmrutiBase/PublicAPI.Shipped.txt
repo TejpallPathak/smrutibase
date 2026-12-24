@@ -1,0 +1,1105 @@
+#nullable enable
+const SmrutiBase.Apis.DefaultActivityLoggerMiddlewareId = "pbActivityLogger" -> string!
+const SmrutiBase.Apis.DefaultActivityLoggerMiddlewarePriority = -1040 -> int
+const SmrutiBase.Apis.DefaultAuthTokenCheckMiddlewareId = "sbAuthTokenCheck" -> string!
+const SmrutiBase.Apis.DefaultAuthTokenCheckMiddlewarePriority = 9999 -> int
+const SmrutiBase.Apis.DefaultBodyLimitMiddlewareId = "pbBodyLimit" -> string!
+const SmrutiBase.Apis.DefaultBodyLimitMiddlewarePriority = -990 -> int
+const SmrutiBase.Apis.DefaultCorsMiddlewareId = "pbCors" -> string!
+const SmrutiBase.Apis.DefaultCorsMiddlewarePriority = -1041 -> int
+const SmrutiBase.Apis.DefaultLoadAuthTokenMiddlewareId = "pbLoadAuthToken" -> string!
+const SmrutiBase.Apis.DefaultLoadAuthTokenMiddlewarePriority = -1020 -> int
+const SmrutiBase.Apis.DefaultPanicRecoverMiddlewareId = "pbPanicRecover" -> string!
+const SmrutiBase.Apis.DefaultPanicRecoverMiddlewarePriority = -1030 -> int
+const SmrutiBase.Apis.DefaultMaxBodySize = 33554432 -> long
+const SmrutiBase.Apis.DefaultRateLimitMiddlewareId = "pbRateLimit" -> string!
+const SmrutiBase.Apis.DefaultRateLimitMiddlewarePriority = -1000 -> int
+const SmrutiBase.Apis.DefaultRequireAuthMiddlewareId = "pbRequireAuth" -> string!
+const SmrutiBase.Apis.DefaultRequireGuestOnlyMiddlewareId = "pbRequireGuestOnly" -> string!
+const SmrutiBase.Apis.DefaultRequireSameCollectionContextAuthMiddlewareId = "pbRequireSameCollectionContextAuth" -> string!
+const SmrutiBase.Apis.DefaultRequireSuperuserAuthMiddlewareId = "pbRequireSuperuserAuth" -> string!
+const SmrutiBase.Apis.DefaultRequireSuperuserOrOwnerAuthMiddlewareId = "pbRequireSuperuserOrOwnerAuth" -> string!
+const SmrutiBase.Apis.DefaultSecurityHeadersMiddlewareId = "pbSecurityHeaders" -> string!
+const SmrutiBase.Apis.DefaultSecurityHeadersMiddlewarePriority = -1010 -> int
+const SmrutiBase.Apis.DefaultSkipSuccessActivityLogMiddlewareId = "pbSkipSuccessActivityLog" -> string!
+const SmrutiBase.Apis.DefaultSuperuserIPsWhitelistMiddlewareId = "pbSuperuserIPsWhitelist" -> string!
+const SmrutiBase.Apis.DefaultSuperuserIPsWhitelistMiddlewarePriority = -1015 -> int
+const SmrutiBase.Apis.RequestEventKeyLogMeta = "pbLogMeta" -> string!
+const SmrutiBase.AppLogger.LevelDebug = -4 -> int
+const SmrutiBase.AppLogger.LevelError = 8 -> int
+const SmrutiBase.AppLogger.LevelInfo = 0 -> int
+const SmrutiBase.AppLogger.LevelWarn = 4 -> int
+const SmrutiBase.Collection.SuperusersName = "_superusers" -> string!
+const SmrutiBase.ModelEventType.Create = "create" -> string!
+const SmrutiBase.ModelEventType.Delete = "delete" -> string!
+const SmrutiBase.ModelEventType.Update = "update" -> string!
+const SmrutiBase.ModelEventType.Validate = "validate" -> string!
+const SmrutiBase.RealtimeClient.AuthKey = "auth" -> string!
+const SmrutiBase.RateLimitRule.AudienceAll = "" -> string!
+const SmrutiBase.RateLimitRule.AudienceAuth = "@auth" -> string!
+const SmrutiBase.RateLimitRule.AudienceGuest = "@guest" -> string!
+const SmrutiBase.RealtimeClient.IpKey = "pbRealtimeClientIP" -> string!
+override SmrutiBase.ErrorTree.ToString() -> string!
+override SmrutiBase.FieldError.Equals(object? obj) -> bool
+override SmrutiBase.FieldError.GetHashCode() -> int
+override SmrutiBase.FieldError.ToString() -> string!
+override SmrutiBase.GeoPoint.GetHashCode() -> int
+override SmrutiBase.GeoPoint.ToString() -> string!
+override SmrutiBase.LogAttr.GetHashCode() -> int
+override SmrutiBase.Mail.MailAddress.GetHashCode() -> int
+override SmrutiBase.Mail.MailAddress.ToString() -> string!
+override SmrutiBase.RequestInfo.Equals(object? obj) -> bool
+override SmrutiBase.RateLimitRule.ToString() -> string!
+override SmrutiBase.RequestInfo.GetHashCode() -> int
+override SmrutiBase.RequestInfo.ToString() -> string!
+SmrutiBase.ApiException
+SmrutiBase.ApiException.ApiException(int status, string! message, System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>? fields = null, SmrutiBase.ErrorTree? tree = null) -> void
+SmrutiBase.ApiException.Fields.get -> System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>?
+SmrutiBase.ApiException.Status.get -> int
+SmrutiBase.ApiException.Tree.get -> SmrutiBase.ErrorTree?
+SmrutiBase.Apis
+SmrutiBase.AppDb
+SmrutiBase.AppDb.NewQuery(string! sql) -> SmrutiBase.DbQuery!
+SmrutiBase.AppLogger
+SmrutiBase.AppLogger.Debug(string! message, params object?[]! args) -> void
+SmrutiBase.AppLogger.Enabled(int level) -> bool
+SmrutiBase.AppLogger.Error(string! message, params object?[]! args) -> void
+SmrutiBase.AppLogger.Info(string! message, params object?[]! args) -> void
+SmrutiBase.AppLogger.Log(int level, string! message, params object?[]! args) -> void
+SmrutiBase.AppLogger.Warn(string! message, params object?[]! args) -> void
+SmrutiBase.AppLogger.With(params object?[]! args) -> SmrutiBase.AppLogger!
+SmrutiBase.AppLogger.WithGroup(string! name) -> SmrutiBase.AppLogger!
+SmrutiBase.AppSettings
+SmrutiBase.AppSettings.AppSettings() -> void
+SmrutiBase.AppSettings.Backups.get -> SmrutiBase.BackupsSettings!
+SmrutiBase.AppSettings.Backups.set -> void
+SmrutiBase.AppSettings.Batch.get -> SmrutiBase.BatchSettings!
+SmrutiBase.AppSettings.Batch.set -> void
+SmrutiBase.AppSettings.Clone() -> SmrutiBase.AppSettings!
+SmrutiBase.AppSettings.IsNew.get -> bool
+SmrutiBase.AppSettings.Logs.get -> SmrutiBase.LogsSettings!
+SmrutiBase.AppSettings.Logs.set -> void
+SmrutiBase.AppSettings.MarkAsNew() -> void
+SmrutiBase.AppSettings.MarkAsNotNew() -> void
+SmrutiBase.AppSettings.Meta.get -> SmrutiBase.MetaSettings!
+SmrutiBase.AppSettings.Meta.set -> void
+SmrutiBase.AppSettings.RateLimits.get -> SmrutiBase.RateLimitsSettings!
+SmrutiBase.AppSettings.RateLimits.set -> void
+SmrutiBase.AppSettings.S3.get -> SmrutiBase.S3Settings!
+SmrutiBase.AppSettings.S3.set -> void
+SmrutiBase.AppSettings.Smtp.get -> SmrutiBase.SmtpSettings!
+SmrutiBase.AppSettings.Smtp.set -> void
+SmrutiBase.AppSettings.SuperuserIPs.get -> System.Collections.Generic.List<string!>!
+SmrutiBase.AppSettings.SuperuserIPs.set -> void
+SmrutiBase.AppSettings.TrustedProxy.get -> SmrutiBase.TrustedProxySettings!
+SmrutiBase.AppSettings.TrustedProxy.set -> void
+SmrutiBase.AuthInfo
+SmrutiBase.AuthInfo.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.AuthInfo.Id.get -> string!
+SmrutiBase.AuthInfo.IsSuperuser.get -> bool
+SmrutiBase.AuthInfo.Record.get -> SmrutiBase.Rec!
+SmrutiBase.AuthOptions
+SmrutiBase.AuthOptions.AuthAlertEnabled -> bool
+SmrutiBase.AuthOptions.AuthAlertTemplate -> SmrutiBase.EmailTemplate!
+SmrutiBase.AuthOptions.AuthOptions() -> void
+SmrutiBase.AuthOptions.AuthRule -> string?
+SmrutiBase.AuthOptions.AuthToken -> SmrutiBase.TokenConfig!
+SmrutiBase.AuthOptions.Clone() -> SmrutiBase.AuthOptions!
+SmrutiBase.AuthOptions.ConfirmEmailChangeTemplate -> SmrutiBase.EmailTemplate!
+SmrutiBase.AuthOptions.EmailChangeToken -> SmrutiBase.TokenConfig!
+SmrutiBase.AuthOptions.FileToken -> SmrutiBase.TokenConfig!
+SmrutiBase.AuthOptions.IdentityFields -> System.Collections.Generic.List<string!>!
+SmrutiBase.AuthOptions.ManageRule -> string?
+SmrutiBase.AuthOptions.MappedAvatarUrl -> string!
+SmrutiBase.AuthOptions.MappedId -> string!
+SmrutiBase.AuthOptions.MappedName -> string!
+SmrutiBase.AuthOptions.MappedUsername -> string!
+SmrutiBase.AuthOptions.MfaDuration -> long
+SmrutiBase.AuthOptions.MfaEnabled -> bool
+SmrutiBase.AuthOptions.MfaRule -> string!
+SmrutiBase.AuthOptions.OAuth2Enabled -> bool
+SmrutiBase.AuthOptions.OtpDuration -> long
+SmrutiBase.AuthOptions.OtpEnabled -> bool
+SmrutiBase.AuthOptions.OtpLength -> long
+SmrutiBase.AuthOptions.OtpTemplate -> SmrutiBase.EmailTemplate!
+SmrutiBase.AuthOptions.PasswordEnabled -> bool
+SmrutiBase.AuthOptions.PasswordResetToken -> SmrutiBase.TokenConfig!
+SmrutiBase.AuthOptions.Providers -> System.Collections.Generic.List<SmrutiBase.OAuth2Provider!>!
+SmrutiBase.AuthOptions.ResetPasswordTemplate -> SmrutiBase.EmailTemplate!
+SmrutiBase.AuthOptions.VerificationTemplate -> SmrutiBase.EmailTemplate!
+SmrutiBase.AuthOptions.VerificationToken -> SmrutiBase.TokenConfig!
+SmrutiBase.BackupEvent
+SmrutiBase.BackupEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.BackupEvent.App.set -> void
+SmrutiBase.BackupEvent.BackupEvent() -> void
+SmrutiBase.BackupEvent.Exclude.get -> System.Collections.Generic.List<string!>!
+SmrutiBase.BackupEvent.Exclude.set -> void
+SmrutiBase.BackupEvent.Name.get -> string!
+SmrutiBase.BackupEvent.Name.set -> void
+SmrutiBase.BackupsSettings
+SmrutiBase.BackupsSettings.BackupsSettings() -> void
+SmrutiBase.BackupsSettings.Cron.get -> string!
+SmrutiBase.BackupsSettings.Cron.set -> void
+SmrutiBase.BackupsSettings.CronMaxKeep.get -> long
+SmrutiBase.BackupsSettings.CronMaxKeep.set -> void
+SmrutiBase.BackupsSettings.S3.get -> SmrutiBase.S3Settings!
+SmrutiBase.BackupsSettings.S3.set -> void
+SmrutiBase.BatchRequestEvent
+SmrutiBase.BatchRequestEvent.Batch.get -> System.Collections.Generic.List<SmrutiBase.InternalRequest!>!
+SmrutiBase.BatchRequestEvent.Batch.set -> void
+SmrutiBase.BatchSettings
+SmrutiBase.BatchSettings.BatchSettings() -> void
+SmrutiBase.BatchSettings.Enabled.get -> bool
+SmrutiBase.BatchSettings.Enabled.set -> void
+SmrutiBase.BatchSettings.MaxBodySize.get -> long
+SmrutiBase.BatchSettings.MaxBodySize.set -> void
+SmrutiBase.BatchSettings.MaxRequests.get -> long
+SmrutiBase.BatchSettings.MaxRequests.set -> void
+SmrutiBase.BatchSettings.Timeout.get -> long
+SmrutiBase.BatchSettings.Timeout.set -> void
+SmrutiBase.BodyLoadException
+SmrutiBase.BootstrapEvent
+SmrutiBase.BootstrapEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.BootstrapEvent.App.set -> void
+SmrutiBase.BootstrapEvent.BootstrapEvent() -> void
+SmrutiBase.Collection
+SmrutiBase.Collection.Auth -> SmrutiBase.AuthOptions!
+SmrutiBase.Collection.Clone() -> SmrutiBase.Collection!
+SmrutiBase.Collection.Collection() -> void
+SmrutiBase.Collection.Created -> string!
+SmrutiBase.Collection.CreateRule -> string?
+SmrutiBase.Collection.DeleteRule -> string?
+SmrutiBase.Collection.EventTags() -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.Collection.Fields -> System.Collections.Generic.List<SmrutiBase.Field!>!
+SmrutiBase.Collection.GetField(string! name) -> SmrutiBase.Field?
+SmrutiBase.Collection.Id -> string!
+SmrutiBase.Collection.Indexes -> System.Collections.Generic.List<string!>!
+SmrutiBase.Collection.IsAuth.get -> bool
+SmrutiBase.Collection.IsNew.get -> bool
+SmrutiBase.Collection.IsSuperusers.get -> bool
+SmrutiBase.Collection.IsView.get -> bool
+SmrutiBase.Collection.ListRule -> string?
+SmrutiBase.Collection.MarkAsNew() -> void
+SmrutiBase.Collection.MarkAsNotNew() -> void
+SmrutiBase.Collection.Name -> string!
+SmrutiBase.Collection.PK.get -> string!
+SmrutiBase.Collection.System -> bool
+SmrutiBase.Collection.TableName.get -> string!
+SmrutiBase.Collection.Type -> string!
+SmrutiBase.Collection.Updated -> string!
+SmrutiBase.Collection.UpdateRule -> string?
+SmrutiBase.Collection.ViewQuery -> string!
+SmrutiBase.Collection.ViewRule -> string?
+SmrutiBase.CollectionErrorEvent
+SmrutiBase.CollectionErrorEvent.CollectionErrorEvent() -> void
+SmrutiBase.CollectionErrorEvent.Error.get -> System.Exception!
+SmrutiBase.CollectionErrorEvent.Error.set -> void
+SmrutiBase.CollectionEvent
+SmrutiBase.CollectionEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.CollectionEvent.App.set -> void
+SmrutiBase.CollectionEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.CollectionEvent.Collection.set -> void
+SmrutiBase.CollectionEvent.CollectionEvent() -> void
+SmrutiBase.CollectionEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.CollectionEvent.Type.get -> string!
+SmrutiBase.CollectionEvent.Type.set -> void
+SmrutiBase.CollectionRequestEvent
+SmrutiBase.CollectionRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.CollectionRequestEvent.Collection.set -> void
+SmrutiBase.CollectionsListRequestEvent
+SmrutiBase.CollectionsImportRequestEvent
+SmrutiBase.CollectionsImportRequestEvent.CollectionsData.get -> System.Collections.Generic.List<System.Collections.Generic.Dictionary<string!, object?>!>!
+SmrutiBase.CollectionsImportRequestEvent.CollectionsData.set -> void
+SmrutiBase.CollectionsImportRequestEvent.DeleteMissing.get -> bool
+SmrutiBase.CollectionsImportRequestEvent.DeleteMissing.set -> void
+SmrutiBase.CollectionsListRequestEvent.Collections.get -> System.Collections.Generic.List<SmrutiBase.Collection!>!
+SmrutiBase.CollectionsListRequestEvent.Collections.set -> void
+SmrutiBase.CollectionsListRequestEvent.Result.get -> SmrutiBase.CollectionsListResult!
+SmrutiBase.CollectionsListRequestEvent.Result.set -> void
+SmrutiBase.CollectionsListResult
+SmrutiBase.CollectionsListResult.CollectionsListResult() -> void
+SmrutiBase.CollectionsListResult.Items.get -> System.Collections.Generic.List<SmrutiBase.Collection!>!
+SmrutiBase.CollectionsListResult.Items.set -> void
+SmrutiBase.CollectionsListResult.Page.get -> int
+SmrutiBase.CollectionsListResult.Page.set -> void
+SmrutiBase.CollectionsListResult.PerPage.get -> int
+SmrutiBase.CollectionsListResult.PerPage.set -> void
+SmrutiBase.CollectionsListResult.TotalItems.get -> long
+SmrutiBase.CollectionsListResult.TotalItems.set -> void
+SmrutiBase.CollectionsListResult.TotalPages.get -> long
+SmrutiBase.CollectionsListResult.TotalPages.set -> void
+SmrutiBase.Cron
+SmrutiBase.Cron.Add(string! jobId, string! cronExpr, System.Action! fn) -> void
+SmrutiBase.Cron.Add(string! jobId, string! cronExpr, System.Func<System.Threading.Tasks.Task!>! fn) -> void
+SmrutiBase.Cron.Cron() -> void
+SmrutiBase.Cron.HasStarted() -> bool
+SmrutiBase.Cron.Interval.get -> System.TimeSpan
+SmrutiBase.Cron.Jobs() -> System.Collections.Generic.List<SmrutiBase.CronJob!>!
+SmrutiBase.Cron.Remove(string! jobId) -> void
+SmrutiBase.Cron.RemoveAll() -> void
+SmrutiBase.Cron.SetInterval(System.TimeSpan d) -> void
+SmrutiBase.Cron.SetTimezone(System.TimeZoneInfo! timezone) -> void
+SmrutiBase.Cron.Start() -> void
+SmrutiBase.Cron.Stop() -> void
+SmrutiBase.Cron.Timezone.get -> System.TimeZoneInfo!
+SmrutiBase.Cron.Total() -> int
+SmrutiBase.CronJob
+SmrutiBase.CronJob.Expression.get -> string!
+SmrutiBase.CronJob.Id.get -> string!
+SmrutiBase.CronJob.RunAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.DbParams
+SmrutiBase.DbParams.DbParams() -> void
+SmrutiBase.DbQuery
+SmrutiBase.DbQuery.AllAsync() -> System.Threading.Tasks.Task<System.Collections.Generic.List<System.Collections.Generic.Dictionary<string!, object?>!>!>!
+SmrutiBase.DbQuery.Bind(System.Collections.Generic.IReadOnlyDictionary<string!, object?>! parameters) -> SmrutiBase.DbQuery!
+SmrutiBase.DbQuery.ExecuteAsync() -> System.Threading.Tasks.Task<int>!
+SmrutiBase.DbQuery.OneAsync() -> System.Threading.Tasks.Task<System.Collections.Generic.Dictionary<string!, object?>?>!
+SmrutiBase.DbQuery.Sql.get -> string!
+SmrutiBase.DbQueryException
+SmrutiBase.DbQueryException.Code.get -> int
+SmrutiBase.EmailTemplate
+SmrutiBase.EmailTemplate.Body -> string!
+SmrutiBase.EmailTemplate.Clone() -> SmrutiBase.EmailTemplate!
+SmrutiBase.EmailTemplate.EmailTemplate() -> void
+SmrutiBase.EmailTemplate.Subject -> string!
+SmrutiBase.ErrorTree
+SmrutiBase.ErrorTree.Add(string! key, SmrutiBase.FieldError! error) -> void
+SmrutiBase.ErrorTree.Child(string! key) -> SmrutiBase.ErrorTree!
+SmrutiBase.ErrorTree.ErrorTree() -> void
+SmrutiBase.ErrorTree.Has(string! key) -> bool
+SmrutiBase.ErrorTree.IsEmpty.get -> bool
+SmrutiBase.ErrorTree.Merge(SmrutiBase.ErrorTree! other) -> void
+SmrutiBase.Field
+SmrutiBase.Field.AutogeneratePattern -> string!
+SmrutiBase.Field.CascadeDelete -> bool
+SmrutiBase.Field.Clone() -> SmrutiBase.Field!
+SmrutiBase.Field.CollectionId -> string!
+SmrutiBase.Field.ConvertUrls -> bool
+SmrutiBase.Field.Cost -> int
+SmrutiBase.Field.ExceptDomains -> System.Collections.Generic.List<string!>!
+SmrutiBase.Field.Field() -> void
+SmrutiBase.Field.Help -> string!
+SmrutiBase.Field.Hidden -> bool
+SmrutiBase.Field.Id -> string!
+SmrutiBase.Field.Max -> double?
+SmrutiBase.Field.MaxSelect -> int
+SmrutiBase.Field.MaxSize -> long
+SmrutiBase.Field.MimeTypes -> System.Collections.Generic.List<string!>!
+SmrutiBase.Field.Min -> double?
+SmrutiBase.Field.MinSelect -> int
+SmrutiBase.Field.Name -> string!
+SmrutiBase.Field.OnCreate -> bool
+SmrutiBase.Field.OnlyDomains -> System.Collections.Generic.List<string!>!
+SmrutiBase.Field.OnlyInt -> bool
+SmrutiBase.Field.OnUpdate -> bool
+SmrutiBase.Field.Pattern -> string!
+SmrutiBase.Field.Presentable -> bool
+SmrutiBase.Field.PrimaryKey -> bool
+SmrutiBase.Field.Protected -> bool
+SmrutiBase.Field.Required -> bool
+SmrutiBase.Field.System -> bool
+SmrutiBase.Field.Thumbs -> System.Collections.Generic.List<string!>!
+SmrutiBase.Field.Type -> string!
+SmrutiBase.Field.Values -> System.Collections.Generic.List<string!>!
+SmrutiBase.FieldError
+SmrutiBase.FieldError.<Clone>$() -> SmrutiBase.FieldError!
+SmrutiBase.FieldError.Code.get -> string!
+SmrutiBase.FieldError.Code.init -> void
+SmrutiBase.FieldError.Deconstruct(out string! Code, out string! Message, out System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, object!>>? Params) -> void
+SmrutiBase.FieldError.Equals(SmrutiBase.FieldError? other) -> bool
+SmrutiBase.FieldError.FieldError(string! Code, string! Message, System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, object!>>? Params = null) -> void
+SmrutiBase.FieldError.Message.get -> string!
+SmrutiBase.FieldError.Message.init -> void
+SmrutiBase.FieldError.Params.get -> System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string!, object!>>?
+SmrutiBase.FieldError.Params.init -> void
+SmrutiBase.FileDownloadRequestEvent
+SmrutiBase.FileDownloadRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.FileDownloadRequestEvent.Collection.set -> void
+SmrutiBase.FileDownloadRequestEvent.FileField.get -> SmrutiBase.Field!
+SmrutiBase.FileDownloadRequestEvent.FileField.set -> void
+SmrutiBase.FileDownloadRequestEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.FileDownloadRequestEvent.Record.set -> void
+SmrutiBase.FileDownloadRequestEvent.ServedName.get -> string!
+SmrutiBase.FileDownloadRequestEvent.ServedName.set -> void
+SmrutiBase.FileDownloadRequestEvent.ServedPath.get -> string!
+SmrutiBase.FileDownloadRequestEvent.ServedPath.set -> void
+SmrutiBase.FileDownloadRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.FileDownloadRequestEvent.ThumbError.get -> System.Exception?
+SmrutiBase.FileDownloadRequestEvent.ThumbError.set -> void
+SmrutiBase.FileTokenRequestEvent
+SmrutiBase.FileTokenRequestEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.FileTokenRequestEvent.Record.set -> void
+SmrutiBase.FileTokenRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.FileTokenRequestEvent.Token.get -> string!
+SmrutiBase.FileTokenRequestEvent.Token.set -> void
+SmrutiBase.FileUpload
+SmrutiBase.FileUpload.Name.get -> string!
+SmrutiBase.FileUpload.Name.set -> void
+SmrutiBase.FileUpload.OriginalName.get -> string!
+SmrutiBase.FileUpload.OriginalName.set -> void
+SmrutiBase.FileUpload.Size.get -> long
+SmrutiBase.FileUpload.Size.set -> void
+SmrutiBase.FilterException
+SmrutiBase.GeoPoint
+SmrutiBase.GeoPoint.Deconstruct(out double Lon, out double Lat) -> void
+SmrutiBase.GeoPoint.Equals(SmrutiBase.GeoPoint other) -> bool
+SmrutiBase.GeoPoint.GeoPoint() -> void
+SmrutiBase.GeoPoint.GeoPoint(double Lon, double Lat) -> void
+SmrutiBase.GeoPoint.Lat.get -> double
+SmrutiBase.GeoPoint.Lat.init -> void
+SmrutiBase.GeoPoint.Lon.get -> double
+SmrutiBase.GeoPoint.Lon.init -> void
+SmrutiBase.Hook<T>
+SmrutiBase.Hook<T>.Bind(SmrutiBase.HookHandler<T!>! handler) -> string!
+SmrutiBase.Hook<T>.BindFunc(System.Func<T!, System.Threading.Tasks.Task!>! func) -> string!
+SmrutiBase.Hook<T>.Hook() -> void
+SmrutiBase.Hook<T>.Length.get -> int
+SmrutiBase.Hook<T>.Trigger(T! e, params System.ReadOnlySpan<System.Func<T!, System.Threading.Tasks.Task!>!> finalizers) -> System.Threading.Tasks.Task!
+SmrutiBase.Hook<T>.Unbind(params System.ReadOnlySpan<string!> ids) -> void
+SmrutiBase.Hook<T>.UnbindAll() -> void
+SmrutiBase.HookEvent
+SmrutiBase.HookEvent.Extra.get -> System.Collections.Generic.Dictionary<string!, object?>?
+SmrutiBase.HookEvent.Extra.set -> void
+SmrutiBase.HookEvent.HookEvent() -> void
+SmrutiBase.HookEvent.Next() -> System.Threading.Tasks.Task!
+SmrutiBase.HookHandler<T>
+SmrutiBase.HookHandler<T>.Func.get -> System.Func<T!, System.Threading.Tasks.Task!>!
+SmrutiBase.HookHandler<T>.Func.set -> void
+SmrutiBase.HookHandler<T>.HookHandler() -> void
+SmrutiBase.HookHandler<T>.Id.get -> string!
+SmrutiBase.HookHandler<T>.Id.set -> void
+SmrutiBase.HookHandler<T>.Priority.get -> int
+SmrutiBase.HookHandler<T>.Priority.set -> void
+SmrutiBase.IHookTagger
+SmrutiBase.IHookTagger.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.IModel
+SmrutiBase.IModel.HookTags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.IModel.IsNew.get -> bool
+SmrutiBase.IModel.MarkAsNew() -> void
+SmrutiBase.IModel.MarkAsNotNew() -> void
+SmrutiBase.IModel.PK.get -> string!
+SmrutiBase.IModel.TableName.get -> string!
+SmrutiBase.InternalRequest
+SmrutiBase.InternalRequest.Body.get -> System.Text.Json.Nodes.JsonObject?
+SmrutiBase.InternalRequest.Body.set -> void
+SmrutiBase.InternalRequest.Headers.get -> System.Collections.Generic.Dictionary<string!, string!>!
+SmrutiBase.InternalRequest.Headers.set -> void
+SmrutiBase.InternalRequest.InternalRequest() -> void
+SmrutiBase.InternalRequest.Method.get -> string!
+SmrutiBase.InternalRequest.Method.set -> void
+SmrutiBase.InternalRequest.Url.get -> string!
+SmrutiBase.InternalRequest.Url.set -> void
+SmrutiBase.LogAttr
+SmrutiBase.LogAttr.Deconstruct(out string! Key, out object? Value) -> void
+SmrutiBase.LogAttr.Equals(SmrutiBase.LogAttr other) -> bool
+SmrutiBase.LogAttr.Key.get -> string!
+SmrutiBase.LogAttr.Key.init -> void
+SmrutiBase.LogAttr.LogAttr() -> void
+SmrutiBase.LogAttr.LogAttr(string! Key, object? Value) -> void
+SmrutiBase.LogAttr.Value.get -> object?
+SmrutiBase.LogAttr.Value.init -> void
+SmrutiBase.LogsSettings
+SmrutiBase.LogsSettings.LogAuthId.get -> bool
+SmrutiBase.LogsSettings.LogAuthId.set -> void
+SmrutiBase.LogsSettings.LogIP.get -> bool
+SmrutiBase.LogsSettings.LogIP.set -> void
+SmrutiBase.LogsSettings.LogsSettings() -> void
+SmrutiBase.LogsSettings.MaxDataSize.get -> long
+SmrutiBase.LogsSettings.MaxDataSize.set -> void
+SmrutiBase.LogsSettings.MaxDays.get -> long
+SmrutiBase.LogsSettings.MaxDays.set -> void
+SmrutiBase.LogsSettings.MinLevel.get -> long
+SmrutiBase.LogsSettings.MinLevel.set -> void
+SmrutiBase.Mail.MailAddress
+SmrutiBase.Mail.MailAddress.Address.get -> string!
+SmrutiBase.Mail.MailAddress.Address.init -> void
+SmrutiBase.Mail.MailAddress.Deconstruct(out string! Address, out string! Name) -> void
+SmrutiBase.Mail.MailAddress.Equals(SmrutiBase.Mail.MailAddress other) -> bool
+SmrutiBase.Mail.MailAddress.MailAddress() -> void
+SmrutiBase.Mail.MailAddress.MailAddress(string! Address, string! Name = "") -> void
+SmrutiBase.Mail.MailAddress.Name.get -> string!
+SmrutiBase.Mail.MailAddress.Name.init -> void
+SmrutiBase.Mail.MailClient
+SmrutiBase.Mail.MailClient.SendAsync(SmrutiBase.Mail.MailMessage! message) -> System.Threading.Tasks.Task!
+SmrutiBase.Mail.MailMessage
+SmrutiBase.Mail.MailMessage.Attachments.get -> System.Collections.Generic.Dictionary<string!, System.IO.Stream!>!
+SmrutiBase.Mail.MailMessage.Attachments.set -> void
+SmrutiBase.Mail.MailMessage.Bcc.get -> System.Collections.Generic.List<SmrutiBase.Mail.MailAddress>!
+SmrutiBase.Mail.MailMessage.Bcc.set -> void
+SmrutiBase.Mail.MailMessage.Cc.get -> System.Collections.Generic.List<SmrutiBase.Mail.MailAddress>!
+SmrutiBase.Mail.MailMessage.Cc.set -> void
+SmrutiBase.Mail.MailMessage.From.get -> SmrutiBase.Mail.MailAddress
+SmrutiBase.Mail.MailMessage.From.set -> void
+SmrutiBase.Mail.MailMessage.Headers.get -> System.Collections.Generic.Dictionary<string!, string!>!
+SmrutiBase.Mail.MailMessage.Headers.set -> void
+SmrutiBase.Mail.MailMessage.Html.get -> string!
+SmrutiBase.Mail.MailMessage.Html.set -> void
+SmrutiBase.Mail.MailMessage.InlineAttachments.get -> System.Collections.Generic.Dictionary<string!, System.IO.Stream!>!
+SmrutiBase.Mail.MailMessage.InlineAttachments.set -> void
+SmrutiBase.Mail.MailMessage.MailMessage() -> void
+SmrutiBase.Mail.MailMessage.Subject.get -> string!
+SmrutiBase.Mail.MailMessage.Subject.set -> void
+SmrutiBase.Mail.MailMessage.Text.get -> string!
+SmrutiBase.Mail.MailMessage.Text.set -> void
+SmrutiBase.Mail.MailMessage.To.get -> System.Collections.Generic.List<SmrutiBase.Mail.MailAddress>!
+SmrutiBase.Mail.MailMessage.To.set -> void
+SmrutiBase.MailerEvent
+SmrutiBase.MailerEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.MailerEvent.App.set -> void
+SmrutiBase.MailerEvent.Mailer.get -> SmrutiBase.Mail.MailClient!
+SmrutiBase.MailerEvent.Mailer.set -> void
+SmrutiBase.MailerEvent.MailerEvent() -> void
+SmrutiBase.MailerEvent.Message.get -> SmrutiBase.Mail.MailMessage!
+SmrutiBase.MailerEvent.Message.set -> void
+SmrutiBase.MailerRecordEvent
+SmrutiBase.MailerRecordEvent.MailerRecordEvent() -> void
+SmrutiBase.MailerRecordEvent.Meta.get -> System.Collections.Generic.Dictionary<string!, object?>!
+SmrutiBase.MailerRecordEvent.Meta.set -> void
+SmrutiBase.MailerRecordEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.MailerRecordEvent.Record.set -> void
+SmrutiBase.MailerRecordEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.MailException
+SmrutiBase.MetaSettings
+SmrutiBase.MetaSettings.AccentColor.get -> string!
+SmrutiBase.MetaSettings.AccentColor.set -> void
+SmrutiBase.MetaSettings.AppName.get -> string!
+SmrutiBase.MetaSettings.AppName.set -> void
+SmrutiBase.MetaSettings.AppUrl.get -> string!
+SmrutiBase.MetaSettings.AppUrl.set -> void
+SmrutiBase.MetaSettings.HideControls.get -> bool
+SmrutiBase.MetaSettings.HideControls.set -> void
+SmrutiBase.MetaSettings.MetaSettings() -> void
+SmrutiBase.MetaSettings.SenderAddress.get -> string!
+SmrutiBase.MetaSettings.SenderAddress.set -> void
+SmrutiBase.MetaSettings.SenderName.get -> string!
+SmrutiBase.MetaSettings.SenderName.set -> void
+SmrutiBase.Migrations
+SmrutiBase.ModelErrorEvent
+SmrutiBase.ModelErrorEvent.Error.get -> System.Exception!
+SmrutiBase.ModelErrorEvent.Error.set -> void
+SmrutiBase.ModelErrorEvent.ModelErrorEvent() -> void
+SmrutiBase.ModelEvent
+SmrutiBase.ModelEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.ModelEvent.App.set -> void
+SmrutiBase.ModelEvent.Model.get -> SmrutiBase.IModel!
+SmrutiBase.ModelEvent.Model.set -> void
+SmrutiBase.ModelEvent.ModelEvent() -> void
+SmrutiBase.ModelEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.ModelEvent.Type.get -> string!
+SmrutiBase.ModelEvent.Type.set -> void
+SmrutiBase.ModelEventType
+SmrutiBase.OAuth2Provider
+SmrutiBase.OAuth2Provider.AuthUrl -> string!
+SmrutiBase.OAuth2Provider.ClientId -> string!
+SmrutiBase.OAuth2Provider.ClientSecret -> string!
+SmrutiBase.OAuth2Provider.Clone() -> SmrutiBase.OAuth2Provider!
+SmrutiBase.OAuth2Provider.DisplayName -> string!
+SmrutiBase.OAuth2Provider.Extra -> string?
+SmrutiBase.OAuth2Provider.Name -> string!
+SmrutiBase.OAuth2Provider.OAuth2Provider() -> void
+SmrutiBase.OAuth2Provider.Pkce -> bool?
+SmrutiBase.OAuth2Provider.TokenUrl -> string!
+SmrutiBase.OAuth2Provider.UserInfoUrl -> string!
+SmrutiBase.OAuth2User
+SmrutiBase.OAuth2User.AccessToken.get -> string!
+SmrutiBase.OAuth2User.AccessToken.set -> void
+SmrutiBase.OAuth2User.AvatarUrl.get -> string!
+SmrutiBase.OAuth2User.AvatarUrl.set -> void
+SmrutiBase.OAuth2User.Email.get -> string!
+SmrutiBase.OAuth2User.Email.set -> void
+SmrutiBase.OAuth2User.Expiry.get -> string!
+SmrutiBase.OAuth2User.Expiry.set -> void
+SmrutiBase.OAuth2User.Id.get -> string!
+SmrutiBase.OAuth2User.Id.set -> void
+SmrutiBase.OAuth2User.Name.get -> string!
+SmrutiBase.OAuth2User.Name.set -> void
+SmrutiBase.OAuth2User.RawUser.get -> System.Text.Json.JsonElement
+SmrutiBase.OAuth2User.RefreshToken.get -> string!
+SmrutiBase.OAuth2User.RefreshToken.set -> void
+SmrutiBase.OAuth2User.Username.get -> string!
+SmrutiBase.OAuth2User.Username.set -> void
+SmrutiBase.RateLimitRule
+SmrutiBase.RateLimitRule.Audience.get -> string!
+SmrutiBase.RateLimitRule.Audience.set -> void
+SmrutiBase.RateLimitRule.Duration.get -> long
+SmrutiBase.RateLimitRule.Duration.set -> void
+SmrutiBase.RateLimitRule.Label.get -> string!
+SmrutiBase.RateLimitRule.Label.set -> void
+SmrutiBase.RateLimitRule.MaxRequests.get -> long
+SmrutiBase.RateLimitRule.MaxRequests.set -> void
+SmrutiBase.RateLimitRule.RateLimitRule() -> void
+SmrutiBase.RateLimitsSettings
+SmrutiBase.RateLimitsSettings.Enabled.get -> bool
+SmrutiBase.RateLimitsSettings.Enabled.set -> void
+SmrutiBase.RateLimitsSettings.ExcludedIPs.get -> System.Collections.Generic.List<string!>!
+SmrutiBase.RateLimitsSettings.ExcludedIPs.set -> void
+SmrutiBase.RateLimitsSettings.FindRateLimitRule(System.Collections.Generic.IReadOnlyList<string!>! searchLabels, params string![]! onlyAudience) -> SmrutiBase.RateLimitRule?
+SmrutiBase.RateLimitsSettings.RateLimitsSettings() -> void
+SmrutiBase.RateLimitsSettings.Rules.get -> System.Collections.Generic.List<SmrutiBase.RateLimitRule!>!
+SmrutiBase.RateLimitsSettings.Rules.set -> void
+SmrutiBase.RealtimeClient
+SmrutiBase.RealtimeClient.Discard() -> void
+SmrutiBase.RealtimeClient.Get(string! key) -> object?
+SmrutiBase.RealtimeClient.HasSubscription(string! sub) -> bool
+SmrutiBase.RealtimeClient.Id.get -> string!
+SmrutiBase.RealtimeClient.IsDiscarded.get -> bool
+SmrutiBase.RealtimeClient.Send(SmrutiBase.RealtimeMessage! m) -> void
+SmrutiBase.RealtimeClient.Set(string! key, object? value) -> void
+SmrutiBase.RealtimeClient.Subscribe(params string![]! subs) -> void
+SmrutiBase.RealtimeClient.Subscriptions(params string![]! prefixes) -> System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.RealtimeSubscription!>!
+SmrutiBase.RealtimeClient.Unset(string! key) -> void
+SmrutiBase.RealtimeClient.Unsubscribe(params string![]! subs) -> void
+SmrutiBase.RealtimeConnectRequestEvent
+SmrutiBase.RealtimeConnectRequestEvent.Client.get -> SmrutiBase.RealtimeClient!
+SmrutiBase.RealtimeConnectRequestEvent.Client.set -> void
+SmrutiBase.RealtimeConnectRequestEvent.IdleTimeout.get -> System.TimeSpan
+SmrutiBase.RealtimeConnectRequestEvent.IdleTimeout.set -> void
+SmrutiBase.RealtimeConnectRequestEvent.MaxTimeout.get -> System.TimeSpan
+SmrutiBase.RealtimeConnectRequestEvent.MaxTimeout.set -> void
+SmrutiBase.RealtimeMessage
+SmrutiBase.RealtimeMessage.Data.get -> byte[]!
+SmrutiBase.RealtimeMessage.Data.set -> void
+SmrutiBase.RealtimeMessage.Name.get -> string!
+SmrutiBase.RealtimeMessage.Name.set -> void
+SmrutiBase.RealtimeMessage.RealtimeMessage(string! name, byte[]! data) -> void
+SmrutiBase.RealtimeMessageEvent
+SmrutiBase.RealtimeMessageEvent.Client.get -> SmrutiBase.RealtimeClient!
+SmrutiBase.RealtimeMessageEvent.Client.set -> void
+SmrutiBase.RealtimeMessageEvent.Message.get -> SmrutiBase.RealtimeMessage!
+SmrutiBase.RealtimeMessageEvent.Message.set -> void
+SmrutiBase.RealtimeSubscribeRequestEvent
+SmrutiBase.RealtimeSubscribeRequestEvent.Client.get -> SmrutiBase.RealtimeClient!
+SmrutiBase.RealtimeSubscribeRequestEvent.Client.set -> void
+SmrutiBase.RealtimeSubscribeRequestEvent.Subscriptions.get -> System.Collections.Generic.List<string!>!
+SmrutiBase.RealtimeSubscribeRequestEvent.Subscriptions.set -> void
+SmrutiBase.RealtimeSubscription
+SmrutiBase.RealtimeSubscription.Headers.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+SmrutiBase.RealtimeSubscription.Key.get -> string!
+SmrutiBase.RealtimeSubscription.Query.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+SmrutiBase.Rec
+SmrutiBase.Rec.Clone() -> SmrutiBase.Rec!
+SmrutiBase.Rec.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.Rec.CustomData() -> System.Collections.Generic.Dictionary<string!, object?>!
+SmrutiBase.Rec.Email() -> string!
+SmrutiBase.Rec.EmailVisibility() -> bool
+SmrutiBase.Rec.Expand.get -> System.Collections.Generic.Dictionary<string!, object!>?
+SmrutiBase.Rec.Expand.set -> void
+SmrutiBase.Rec.Fresh() -> SmrutiBase.Rec!
+SmrutiBase.Rec.Get(string! key) -> object?
+SmrutiBase.Rec.GetBool(string! key) -> bool
+SmrutiBase.Rec.GetDateTime(string! key) -> System.DateTime
+SmrutiBase.Rec.GetFloat(string! key) -> double
+SmrutiBase.Rec.GetGeoPoint(string! key) -> SmrutiBase.GeoPoint
+SmrutiBase.Rec.GetInt(string! key) -> int
+SmrutiBase.Rec.GetInt64(string! key) -> long
+SmrutiBase.Rec.GetString(string! key) -> string!
+SmrutiBase.Rec.GetStringSlice(string! key) -> System.Collections.Generic.List<string!>!
+SmrutiBase.Rec.GetUnsavedFiles(string! key) -> System.Collections.Generic.List<SmrutiBase.FileUpload!>!
+SmrutiBase.Rec.Hide(params string![]! names) -> SmrutiBase.Rec!
+SmrutiBase.Rec.HookTags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.Rec.Id.get -> string!
+SmrutiBase.Rec.IgnoreEmailVisibility(bool state) -> SmrutiBase.Rec!
+SmrutiBase.Rec.IgnoreUnchangedFields(bool state) -> SmrutiBase.Rec!
+SmrutiBase.Rec.IsNew.get -> bool
+SmrutiBase.Rec.IsSuperuser() -> bool
+SmrutiBase.Rec.Load(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, object?>>! data) -> void
+SmrutiBase.Rec.MarkAsNew() -> void
+SmrutiBase.Rec.MarkAsNotNew() -> void
+SmrutiBase.Rec.MergeExpand(System.Collections.Generic.Dictionary<string!, object!>? expand) -> void
+SmrutiBase.Rec.Original() -> SmrutiBase.Rec!
+SmrutiBase.Rec.RefreshTokenKey() -> void
+SmrutiBase.Rec.Set(string! key, object? value) -> void
+SmrutiBase.Rec.SetEmail(string! email) -> void
+SmrutiBase.Rec.SetEmailVisibility(bool visible) -> void
+SmrutiBase.Rec.SetIfFieldExists(string! key, object? value) -> bool
+SmrutiBase.Rec.SetPassword(string! password) -> void
+SmrutiBase.Rec.SetRandomPassword() -> string!
+SmrutiBase.Rec.SetTokenKey(string! key) -> void
+SmrutiBase.Rec.SetVerified(bool verified) -> void
+SmrutiBase.Rec.TokenKey() -> string!
+SmrutiBase.Rec.Unhide(params string![]! names) -> SmrutiBase.Rec!
+SmrutiBase.Rec.ValidatePassword(string! password) -> bool
+SmrutiBase.Rec.Verified() -> bool
+SmrutiBase.Rec.WithCustomData(bool state) -> SmrutiBase.Rec!
+SmrutiBase.RecordAuthRefreshRequestEvent
+SmrutiBase.RecordAuthRefreshRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordAuthRefreshRequestEvent.Collection.set -> void
+SmrutiBase.RecordAuthRefreshRequestEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.RecordAuthRefreshRequestEvent.Record.set -> void
+SmrutiBase.RecordAuthRefreshRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordAuthRequestEvent
+SmrutiBase.RecordAuthRequestEvent.AuthMethod.get -> string!
+SmrutiBase.RecordAuthRequestEvent.AuthMethod.set -> void
+SmrutiBase.RecordAuthRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordAuthRequestEvent.Collection.set -> void
+SmrutiBase.RecordAuthRequestEvent.Meta.get -> System.Text.Json.Nodes.JsonNode?
+SmrutiBase.RecordAuthRequestEvent.Meta.set -> void
+SmrutiBase.RecordAuthRequestEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.RecordAuthRequestEvent.Record.set -> void
+SmrutiBase.RecordAuthRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordAuthRequestEvent.Token.get -> string!
+SmrutiBase.RecordAuthRequestEvent.Token.set -> void
+SmrutiBase.RecordAuthWithOAuth2RequestEvent
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.Collection.set -> void
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.CreateData.get -> System.Text.Json.Nodes.JsonObject?
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.CreateData.set -> void
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.IsNewRecord.get -> bool
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.IsNewRecord.set -> void
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.OAuth2User.get -> SmrutiBase.OAuth2User!
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.OAuth2User.set -> void
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.ProviderName.get -> string!
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.ProviderName.set -> void
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.Record.get -> SmrutiBase.Rec?
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.Record.set -> void
+SmrutiBase.RecordAuthWithOAuth2RequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordAuthWithOTPRequestEvent
+SmrutiBase.RecordAuthWithOTPRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordAuthWithOTPRequestEvent.Collection.set -> void
+SmrutiBase.RecordAuthWithOTPRequestEvent.OTP.get -> SmrutiBase.Rec!
+SmrutiBase.RecordAuthWithOTPRequestEvent.OTP.set -> void
+SmrutiBase.RecordAuthWithOTPRequestEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.RecordAuthWithOTPRequestEvent.Record.set -> void
+SmrutiBase.RecordAuthWithOTPRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordAuthWithPasswordRequestEvent
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Collection.set -> void
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Identity.get -> string!
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Identity.set -> void
+SmrutiBase.RecordAuthWithPasswordRequestEvent.IdentityField.get -> string!
+SmrutiBase.RecordAuthWithPasswordRequestEvent.IdentityField.set -> void
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Password.get -> string!
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Password.set -> void
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Record.get -> SmrutiBase.Rec?
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Record.set -> void
+SmrutiBase.RecordAuthWithPasswordRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordConfirmEmailChangeRequestEvent
+SmrutiBase.RecordConfirmEmailChangeRequestEvent.NewEmail.get -> string!
+SmrutiBase.RecordConfirmEmailChangeRequestEvent.NewEmail.set -> void
+SmrutiBase.RecordConfirmPasswordResetRequestEvent
+SmrutiBase.RecordConfirmVerificationRequestEvent
+SmrutiBase.RecordCreateOTPRequestEvent
+SmrutiBase.RecordCreateOTPRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordCreateOTPRequestEvent.Collection.set -> void
+SmrutiBase.RecordCreateOTPRequestEvent.Password.get -> string!
+SmrutiBase.RecordCreateOTPRequestEvent.Password.set -> void
+SmrutiBase.RecordCreateOTPRequestEvent.Record.get -> SmrutiBase.Rec?
+SmrutiBase.RecordCreateOTPRequestEvent.Record.set -> void
+SmrutiBase.RecordCreateOTPRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordEmailFlowRequestEvent
+SmrutiBase.RecordEmailFlowRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordEmailFlowRequestEvent.Collection.set -> void
+SmrutiBase.RecordEmailFlowRequestEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.RecordEmailFlowRequestEvent.Record.set -> void
+SmrutiBase.RecordEmailFlowRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordEnrichEvent
+SmrutiBase.RecordEnrichEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.RecordEnrichEvent.App.set -> void
+SmrutiBase.RecordEnrichEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.RecordEnrichEvent.Record.set -> void
+SmrutiBase.RecordEnrichEvent.RecordEnrichEvent() -> void
+SmrutiBase.RecordEnrichEvent.RequestInfo.get -> SmrutiBase.RequestInfo!
+SmrutiBase.RecordEnrichEvent.RequestInfo.set -> void
+SmrutiBase.RecordEnrichEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordErrorEvent
+SmrutiBase.RecordErrorEvent.Error.get -> System.Exception!
+SmrutiBase.RecordErrorEvent.Error.set -> void
+SmrutiBase.RecordErrorEvent.RecordErrorEvent() -> void
+SmrutiBase.RecordEvent
+SmrutiBase.RecordEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.RecordEvent.App.set -> void
+SmrutiBase.RecordEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.RecordEvent.Record.set -> void
+SmrutiBase.RecordEvent.RecordEvent() -> void
+SmrutiBase.RecordEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordEvent.Type.get -> string!
+SmrutiBase.RecordEvent.Type.set -> void
+SmrutiBase.RecordRequestEmailChangeRequestEvent
+SmrutiBase.RecordRequestEmailChangeRequestEvent.NewEmail.get -> string!
+SmrutiBase.RecordRequestEmailChangeRequestEvent.NewEmail.set -> void
+SmrutiBase.RecordRequestEvent
+SmrutiBase.RecordRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordRequestEvent.Collection.set -> void
+SmrutiBase.RecordRequestEvent.Record.get -> SmrutiBase.Rec!
+SmrutiBase.RecordRequestEvent.Record.set -> void
+SmrutiBase.RecordRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordRequestPasswordResetRequestEvent
+SmrutiBase.RecordRequestVerificationRequestEvent
+SmrutiBase.RecordsListRequestEvent
+SmrutiBase.RecordsListRequestEvent.Collection.get -> SmrutiBase.Collection!
+SmrutiBase.RecordsListRequestEvent.Collection.set -> void
+SmrutiBase.RecordsListRequestEvent.Records.get -> System.Collections.Generic.List<SmrutiBase.Rec!>!
+SmrutiBase.RecordsListRequestEvent.Records.set -> void
+SmrutiBase.RecordsListRequestEvent.Result.get -> SmrutiBase.RecordsListResult!
+SmrutiBase.RecordsListRequestEvent.Result.set -> void
+SmrutiBase.RecordsListRequestEvent.Tags.get -> System.Collections.Generic.IReadOnlyList<string!>!
+SmrutiBase.RecordsListResult
+SmrutiBase.RecordsListResult.Items.get -> System.Collections.Generic.List<SmrutiBase.Rec!>!
+SmrutiBase.RecordsListResult.Items.set -> void
+SmrutiBase.RecordsListResult.Page.get -> int
+SmrutiBase.RecordsListResult.Page.set -> void
+SmrutiBase.RecordsListResult.PerPage.get -> int
+SmrutiBase.RecordsListResult.PerPage.set -> void
+SmrutiBase.RecordsListResult.RecordsListResult() -> void
+SmrutiBase.RecordsListResult.TotalItems.get -> long
+SmrutiBase.RecordsListResult.TotalItems.set -> void
+SmrutiBase.RecordsListResult.TotalPages.get -> long
+SmrutiBase.RecordsListResult.TotalPages.set -> void
+SmrutiBase.RequestEvent
+SmrutiBase.RequestEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.RequestEvent.Auth.get -> SmrutiBase.Rec?
+SmrutiBase.RequestEvent.Auth.set -> void
+SmrutiBase.RequestEvent.BadRequestError(string! message = "", System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>? data = null) -> SmrutiBase.ApiException!
+SmrutiBase.RequestEvent.Blob(int status, string! contentType, System.ReadOnlyMemory<byte> data) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.Flush() -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.ForbiddenError(string! message = "") -> SmrutiBase.ApiException!
+SmrutiBase.RequestEvent.Get(string! key) -> object?
+SmrutiBase.RequestEvent.GetAll() -> System.Collections.Generic.Dictionary<string!, object?>!
+SmrutiBase.RequestEvent.HasSuperuserAuth() -> bool
+SmrutiBase.RequestEvent.Html(int status, string! data) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.HttpContext.get -> Microsoft.AspNetCore.Http.HttpContext!
+SmrutiBase.RequestEvent.InternalServerError(string! message = "") -> SmrutiBase.ApiException!
+SmrutiBase.RequestEvent.IsTls() -> bool
+SmrutiBase.RequestEvent.Json(int status, System.Action<System.Text.Json.Utf8JsonWriter!>! write) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.Json(int status, System.Text.Json.Nodes.JsonNode? data) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.Json<T>(int status, T data, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T>! typeInfo) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.NoContent(int status) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.NotFoundError(string! message = "") -> SmrutiBase.ApiException!
+SmrutiBase.RequestEvent.PathValue(string! name) -> string!
+SmrutiBase.RequestEvent.RealIp() -> string!
+SmrutiBase.RequestEvent.Redirect(int status, string! url) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.RemoteIp() -> string!
+SmrutiBase.RequestEvent.Request.get -> Microsoft.AspNetCore.Http.HttpRequest!
+SmrutiBase.RequestEvent.RequestInfoAsync() -> System.Threading.Tasks.Task<SmrutiBase.RequestInfo!>!
+SmrutiBase.RequestEvent.Response.get -> Microsoft.AspNetCore.Http.HttpResponse!
+SmrutiBase.RequestEvent.Set(string! key, object? value) -> void
+SmrutiBase.RequestEvent.SetAll(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, object?>>! values) -> void
+SmrutiBase.RequestEvent.Status.get -> int
+SmrutiBase.RequestEvent.Stream(int status, string! contentType, System.IO.Stream! data) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.String(int status, string! data) -> System.Threading.Tasks.Task!
+SmrutiBase.RequestEvent.TooManyRequestsError(string! message = "") -> SmrutiBase.ApiException!
+SmrutiBase.RequestEvent.UnauthorizedError(string! message = "") -> SmrutiBase.ApiException!
+SmrutiBase.RequestEvent.Written.get -> bool
+SmrutiBase.RequestInfo
+SmrutiBase.RequestInfo.<Clone>$() -> SmrutiBase.RequestInfo!
+SmrutiBase.RequestInfo.Auth.get -> SmrutiBase.AuthInfo?
+SmrutiBase.RequestInfo.Auth.init -> void
+SmrutiBase.RequestInfo.Body.get -> System.Collections.Generic.IReadOnlyDictionary<string!, System.Text.Json.JsonElement>?
+SmrutiBase.RequestInfo.Body.init -> void
+SmrutiBase.RequestInfo.Context.get -> string!
+SmrutiBase.RequestInfo.Context.init -> void
+SmrutiBase.RequestInfo.Equals(SmrutiBase.RequestInfo? other) -> bool
+SmrutiBase.RequestInfo.Headers.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+SmrutiBase.RequestInfo.Headers.init -> void
+SmrutiBase.RequestInfo.Method.get -> string!
+SmrutiBase.RequestInfo.Method.init -> void
+SmrutiBase.RequestInfo.Query.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+SmrutiBase.RequestInfo.Query.init -> void
+SmrutiBase.RequestInfo.RequestInfo() -> void
+SmrutiBase.RequestInfo.Superuser.get -> bool
+SmrutiBase.Route
+SmrutiBase.Route.Action.get -> System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>!
+SmrutiBase.Route.Action.set -> void
+SmrutiBase.Route.Bind(params SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>![]! middlewares) -> SmrutiBase.Route!
+SmrutiBase.Route.BindFunc(params System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>![]! middlewares) -> SmrutiBase.Route!
+SmrutiBase.Route.Method.get -> string!
+SmrutiBase.Route.Method.set -> void
+SmrutiBase.Route.Middlewares.get -> System.Collections.Generic.List<SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!>!
+SmrutiBase.Route.Path.get -> string!
+SmrutiBase.Route.Path.set -> void
+SmrutiBase.Route.Unbind(params string![]! middlewareIds) -> SmrutiBase.Route!
+SmrutiBase.Router
+SmrutiBase.Router.Router() -> void
+SmrutiBase.RouterGroup
+SmrutiBase.RouterGroup.Any(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Bind(params SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>![]! middlewares) -> SmrutiBase.RouterGroup!
+SmrutiBase.RouterGroup.BindFunc(params System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>![]! middlewares) -> SmrutiBase.RouterGroup!
+SmrutiBase.RouterGroup.Delete(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Get(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Group(string! prefix) -> SmrutiBase.RouterGroup!
+SmrutiBase.RouterGroup.HasRoute(string! method, string! path) -> bool
+SmrutiBase.RouterGroup.Head(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Middlewares.get -> System.Collections.Generic.List<SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!>!
+SmrutiBase.RouterGroup.Options(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Patch(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Post(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Prefix.get -> string!
+SmrutiBase.RouterGroup.Prefix.set -> void
+SmrutiBase.RouterGroup.Put(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Route(string! method, string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.RouterGroup() -> void
+SmrutiBase.RouterGroup.Search(string! path, System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>! action) -> SmrutiBase.Route!
+SmrutiBase.RouterGroup.Unbind(params string![]! middlewareIds) -> SmrutiBase.RouterGroup!
+SmrutiBase.S3Settings
+SmrutiBase.S3Settings.AccessKey.get -> string!
+SmrutiBase.S3Settings.AccessKey.set -> void
+SmrutiBase.S3Settings.Bucket.get -> string!
+SmrutiBase.S3Settings.Bucket.set -> void
+SmrutiBase.S3Settings.Enabled.get -> bool
+SmrutiBase.S3Settings.Enabled.set -> void
+SmrutiBase.S3Settings.Endpoint.get -> string!
+SmrutiBase.S3Settings.Endpoint.set -> void
+SmrutiBase.S3Settings.ForcePathStyle.get -> bool
+SmrutiBase.S3Settings.ForcePathStyle.set -> void
+SmrutiBase.S3Settings.Region.get -> string!
+SmrutiBase.S3Settings.Region.set -> void
+SmrutiBase.S3Settings.S3Settings() -> void
+SmrutiBase.S3Settings.Secret.get -> string!
+SmrutiBase.S3Settings.Secret.set -> void
+SmrutiBase.ServeEvent
+SmrutiBase.ServeEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.ServeEvent.App.init -> void
+SmrutiBase.ServeEvent.Router.get -> SmrutiBase.Router!
+SmrutiBase.ServeEvent.Router.init -> void
+SmrutiBase.ServeEvent.ServeEvent() -> void
+SmrutiBase.ServeEvent.Server.get -> Microsoft.AspNetCore.Builder.WebApplication!
+SmrutiBase.ServeEvent.Server.init -> void
+SmrutiBase.SettingsListRequestEvent
+SmrutiBase.SettingsListRequestEvent.Settings.get -> SmrutiBase.AppSettings!
+SmrutiBase.SettingsListRequestEvent.Settings.set -> void
+SmrutiBase.SettingsReloadEvent
+SmrutiBase.SettingsReloadEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.SettingsReloadEvent.App.set -> void
+SmrutiBase.SettingsReloadEvent.SettingsReloadEvent() -> void
+SmrutiBase.SettingsUpdateRequestEvent
+SmrutiBase.SettingsUpdateRequestEvent.NewSettings.get -> SmrutiBase.AppSettings!
+SmrutiBase.SettingsUpdateRequestEvent.NewSettings.set -> void
+SmrutiBase.SettingsUpdateRequestEvent.OldSettings.get -> SmrutiBase.AppSettings!
+SmrutiBase.SettingsUpdateRequestEvent.OldSettings.set -> void
+SmrutiBase.SmrutiApp
+SmrutiBase.SmrutiApp.BootstrapAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.ClearBootstrapAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.Cron() -> SmrutiBase.Cron!
+SmrutiBase.SmrutiApp.DataDir.get -> string!
+SmrutiBase.SmrutiApp.DB() -> SmrutiBase.AppDb!
+SmrutiBase.SmrutiApp.DeleteAsync(SmrutiBase.Collection! collection) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.DeleteAsync(SmrutiBase.Rec! record) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.EncryptionEnv.get -> string!
+SmrutiBase.SmrutiApp.FindAllCollections(params string![]! types) -> System.Collections.Generic.List<SmrutiBase.Collection!>!
+SmrutiBase.SmrutiApp.FindAllExternalAuthsByRecord(SmrutiBase.Rec! authRecord) -> System.Collections.Generic.List<SmrutiBase.Rec!>!
+SmrutiBase.SmrutiApp.FindAuthRecordByEmail(string! collectionNameOrId, string! email) -> SmrutiBase.Rec?
+SmrutiBase.SmrutiApp.FindCollectionByNameOrId(string! nameOrId) -> SmrutiBase.Collection?
+SmrutiBase.SmrutiApp.FindFirstRecordByData(string! collectionNameOrId, string! key, object? value) -> SmrutiBase.Rec?
+SmrutiBase.SmrutiApp.FindFirstRecordByFilter(SmrutiBase.Collection! collection, string! filter, System.Collections.Generic.IReadOnlyDictionary<string!, object?>? parameters = null) -> SmrutiBase.Rec?
+SmrutiBase.SmrutiApp.FindFirstRecordByFilter(string! collectionNameOrId, string! filter, System.Collections.Generic.IReadOnlyDictionary<string!, object?>? parameters = null) -> SmrutiBase.Rec?
+SmrutiBase.SmrutiApp.FindRecordById(string! collectionNameOrId, string! id) -> SmrutiBase.Rec?
+SmrutiBase.SmrutiApp.FindRecordsByFilter(SmrutiBase.Collection! collection, string! filter, string! sort = "", int limit = 0, int offset = 0, System.Collections.Generic.IReadOnlyDictionary<string!, object?>? parameters = null) -> System.Collections.Generic.List<SmrutiBase.Rec!>!
+SmrutiBase.SmrutiApp.FindRecordsByFilter(string! collectionNameOrId, string! filter, string! sort = "", int limit = 0, int offset = 0, System.Collections.Generic.IReadOnlyDictionary<string!, object?>? parameters = null) -> System.Collections.Generic.List<SmrutiBase.Rec!>!
+SmrutiBase.SmrutiApp.FindRecordsByIds(string! collectionNameOrId, System.Collections.Generic.IEnumerable<string!>! ids) -> System.Collections.Generic.List<SmrutiBase.Rec!>!
+SmrutiBase.SmrutiApp.IsBootstrapped() -> bool
+SmrutiBase.SmrutiApp.ImportCollectionsAsync(System.Collections.Generic.IReadOnlyList<System.Collections.Generic.IReadOnlyDictionary<string!, object?>!>! toImport, bool deleteMissing = false) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.ImportCollectionsByMarshaledJsonAsync(string! json, bool deleteMissing = false) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.Logger() -> SmrutiBase.AppLogger!
+SmrutiBase.SmrutiApp.NewMailClient() -> SmrutiBase.Mail.MailClient!
+SmrutiBase.SmrutiApp.OnBackupCreate() -> SmrutiBase.Hook<SmrutiBase.BackupEvent!>!
+SmrutiBase.SmrutiApp.OnBackupRestore() -> SmrutiBase.Hook<SmrutiBase.BackupEvent!>!
+SmrutiBase.SmrutiApp.OnBatchRequest() -> SmrutiBase.Hook<SmrutiBase.BatchRequestEvent!>!
+SmrutiBase.SmrutiApp.OnBootstrap() -> SmrutiBase.Hook<SmrutiBase.BootstrapEvent!>!
+SmrutiBase.SmrutiApp.OnBootstrapClear() -> SmrutiBase.Hook<SmrutiBase.BootstrapEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionAfterCreateError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionErrorEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionAfterCreateSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionAfterDeleteError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionErrorEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionAfterDeleteSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionAfterUpdateError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionErrorEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionAfterUpdateSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionCreate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionCreateExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionCreateRequest() -> SmrutiBase.Hook<SmrutiBase.CollectionRequestEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionDelete(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionDeleteExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionDeleteRequest() -> SmrutiBase.Hook<SmrutiBase.CollectionRequestEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionsListRequest() -> SmrutiBase.Hook<SmrutiBase.CollectionsListRequestEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionsImportRequest() -> SmrutiBase.Hook<SmrutiBase.CollectionsImportRequestEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionUpdate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionUpdateExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionUpdateRequest() -> SmrutiBase.Hook<SmrutiBase.CollectionRequestEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionValidate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.CollectionEvent!>!
+SmrutiBase.SmrutiApp.OnCollectionViewRequest() -> SmrutiBase.Hook<SmrutiBase.CollectionRequestEvent!>!
+SmrutiBase.SmrutiApp.OnFileDownloadRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.FileDownloadRequestEvent!>!
+SmrutiBase.SmrutiApp.OnFileTokenRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.FileTokenRequestEvent!>!
+SmrutiBase.SmrutiApp.OnMailerRecordAuthAlertSend(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.MailerRecordEvent!>!
+SmrutiBase.SmrutiApp.OnMailerRecordEmailChangeSend(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.MailerRecordEvent!>!
+SmrutiBase.SmrutiApp.OnMailerRecordOTPSend(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.MailerRecordEvent!>!
+SmrutiBase.SmrutiApp.OnMailerRecordPasswordResetSend(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.MailerRecordEvent!>!
+SmrutiBase.SmrutiApp.OnMailerRecordVerificationSend(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.MailerRecordEvent!>!
+SmrutiBase.SmrutiApp.OnMailerSend() -> SmrutiBase.Hook<SmrutiBase.MailerEvent!>!
+SmrutiBase.SmrutiApp.OnModelAfterCreateError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelErrorEvent!>!
+SmrutiBase.SmrutiApp.OnModelAfterCreateSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelAfterDeleteError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelErrorEvent!>!
+SmrutiBase.SmrutiApp.OnModelAfterDeleteSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelAfterUpdateError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelErrorEvent!>!
+SmrutiBase.SmrutiApp.OnModelAfterUpdateSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelCreate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelCreateExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelDelete(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelDeleteExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelUpdate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelUpdateExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnModelValidate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.ModelEvent!>!
+SmrutiBase.SmrutiApp.OnRealtimeConnectRequest() -> SmrutiBase.Hook<SmrutiBase.RealtimeConnectRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRealtimeMessageSend() -> SmrutiBase.Hook<SmrutiBase.RealtimeMessageEvent!>!
+SmrutiBase.SmrutiApp.OnRealtimeSubscribeRequest() -> SmrutiBase.Hook<SmrutiBase.RealtimeSubscribeRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAfterCreateError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordErrorEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAfterCreateSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAfterDeleteError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordErrorEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAfterDeleteSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAfterUpdateError(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordErrorEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAfterUpdateSuccess(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAuthRefreshRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordAuthRefreshRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAuthRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordAuthRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAuthWithOAuth2Request(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordAuthWithOAuth2RequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAuthWithOTPRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordAuthWithOTPRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordAuthWithPasswordRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordAuthWithPasswordRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordConfirmEmailChangeRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordConfirmEmailChangeRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordConfirmPasswordResetRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordConfirmPasswordResetRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordConfirmVerificationRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordConfirmVerificationRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordCreate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordCreateExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordCreateRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordDelete(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordDeleteExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordDeleteRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordEnrich(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEnrichEvent!>!
+SmrutiBase.SmrutiApp.OnRecordRequestEmailChangeRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordRequestEmailChangeRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordRequestOTPRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordCreateOTPRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordRequestPasswordResetRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordRequestPasswordResetRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordRequestVerificationRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordRequestVerificationRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordsListRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordsListRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordUpdate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordUpdateExecute(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordUpdateRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordRequestEvent!>!
+SmrutiBase.SmrutiApp.OnRecordValidate(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordEvent!>!
+SmrutiBase.SmrutiApp.OnRecordViewRequest(params string![]! tags) -> SmrutiBase.TaggedHook<SmrutiBase.RecordRequestEvent!>!
+SmrutiBase.SmrutiApp.OnServe() -> SmrutiBase.Hook<SmrutiBase.ServeEvent!>!
+SmrutiBase.SmrutiApp.OnSettingsListRequest() -> SmrutiBase.Hook<SmrutiBase.SettingsListRequestEvent!>!
+SmrutiBase.SmrutiApp.OnSettingsReload() -> SmrutiBase.Hook<SmrutiBase.SettingsReloadEvent!>!
+SmrutiBase.SmrutiApp.OnSettingsUpdateRequest() -> SmrutiBase.Hook<SmrutiBase.SettingsUpdateRequestEvent!>!
+SmrutiBase.SmrutiApp.OnTerminate() -> SmrutiBase.Hook<SmrutiBase.TerminateEvent!>!
+SmrutiBase.SmrutiApp.ReloadSettingsAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.RestartAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.RunAllMigrationsAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.RunAppMigrationsAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.RunInTransactionAsync(System.Func<System.Threading.Tasks.Task!>! work) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.RunSystemMigrationsAsync() -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.SaveAsync(SmrutiBase.AppSettings! settings) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.SaveAsync(SmrutiBase.Collection! collection) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.SaveAsync(SmrutiBase.Rec! record) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.SaveNoValidateAsync(SmrutiBase.AppSettings! settings) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.SaveNoValidateAsync(SmrutiBase.Collection! collection) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.SaveNoValidateAsync(SmrutiBase.Rec! record) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.Settings() -> SmrutiBase.AppSettings!
+SmrutiBase.SmrutiApp.SmrutiApp(string![]! args) -> void
+SmrutiBase.SmrutiApp.StartAsync() -> System.Threading.Tasks.Task<int>!
+SmrutiBase.SmrutiApp.Store() -> SmrutiBase.Store<string!, object?>!
+SmrutiBase.SmrutiApp.ValidateAsync(SmrutiBase.AppSettings! settings) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.ValidateAsync(SmrutiBase.Collection! collection) -> System.Threading.Tasks.Task!
+SmrutiBase.SmrutiApp.ValidateAsync(SmrutiBase.Rec! record) -> System.Threading.Tasks.Task!
+SmrutiBase.SmtpSettings
+SmrutiBase.SmtpSettings.AuthMethod.get -> string!
+SmrutiBase.SmtpSettings.AuthMethod.set -> void
+SmrutiBase.SmtpSettings.Enabled.get -> bool
+SmrutiBase.SmtpSettings.Enabled.set -> void
+SmrutiBase.SmtpSettings.Host.get -> string!
+SmrutiBase.SmtpSettings.Host.set -> void
+SmrutiBase.SmtpSettings.LocalName.get -> string!
+SmrutiBase.SmtpSettings.LocalName.set -> void
+SmrutiBase.SmtpSettings.Password.get -> string!
+SmrutiBase.SmtpSettings.Password.set -> void
+SmrutiBase.SmtpSettings.Port.get -> long
+SmrutiBase.SmtpSettings.Port.set -> void
+SmrutiBase.SmtpSettings.SmtpSettings() -> void
+SmrutiBase.SmtpSettings.Tls.get -> bool
+SmrutiBase.SmtpSettings.Tls.set -> void
+SmrutiBase.SmtpSettings.Username.get -> string!
+SmrutiBase.SmtpSettings.Username.set -> void
+SmrutiBase.Store<TKey, TValue>
+SmrutiBase.Store<TKey, TValue>.Get(TKey key) -> TValue?
+SmrutiBase.Store<TKey, TValue>.GetAll() -> System.Collections.Generic.Dictionary<TKey, TValue>!
+SmrutiBase.Store<TKey, TValue>.GetOrSet(TKey key, System.Func<TValue>! setFunc) -> TValue
+SmrutiBase.Store<TKey, TValue>.Has(TKey key) -> bool
+SmrutiBase.Store<TKey, TValue>.Keys() -> System.Collections.Generic.List<TKey>!
+SmrutiBase.Store<TKey, TValue>.Length() -> int
+SmrutiBase.Store<TKey, TValue>.Remove(TKey key) -> void
+SmrutiBase.Store<TKey, TValue>.RemoveAll() -> void
+SmrutiBase.Store<TKey, TValue>.Reset(System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>? data = null) -> void
+SmrutiBase.Store<TKey, TValue>.Set(TKey key, TValue value) -> void
+SmrutiBase.Store<TKey, TValue>.SetFunc(TKey key, System.Func<TValue?, TValue>! fn) -> void
+SmrutiBase.Store<TKey, TValue>.SetIfLessThanLimit(TKey key, TValue value, int maxAllowedElements) -> bool
+SmrutiBase.Store<TKey, TValue>.Store(System.Collections.Generic.IReadOnlyDictionary<TKey, TValue>? data = null) -> void
+SmrutiBase.Store<TKey, TValue>.TryGet(TKey key, out TValue? value) -> bool
+SmrutiBase.Store<TKey, TValue>.Values() -> System.Collections.Generic.List<TValue>!
+SmrutiBase.TaggedHook<T>
+SmrutiBase.TaggedHook<T>.Bind(SmrutiBase.HookHandler<T!>! handler) -> string!
+SmrutiBase.TaggedHook<T>.BindFunc(System.Func<T!, System.Threading.Tasks.Task!>! func) -> string!
+SmrutiBase.TaggedHook<T>.CanTriggerOn(System.Collections.Generic.IReadOnlyList<string!>! tags) -> bool
+SmrutiBase.TaggedHook<T>.Length.get -> int
+SmrutiBase.TaggedHook<T>.TaggedHook(SmrutiBase.Hook<T!>! main, params string![]! tags) -> void
+SmrutiBase.TaggedHook<T>.Trigger(T! e, params System.ReadOnlySpan<System.Func<T!, System.Threading.Tasks.Task!>!> finalizers) -> System.Threading.Tasks.Task!
+SmrutiBase.TaggedHook<T>.Unbind(params System.ReadOnlySpan<string!> ids) -> void
+SmrutiBase.TaggedHook<T>.UnbindAll() -> void
+SmrutiBase.TerminateEvent
+SmrutiBase.TerminateEvent.App.get -> SmrutiBase.SmrutiApp!
+SmrutiBase.TerminateEvent.App.set -> void
+SmrutiBase.TerminateEvent.IsRestart.get -> bool
+SmrutiBase.TerminateEvent.IsRestart.set -> void
+SmrutiBase.TerminateEvent.TerminateEvent() -> void
+SmrutiBase.TokenConfig
+SmrutiBase.TokenConfig.Clone() -> SmrutiBase.TokenConfig!
+SmrutiBase.TokenConfig.Duration -> long
+SmrutiBase.TokenConfig.Secret -> string!
+SmrutiBase.TokenConfig.TokenConfig() -> void
+SmrutiBase.TrustedProxySettings
+SmrutiBase.TrustedProxySettings.Headers.get -> System.Collections.Generic.List<string!>!
+SmrutiBase.TrustedProxySettings.Headers.set -> void
+SmrutiBase.TrustedProxySettings.TrustedProxySettings() -> void
+SmrutiBase.TrustedProxySettings.UseLeftmostIP.get -> bool
+SmrutiBase.TrustedProxySettings.UseLeftmostIP.set -> void
+SmrutiBase.ValidationException
+SmrutiBase.ValidationException.Errors.get -> System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>!
+SmrutiBase.ValidationException.Tree.get -> SmrutiBase.ErrorTree?
+SmrutiBase.ValidationException.ValidationException(SmrutiBase.ErrorTree! tree) -> void
+SmrutiBase.ValidationException.ValidationException(System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>! errors) -> void
+static SmrutiBase.ApiException.BadRequest(string! message = "Something went wrong while processing your request.", System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>? fields = null) -> SmrutiBase.ApiException!
+static SmrutiBase.ApiException.Create(int status, string? message, System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>? fields = null) -> SmrutiBase.ApiException!
+static SmrutiBase.ApiException.Forbidden(string! message = "Only superusers can perform this action.") -> SmrutiBase.ApiException!
+static SmrutiBase.ApiException.From(System.Exception! error, string! message = "Something went wrong while processing your request.") -> SmrutiBase.ApiException?
+static SmrutiBase.ApiException.NotFound(string! message = "The requested resource wasn't found.") -> SmrutiBase.ApiException!
+static SmrutiBase.ApiException.Unauthorized(string! message = "The request requires valid record authorization token.") -> SmrutiBase.ApiException!
+static SmrutiBase.Apis.BodyLimit(long limitBytes) -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+static SmrutiBase.Apis.RequireAuth(params string![]! collectionNames) -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+static SmrutiBase.Apis.RequireGuestOnly() -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+static SmrutiBase.Apis.RequireSameCollectionContextAuth(string! collectionPathParam = "") -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+static SmrutiBase.Apis.RequireSuperuserAuth() -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+static SmrutiBase.Apis.RequireSuperuserOrOwnerAuth(string! ownerIdPathParam = "") -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+static SmrutiBase.Apis.SkipSuccessActivityLog() -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+static SmrutiBase.Apis.Static(string! directory, bool indexFallback) -> System.Func<SmrutiBase.RequestEvent!, System.Threading.Tasks.Task!>!
+static SmrutiBase.Collection.Q(string! identifier) -> string!
+static SmrutiBase.FieldError.implicit operator SmrutiBase.FieldError!((string! Code, string! Message) t) -> SmrutiBase.FieldError!
+static SmrutiBase.FieldError.operator !=(SmrutiBase.FieldError? left, SmrutiBase.FieldError? right) -> bool
+static SmrutiBase.FieldError.operator ==(SmrutiBase.FieldError? left, SmrutiBase.FieldError? right) -> bool
+static SmrutiBase.FileUpload.FromBytes(byte[]! data, string! name) -> SmrutiBase.FileUpload!
+static SmrutiBase.FileUpload.FromPath(string! path) -> SmrutiBase.FileUpload!
+static SmrutiBase.GeoPoint.operator !=(SmrutiBase.GeoPoint left, SmrutiBase.GeoPoint right) -> bool
+static SmrutiBase.GeoPoint.operator ==(SmrutiBase.GeoPoint left, SmrutiBase.GeoPoint right) -> bool
+static SmrutiBase.LogAttr.Group(string! key, params object?[]! args) -> SmrutiBase.LogAttr
+static SmrutiBase.LogAttr.operator !=(SmrutiBase.LogAttr left, SmrutiBase.LogAttr right) -> bool
+static SmrutiBase.LogAttr.operator ==(SmrutiBase.LogAttr left, SmrutiBase.LogAttr right) -> bool
+static SmrutiBase.Mail.MailAddress.operator !=(SmrutiBase.Mail.MailAddress left, SmrutiBase.Mail.MailAddress right) -> bool
+static SmrutiBase.Mail.MailAddress.operator ==(SmrutiBase.Mail.MailAddress left, SmrutiBase.Mail.MailAddress right) -> bool
+static SmrutiBase.Migrations.Register(System.Func<SmrutiBase.SmrutiApp!, System.Threading.Tasks.Task!>? up, System.Func<SmrutiBase.SmrutiApp!, System.Threading.Tasks.Task!>? down = null, string! file = "") -> void
+static SmrutiBase.Rec.New(SmrutiBase.Collection! c) -> SmrutiBase.Rec!
+static SmrutiBase.RequestInfo.operator !=(SmrutiBase.RequestInfo? left, SmrutiBase.RequestInfo? right) -> bool
+static SmrutiBase.RequestInfo.operator ==(SmrutiBase.RequestInfo? left, SmrutiBase.RequestInfo? right) -> bool
+~override SmrutiBase.GeoPoint.Equals(object obj) -> bool
+~override SmrutiBase.LogAttr.Equals(object obj) -> bool
+~override SmrutiBase.LogAttr.ToString() -> string
+~override SmrutiBase.Mail.MailAddress.Equals(object obj) -> bool
+const SmrutiBase.SmrutiApp.DefaultInstallerEmail = "__pbinstaller@example.com" -> string!
+SmrutiBase.SmrutiApp.IsDev() -> bool
+SmrutiBase.ServeEvent.InstallerFunc.get -> System.Func<SmrutiBase.SmrutiApp!, SmrutiBase.Rec!, string!, System.Threading.Tasks.Task!>?
+SmrutiBase.ServeEvent.InstallerFunc.set -> void
+static SmrutiBase.Apis.DefaultInstallerFunc(SmrutiBase.SmrutiApp! app, SmrutiBase.Rec! systemSuperuser, string! baseUrl) -> System.Threading.Tasks.Task!
+SmrutiBase.Rec.NewStaticAuthToken(System.TimeSpan duration) -> string!
+SmrutiBase.SmrutiApp.TruncateCollectionAsync(SmrutiBase.Collection! collection) -> System.Threading.Tasks.Task!
+const SmrutiBase.Apis.DefaultGzipMiddlewareId = "pbGzip" -> string!
+static SmrutiBase.Apis.Gzip() -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!

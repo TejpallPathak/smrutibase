@@ -1,0 +1,14 @@
+{
+  "name": "smrutibase-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "compat": "node compat/compat.mjs",
+    "frontends": "node frontends/run.mjs"
+  },
+  "dependencies": {
+    "eventsource": "5.1.7",
+    "playwright-core": "1.66.1",
+    "pocketbase": "0.29.0"
+  }
+}

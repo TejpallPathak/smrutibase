@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SmrutiBase's JavaScript hooks and migrations (B9 phase 2, docs/TASKS.md): the counterpart of
+       PocketBase's plugins/jsvm, on QuickJS-ng. QuickJs/ is the binding layer over the engine's C API. The engine is a
+       static library built from pinned source (tools/build-quickjs.mjs), linked in by build/SmrutiBase.Jsvm.targets,
+       which every program that publishes this project imports. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AssemblyName>SmrutiBase.Jsvm</AssemblyName>
+    <RootNamespace>SmrutiBase.Jsvm</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="jsvm-check" />
+  </ItemGroup>
+
+  <!-- The TypeScript declarations the plugin writes into the data folder, made by tools/gen-types.mjs. MSBuild would take
+       ".ts." for a culture (Tsonga) and put the file into a satellite assembly. -->
+  <ItemGroup>
+    <EmbeddedResource Include="types.d.ts.br" LogicalName="types.d.ts.br" WithCulture="false" />
+  </ItemGroup>
+
+  <!-- The plugin binds the app's hooks, router, cron and errors (SmrutiBase.Core grants it its internals). -->
+  <ItemGroup>
+    <ProjectReference Include="..\SmrutiBase\SmrutiBase.csproj" />
+  </ItemGroup>
+
+</Project>

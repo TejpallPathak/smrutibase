@@ -1,0 +1,25 @@
+// Language features hook files use. Each check prints name:ok, name:WRONG or name:ERR <message>.
+const out = [];
+const t = (name, f) => { try { out.push(name + ':' + (f() ? 'ok' : 'WRONG')); } catch (err) { out.push(name + ':ERR ' + err.message); } };
+t('arrow+template', () => ((x) => `${x}!`)('a') === 'a!');
+t('class+extends', () => { class A { constructor(v) { this.v = v; } get d() { return this.v * 2; } } class B extends A {} return new B(2).d === 4; });
+t('destructuring+spread', () => { const { a, ...r } = { a: 1, b: 2, c: 3 }; const [x, , y] = [1, 2, 3]; return a === 1 && Object.keys(r).length === 2 && x + y === 4 && Math.max(...[1, 5, 3]) === 5; });
+t('optional chaining+??', () => ({}).x?.y ?? true);
+t('regex named groups', () => /(?<y>\d{4})-(?<m>\d\d)/.exec('2026-12').groups.m === '12');
+t('regex sticky+unicode', () => /\u{1F600}/u.test('😀') && /a/y.test('a'));
+t('Date ISO+UTC', () => { const d = new Date('2026-12-07T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 30); return d.toISOString() === '2027-01-06T00:00:00.000Z'; });
+t('JSON round trip', () => JSON.stringify(JSON.parse('{"a":[1,"x",null,true]}')) === '{"a":[1,"x",null,true]}');
+t('Map/Set', () => new Map([[1, 2]]).get(1) === 2 && new Set([1, 1, 2]).size === 2);
+t('generators', () => { function* g() { yield 1; yield 2; } return [...g()].length === 2; });
+t('for-of+let closures', () => { const fs = []; for (let i of [0, 1, 2]) fs.push(() => i); return fs.map((f) => f()).join() === '0,1,2'; });
+t('catch without binding', () => { try { throw 1; } catch { return true; } });
+t('Array.flat/at/findLast', () => [[1], [2]].flat().at(-1) === 2 && [1, 2, 3].findLast((x) => x < 3) === 2);
+t('String.replaceAll/padStart', () => 'a-b-c'.replaceAll('-', '/') === 'a/b/c' && '7'.padStart(3, '0') === '007');
+t('Object.entries/fromEntries', () => Object.fromEntries(Object.entries({ a: 1 })).a === 1);
+t('BigInt', () => (2n ** 64n).toString() === '18446744073709551616');
+t('async/await', () => { let done = false; (async () => { await null; done = true; })(); return typeof done === 'boolean'; });
+t('label+switch', () => { outer: for (const i of [1, 2]) { switch (i) { case 1: continue outer; default: break outer; } } return true; });
+t('Symbol.iterator', () => { const o = { *[Symbol.iterator]() { yield 1; } }; return [...o][0] === 1; });
+t('toLocaleString', () => typeof (1234.5).toLocaleString() === 'string');
+t('error subclass', () => { try { throw new BadRequestError('x', { a: 1 }); } catch (e) { return e instanceof ApiError && e.status === 400 && e.message === 'x'; } });
+out.join(' | ');

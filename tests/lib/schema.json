@@ -1,0 +1,127 @@
+[
+  {
+    "name": "notes",
+    "type": "base",
+    "fields": [
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "max": 200
+      },
+      {
+        "name": "body",
+        "type": "text",
+        "max": 10000
+      },
+      {
+        "name": "owner",
+        "type": "relation",
+        "collectionId": "_pb_users_auth_",
+        "maxSelect": 1,
+        "required": true,
+        "cascadeDelete": true
+      },
+      {
+        "name": "tags",
+        "type": "select",
+        "maxSelect": 3,
+        "values": [
+          "work",
+          "home",
+          "urgent"
+        ]
+      },
+      {
+        "name": "done",
+        "type": "bool"
+      },
+      {
+        "name": "priority",
+        "type": "number",
+        "min": 0,
+        "max": 5
+      },
+      {
+        "name": "meta",
+        "type": "json",
+        "maxSize": 2000
+      },
+      {
+        "name": "attachment",
+        "type": "file",
+        "maxSelect": 1,
+        "maxSize": 5242880,
+        "mimeTypes": [
+          "image/png",
+          "image/jpeg",
+          "text/plain"
+        ],
+        "thumbs": [
+          "100x100",
+          "0x50"
+        ]
+      },
+      {
+        "name": "created",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": false
+      },
+      {
+        "name": "updated",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": true
+      }
+    ],
+    "indexes": [
+      "CREATE INDEX `idx_notes_owner` ON `notes` (`owner`, `created`)"
+    ],
+    "listRule": "owner = @request.auth.id",
+    "viewRule": "owner = @request.auth.id",
+    "createRule": "@request.auth.id != \"\" && owner = @request.auth.id",
+    "updateRule": "owner = @request.auth.id && (@request.body.owner:isset = false || @request.body.owner = @request.auth.id)",
+    "deleteRule": "owner = @request.auth.id"
+  },
+  {
+    "name": "posts",
+    "type": "base",
+    "fields": [
+      {
+        "name": "title",
+        "type": "text",
+        "required": true,
+        "max": 200
+      },
+      {
+        "name": "author",
+        "type": "relation",
+        "collectionId": "_pb_users_auth_",
+        "maxSelect": 1
+      },
+      {
+        "name": "views",
+        "type": "number"
+      },
+      {
+        "name": "created",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": false
+      },
+      {
+        "name": "updated",
+        "type": "autodate",
+        "onCreate": true,
+        "onUpdate": true
+      }
+    ],
+    "indexes": [],
+    "listRule": "",
+    "viewRule": "",
+    "createRule": "@request.auth.id != \"\" && author = @request.auth.id",
+    "updateRule": "author = @request.auth.id",
+    "deleteRule": null
+  }
+]
