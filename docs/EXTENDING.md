@@ -43,7 +43,7 @@ Contents:
 my-server/
   my-server.csproj
   nuget.config
-  packages/SmrutiBase.0.1.0.nupkg
+  packages/SmrutiBase.0.1.1.nupkg
   Program.cs
   migrations/
 ```
@@ -62,7 +62,7 @@ my-server/
     <AssemblyName>my-server</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="SmrutiBase" Version="0.1.0" />
+    <PackageReference Include="SmrutiBase" Version="0.1.1" />
     <!-- The Web SDK copies *.config files beside the binary; nuget.config is only for restoring. -->
     <Content Remove="nuget.config" />
   </ItemGroup>

@@ -29,7 +29,7 @@
        <rid>/libe_sqlite3.a, or <rid>/e_sqlite3.lib for Windows>, static SQLite libraries for those runtime
        identifiers. 0.x until the public API is called stable. -->
   <PropertyGroup>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Authors>Tejpal Pathak</Authors>
     <Copyright>Copyright (c) 2026 Tejpal Pathak</Copyright>
     <Description>SmrutiBase as a library: an open-source alternative to PocketBase, built with .NET (REST API, realtime, auth, files, admin UI, embedded SQLite), ready for Native AOT. Build your own server with hooks, routes, migrations and cron jobs in C#.</Description>

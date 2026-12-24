@@ -9,7 +9,7 @@ SmrutiBase is a complete backend for your app in one program: a database (SQLite
 - **Fast and light:** in the benchmark below, creates and updates are 3.8x faster than PocketBase's, and peak memory is 262 MB against 3,265 MB.
 - **Free:** MIT licensed.
 
-> **Status: version 0.1.0, young.** Every API route of PocketBase 0.43 is built and compared with the real PocketBase; a few other things are missing (see [What is missing](#what-is-missing)). It hasn't run in production yet, so test it with your own app first.
+> **Status: version 0.1.1, young.** Every API route of PocketBase 0.43 is built and compared with the real PocketBase; a few other things are missing (see [What is missing](#what-is-missing)). It hasn't run in production yet, so test it with your own app first.
 >
 > SmrutiBase is an independent project. It is not affiliated with or endorsed by PocketBase. The name "PocketBase" is used here only to say what SmrutiBase is an alternative to and compatible with.
 
