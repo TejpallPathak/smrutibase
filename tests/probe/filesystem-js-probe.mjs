@@ -239,6 +239,9 @@ try {
           body: JSON.stringify({ code, w: work, echo: echoUrl }),
         };
       }
+      // A connection for each request: after the "serve" case, which writes more than its Content-Length, Go closes the
+      // connection without saying so, and the next request on it now and then ends in ECONNRESET.
+      init.headers.connection = 'close';
       const res = await fetch(server.url + '/fs', init);
       const text = await res.text();
       let line;

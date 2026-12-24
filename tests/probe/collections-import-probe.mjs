@@ -10,6 +10,7 @@
 // the database. Masked: the JSON syntax error's log details (SmrutiBase writes .NET's parser text there) and the field
 // in "missing or unknown field type in {...}" (a Go map, so its keys come in random order).
 // Expected differences: none.
+import { logsStored, sortEntries } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -142,9 +143,9 @@ try {
   await view('a deleted collection', 'r1');
 
   // --- 6. the request log of the failed imports ---------------------------------------------------------------------
-  await sleep(3500);
+  await logsStored(srv.url, su);
   const logs = (await api('GET', '/api/logs?perPage=50&sort=created&filter=' + encodeURIComponent('data.url = "/api/collections/import" && data.status >= 400'), undefined, su)).json.items;
-  line('request log', logs.map((l) => ({ status: l.data.status, details: typeof l.data.details === 'string' && l.data.details.startsWith('jsontext:') ? '<json syntax error>' : l.data.details })));
+  line('request log', sortEntries(logs.map((l) => ({ status: l.data.status, details: typeof l.data.details === 'string' && l.data.details.startsWith('jsontext:') ? '<json syntax error>' : l.data.details }))));
 
   // --- 7. imports that drop a column (TASKS B13) ---------------------------------------------------------------------
   await imp('deleteMissing without the fields a view reads', { collections: [{ name: 'a5' }, { name: 'v1' }, { name: 'a1' }, { name: 'users' }], deleteMissing: true });

@@ -255,7 +255,7 @@ public sealed partial class SmrutiApp
     // A model saved on the database that hasn't its table: SQLite's error as PocketBase's driver words it.
     private static DbxError NoTable(IModel model) => new($"SQL logic error: no such table: {model.TableName} (1)");
 
-    private DbxDb AuxDb => new(State.Aux, DbxRoute.Nonconcurrent, data: false);
+    private DbxDb AuxDb => new(State.Aux, DbxRoute.Nonconcurrent);
 
     private Task WriteLog(LogEntry log, bool insert)
     {

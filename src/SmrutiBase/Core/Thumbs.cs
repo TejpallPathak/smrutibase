@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace SmrutiBase;
 
@@ -213,14 +215,26 @@ internal static class Thumbs
 
     private static Image Clone(Image img) => new(img.W, img.H, (byte[])img.Pix.Clone());
 
-    internal static Image Resize(Image img, int dstW, int dstH)
+    /// <summary>
+    /// Whether PocketBase's program for this CPU joins a multiplication and the addition after it into one step, which
+    /// rounds once instead of twice: Go's compiler does on ARM64 (FMADDD in its ARM64.rules) and doesn't on x64, so a
+    /// few pixels of a thumb differ by a shade between the two.
+    /// </summary>
+    private static readonly bool FusedByGo = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+    /// <summary>x * y + z, rounded as Go's compiler rounds it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double MulAdd(double x, double y, double z, bool fused) => fused ? Math.FusedMultiplyAdd(x, y, z) : x * y + z;
+
+    internal static Image Resize(Image img, int dstW, int dstH, bool? fused = null)
     {
         if (dstW < 0 || dstH < 0 || (dstW == 0 && dstH == 0) || img.W <= 0 || img.H <= 0) return Image.New(0, 0);
         if (dstW == 0) dstW = (int)Math.Max(1.0, Math.Floor((double)dstH * img.W / img.H + 0.5));
         if (dstH == 0) dstH = (int)Math.Max(1.0, Math.Floor((double)dstW * img.H / img.W + 0.5));
-        if (img.W != dstW && img.H != dstH) return ResizeVertical(ResizeHorizontal(img, dstW), dstH);
-        if (img.W != dstW) return ResizeHorizontal(img, dstW);
-        if (img.H != dstH) return ResizeVertical(img, dstH);
+        var f = fused ?? FusedByGo;
+        if (img.W != dstW && img.H != dstH) return ResizeVertical(ResizeHorizontal(img, dstW, f), dstH, f);
+        if (img.W != dstW) return ResizeHorizontal(img, dstW, f);
+        if (img.H != dstH) return ResizeVertical(img, dstH, f);
         return Clone(img);
     }
 
@@ -244,7 +258,7 @@ internal static class Thumbs
         return Resize(img, newW, newH);
     }
 
-    internal static Image Fill(Image img, int dstW, int dstH, Anchor anchor)
+    internal static Image Fill(Image img, int dstW, int dstH, Anchor anchor, bool? fused = null)
     {
         if (dstW <= 0 || dstH <= 0 || img.W <= 0 || img.H <= 0) return Image.New(0, 0);
         if (img.W == dstW && img.H == dstH) return Clone(img);
@@ -258,10 +272,10 @@ internal static class Thumbs
                 tmp = CropAnchor(img, img.W, (int)(Math.Max(1, (double)img.W * dstH / dstW) + 0.5), anchor);
             else
                 tmp = CropAnchor(img, (int)(Math.Max(1, (double)img.H * dstW / dstH) + 0.5), img.H, anchor);
-            return Resize(tmp, dstW, dstH);
+            return Resize(tmp, dstW, dstH, fused);
         }
         // Small sources: scale to cover, then crop.
-        var scaled = srcAspect < dstAspect ? Resize(img, dstW, 0) : Resize(img, 0, dstH);
+        var scaled = srcAspect < dstAspect ? Resize(img, dstW, 0, fused) : Resize(img, 0, dstH, fused);
         return CropAnchor(scaled, dstW, dstH, anchor);
     }
 
@@ -281,7 +295,7 @@ internal static class Thumbs
     private readonly record struct Weight(int Index, double Value);
 
     /// <summary>imaging's precomputeWeights with the Linear filter (support 1, kernel 1-|x|).</summary>
-    private static Weight[][] PrecomputeWeights(int dstSize, int srcSize)
+    private static Weight[][] PrecomputeWeights(int dstSize, int srcSize, bool fused)
     {
         var du = (double)srcSize / dstSize;
         var scale = du < 1.0 ? 1.0 : du;
@@ -290,7 +304,7 @@ internal static class Thumbs
         var tmp = new List<Weight>();
         for (var v = 0; v < dstSize; v++)
         {
-            var fu = (v + 0.5) * du - 0.5;
+            var fu = MulAdd(v + 0.5, du, -0.5, fused);
             var begin = Math.Max((int)Math.Ceiling(fu - ru), 0);
             var end = Math.Min((int)Math.Floor(fu + ru), srcSize - 1);
             double sum = 0;
@@ -312,24 +326,24 @@ internal static class Thumbs
         return result;
     }
 
-    private static Image ResizeHorizontal(Image src, int width)
+    private static Image ResizeHorizontal(Image src, int width, bool fused)
     {
         var dst = Image.New(width, src.H);
-        var weights = PrecomputeWeights(width, src.W);
-        Parallel.For(0, src.H, y => Resample(src.Pix, y * src.W * 4, 4, weights, dst.Pix, y * width * 4, 4));
+        var weights = PrecomputeWeights(width, src.W, fused);
+        Parallel.For(0, src.H, y => Resample(src.Pix, y * src.W * 4, 4, weights, dst.Pix, y * width * 4, 4, fused));
         return dst;
     }
 
-    private static Image ResizeVertical(Image src, int height)
+    private static Image ResizeVertical(Image src, int height, bool fused)
     {
         var dst = Image.New(src.W, height);
-        var weights = PrecomputeWeights(height, src.H);
-        Parallel.For(0, src.W, x => Resample(src.Pix, x * 4, src.W * 4, weights, dst.Pix, x * 4, src.W * 4));
+        var weights = PrecomputeWeights(height, src.H, fused);
+        Parallel.For(0, src.W, x => Resample(src.Pix, x * 4, src.W * 4, weights, dst.Pix, x * 4, src.W * 4, fused));
         return dst;
     }
 
     /// <summary>One row or column: alpha-weighted sums, divided by the alpha sum (imaging's resizeHorizontal/Vertical).</summary>
-    private static void Resample(byte[] src, int srcOffset, int srcStep, Weight[][] weights, byte[] dst, int dstOffset, int dstStep)
+    private static void Resample(byte[] src, int srcOffset, int srcStep, Weight[][] weights, byte[] dst, int dstOffset, int dstStep, bool fused)
     {
         for (var i = 0; i < weights.Length; i++)
         {
@@ -338,25 +352,25 @@ internal static class Thumbs
             {
                 var s = srcOffset + w.Index * srcStep;
                 var aw = src[s + 3] * w.Value;
-                r += src[s] * aw;
-                g += src[s + 1] * aw;
-                b += src[s + 2] * aw;
-                a += aw;
+                r = MulAdd(src[s], aw, r, fused);
+                g = MulAdd(src[s + 1], aw, g, fused);
+                b = MulAdd(src[s + 2], aw, b, fused);
+                a = MulAdd(src[s + 3], w.Value, a, fused);
             }
             if (a == 0) continue;
             var aInv = 1 / a;
             var d = dstOffset + i * dstStep;
-            dst[d] = Clamp(r * aInv);
-            dst[d + 1] = Clamp(g * aInv);
-            dst[d + 2] = Clamp(b * aInv);
-            dst[d + 3] = Clamp(a);
+            dst[d] = Clamp(MulAdd(r, aInv, 0.5, fused));
+            dst[d + 1] = Clamp(MulAdd(g, aInv, 0.5, fused));
+            dst[d + 2] = Clamp(MulAdd(b, aInv, 0.5, fused));
+            dst[d + 3] = Clamp(a + 0.5);
         }
     }
 
-    /// <summary>imaging's clamp: round half up, then clamp to a byte.</summary>
+    /// <summary>imaging's clamp: round half up (the 0.5 is added by the caller), then clamp to a byte.</summary>
     private static byte Clamp(double x)
     {
-        var v = (long)(x + 0.5);
+        var v = (long)x;
         return v > 255 ? (byte)255 : v > 0 ? (byte)v : (byte)0;
     }
 

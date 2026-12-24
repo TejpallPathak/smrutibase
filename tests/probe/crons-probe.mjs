@@ -9,6 +9,7 @@
 // Expected differences: the backup prefix (pb_ against sb_, D6) is masked.
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
 import { EventSource } from 'eventsource';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 import { startSmtp } from '../lib/smtp.mjs';
 import { startS3 } from '../lib/s3.mjs';
@@ -191,7 +192,7 @@ try {
 
   // 8. The request log of the crons routes.
   console.log('--- request log');
-  await sleep(1500);
+  await logsStored(srv.url, su);
   const reqLogs = await api('GET', '/api/logs?perPage=100&sort=created,id&filter=' + encodeURIComponent("data.url ~ '/api/crons'"), undefined, su);
   for (const l of reqLogs.json.items) {
     const d = l.data;

@@ -7,6 +7,7 @@
 // Prints one line per case; run it with pb and sb and diff the two outputs.
 // Usage: node tests/probe/ratelimit-probe.mjs [pb|sb]
 // Expected differences: none.
+import { sortEntries } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -68,10 +69,10 @@ try {
       await sleep(200);
     }
   };
-  const reqLogs = async (label, filter, min) => line(label, (await logs(filter, min)).map((l) => {
+  const reqLogs = async (label, filter, min) => line(label, sortEntries((await logs(filter, min)).map((l) => {
     const d = l.data;
     return { level: l.level, message: l.message, method: d.method, url: d.url, status: d.status, auth: d.auth, details: d.details, userIP: d.userIP };
-  }));
+  })));
 
   // --- setup: collections, a user, a record with a file -------------------------------------------------------------
   const pub = { listRule: '', viewRule: '', createRule: '', updateRule: '', deleteRule: '' };
@@ -237,7 +238,7 @@ try {
   await crons('crons after searches on a public collection');
   await seq('guest filtered list of secrets x5', 5, 'GET', '/api/collections/secrets/records?filter=' + encodeURIComponent('title="x"'));
   await crons('crons after failed searches');
-  line('throttle debug logs', (await logs('message ~ "throttle"', 2)).map((l) => ({ level: l.level, message: l.message, data: l.data })));
+  line('throttle debug logs', sortEntries((await logs('message ~ "throttle"', 2)).map((l) => ({ level: l.level, message: l.message, data: l.data }))));
   await settings({ logs: { minLevel: 0 } });
 
   // --- 11. a collection rename moves its rule labels -----------------------------------------------------------------

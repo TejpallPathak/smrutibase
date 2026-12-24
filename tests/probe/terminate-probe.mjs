@@ -8,7 +8,7 @@
 // Usage: node tests/probe/terminate-probe.mjs [pb|sb]
 // Expected differences: none (63 lines, Windows; the Linux and macOS cases are SIGINT and SIGTERM).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { exePath, freePort, root } from '../lib/servers.mjs';
@@ -85,7 +85,19 @@ try {
     if (label === 'no command') line(`${label}: the hooks`, hooks);
   }
 
-  const helper = join(root, 'tests', 'lib', 'ctrl-c.cs');
+  // dotnet keeps a single file's build state by the file's path, and the probe runs on both servers at the same time:
+  // each builds a copy of its own.
+  const helper = join(dataDir, 'ctrl-c', `ctrl-c-${process.pid}.dll`);
+  if (win) {
+    const copy = join(dataDir, `ctrl-c-${process.pid}.cs`);
+    copyFileSync(join(root, 'tests', 'lib', 'ctrl-c.cs'), copy);
+    const build = spawnSync('dotnet', ['build', copy, '-o', join(dataDir, 'ctrl-c'), '-v', 'q', '-nologo'], { encoding: 'utf8' });
+    const states = join(tmpdir(), 'dotnet', 'runfile');
+    for (const d of existsSync(states) ? readdirSync(states) : []) {
+      if (d.startsWith(`ctrl-c-${process.pid}-`)) rmSync(join(states, d), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+    if (build.status !== 0) throw new Error(`building ctrl-c.cs failed:\n${build.stdout}${build.stderr}`);
+  }
   for (const sig of win ? ['Ctrl+C', 'Ctrl+Break'] : ['SIGINT', 'SIGTERM']) {
     const port = await freePort();
     const args = ['serve', `--http=127.0.0.1:${port}`, `--dir=${dataDir}`, '--dev=false', '--automigrate=false', ...hooksArgs];
@@ -93,7 +105,7 @@ try {
     let exited;
     if (win) {
       // A hidden console of its own, so that the event reaches only the server.
-      const start = spawnSync('dotnet', ['run', helper, '--', 'start', exe, ...args], { encoding: 'utf8', env });
+      const start = spawnSync('dotnet', [helper, 'start', exe, ...args], { encoding: 'utf8', env });
       pid = Number(start.stdout.trim());
       if (start.status !== 0 || !pid) throw new Error(`ctrl-c.cs start failed: ${start.stdout}${start.stderr}`);
     } else {
@@ -107,7 +119,7 @@ try {
     }
     line(`serve, ${sig}: started`, healthy);
     if (win) {
-      const send = spawnSync('dotnet', ['run', helper, '--', 'send', String(pid), sig === 'Ctrl+C' ? 'c' : 'break'], { encoding: 'utf8' });
+      const send = spawnSync('dotnet', [helper, 'send', String(pid), sig === 'Ctrl+C' ? 'c' : 'break'], { encoding: 'utf8' });
       if (send.status !== 0) {
         if (alive(pid)) process.kill(pid);
         throw new Error(`ctrl-c.cs send failed (exit ${send.status}): ${send.stdout}${send.stderr}`);

@@ -20,7 +20,7 @@ export const values = `
   ["core.RequestEvent", () => e], ["core.RequestInfo", () => e.requestInfo()], ["http.Request", () => e.request], ["http.ResponseWriter", () => e.response],
   ["http.Header", () => e.request.header], ["url.URL", () => e.request.url], ["url.Values", () => e.request.url.query()], ["http.Cookie", () => new Cookie({ name: "a", value: "b" })],
   ["core.TxAppInfo", () => { let info; $app.runInTransaction((tx) => { info = tx.txInfo() }); return info }],
-  ["core.Log", () => { const log = new DynamicModel({ id: "" }); $app.logger().error("types probe"); sleep(3500); $app.db; return $app.logQuery ? $app.findLogById((() => { $app.logQuery().select("id").limit(1).one(log); return log.id })()) : null }],
+  ["core.Log", () => { const log = new DynamicModel({ id: "" }); $app.logger().error("types probe"); $app.db; return $app.logQuery ? $app.findLogById((() => { for (let i = 0; i < 300 && !log.id; i++) { sleep(100); try { $app.logQuery().select("id").limit(1).one(log) } catch (err) {} } return log.id })()) : null }],
   ["core.LogsStatsItem", () => $app.logsStats(null)[0]], ["core.TableInfoRow", () => $app.tableInfo("posts")[0]], ["core.DryRunViewResult", () => $app.dryRunView("SELECT id FROM posts", 1)],
   ["core.OTP", () => $app.findAllOTPsByCollection(users)[0]], ["core.AuthOrigin", () => $app.findAllAuthOriginsByCollection(users)[0]],
   ["store.Store", () => $app.store()], ["cron.Cron", () => $app.cron()], ["cron.Job", () => $app.cron().jobs()[0]], ["slog.Logger", () => $app.logger()], ["slog.Handler", () => $app.logger().handler()],

@@ -1,11 +1,13 @@
 // Downloads the PocketBase release pinned in tools/POCKETBASE_VERSION for this OS/CPU,
 // verifies it against the checksums.txt published beside it, and extracts it to tools/bin/.
+// It tries again when the server is busy (tools/download.mjs).
 // No dependencies (works on Linux containers without unzip). Usage: node tools/get-pocketbase.mjs [--force]
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
+import { download } from './download.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const version = readFileSync(join(here, 'POCKETBASE_VERSION'), 'utf8').trim();
@@ -22,16 +24,11 @@ if (!process.argv.includes('--force') && existsSync(exe) && existsSync(stamp) &&
 
 const base = `https://ganigeorgiev.com/meta/pocketbase/pocketbase/download/v${version}/`;
 const file = `pocketbase_${version}_${os}_${arch}.zip`;
-const get = async (url) => {
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-  return Buffer.from(await res.arrayBuffer());
-};
 
-const sums = (await get(base + 'checksums.txt')).toString('utf8');
+const sums = (await download(base + 'checksums.txt')).toString('utf8');
 const expected = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((p) => p[1] === file)?.[0];
 if (!expected) throw new Error(`${file} is not listed in checksums.txt`);
-const zip = await get(base + file);
+const zip = await download(base + file);
 const actual = createHash('sha256').update(zip).digest('hex');
 if (actual !== expected) throw new Error(`Checksum mismatch for ${file}: expected ${expected}, got ${actual}`);
 

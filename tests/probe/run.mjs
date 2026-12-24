@@ -195,6 +195,12 @@ function compare(probe, pbText, sbText) {
 }
 
 let compared = 0, knownCount = 0;
+// The checks that failed, each with the indented lines below it, which say why.
+function failures(text) {
+  let on = false;
+  return text.split('\n').filter((l) => (on = /FAIL|lost/.test(l) || (on && /^\s+\S/.test(l)))).map((l) => l.slice(0, 1000));
+}
+
 const failed = [];
 async function one(probe) {
   const t = performance.now(), problems = [];
@@ -202,7 +208,7 @@ async function one(probe) {
   const kinds = probe.check ? ['sb'] : ['pb', 'sb'];
   const results = await Promise.all(kinds.map((k) => run(probe, k)));
   results.forEach((r, i) => {
-    if (r.code !== 0) problems.push(`the probe failed on ${kinds[i] === 'pb' ? 'PocketBase' : 'SmrutiBase'} (exit code ${r.code})\n${(r.text.split('\n').filter((l) => /FAIL|lost/.test(l)).slice(0, 10).join('\n') + '\n' + r.err.trim().split('\n').slice(0, 12).join('\n')).trim().replace(/^/gm, '     ')}`);
+    if (r.code !== 0) problems.push(`the probe failed on ${kinds[i] === 'pb' ? 'PocketBase' : 'SmrutiBase'} (exit code ${r.code})\n${(failures(r.text).slice(0, 20).join('\n') + '\n' + r.err.trim().split('\n').slice(0, 12).join('\n')).trim().replace(/^/gm, '     ')}`);
   });
   if (!problems.length && probe.check) {
     const floor = probe.lines ?? 1, got = lines(probe, results[0].text).length;

@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
+import { download } from './download.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const windows = process.argv.includes('--windows');
@@ -23,9 +24,7 @@ if (!process.argv.includes('--force') && existsSync(join(outDir, 'sqlite3.c')) &
 }
 
 const url = `https://sqlite.org/${path}`;
-const res = await fetch(url, { redirect: 'follow' });
-if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-const zip = Buffer.from(await res.arrayBuffer());
+const zip = await download(url);
 const actual = createHash('sha3-256').update(zip).digest('hex');
 if (actual !== expected) throw new Error(`SHA3-256 mismatch for ${url}: expected ${expected}, got ${actual}`);
 

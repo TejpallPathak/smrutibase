@@ -29,7 +29,7 @@ All tests compare SmrutiBase with **real PocketBase**, the official release pinn
 node tools/check.mjs --pr             # before every push: the build, then everything a pull request's CI runs, in parallel (about 7 minutes)
 node tools/check.mjs                  # the same tests one after another, stopping at the first failure
 node tools/check.mjs --no-build       # tests only, using the existing build
-node tools/check.mjs --only=compat    # one step: pocketbase, admin-ui, quickjs, sqlite, publish, unit, jsvm, compat, routes, jshooks, migrations, skill, probes, sample, admin, frontends
+node tools/check.mjs --only=compat    # one step: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations, skill, probes, sample, admin, frontends
 ```
 
 `--pr` runs everything, even after a failure, keeps each step's output in `artifacts/check/`, and ends with "Ready for a pull request" or with the names of what failed.
@@ -43,7 +43,7 @@ To test a different SmrutiBase binary, set `SMRUTIBASE_EXE=<path to smrutibase>`
 3. **The same tests run again on GitHub** for the pull request (`.github/workflows/ci.yml`), and once more on `main` after the merge. The job "Tests passed" is the one verdict. Nothing is merged while it is red.
 4. **What passes here reaches GitHub:** `tools/test-guard.mjs` also refuses a source file that git ignores, and `check.mjs --pr` builds every C# project and runs the unit tests once more in a copy with only the files git would send. What is only on your machine fails there, before CI does.
 5. **A failing test is never skipped, loosened or listed as a known difference to make it pass.** A known difference is one somebody decided on, with its reason written beside it.
-6. **A flaky test is a bug.** Fix what is random in it (sort it, mask it, wait for it); don't run it again until it passes.
+6. **A flaky test is a bug.** Fix what is random in it (sort it, mask it, wait for it); don't run it again until it passes. Wait for the event itself, not for a fixed time: `logsStored` (`tests/lib/logs.mjs`) for the request log, `sent` (`tests/lib/smtp.mjs`) for an email.
 
 This holds for the maintainer, for agents, and for every contributor.
 
@@ -62,6 +62,7 @@ This holds for the maintainer, for agents, and for every contributor.
 | The admin UI | A walk-through step in `tests/admin/admin.mjs` |
 | The package, or how a program is built | `tests/sample/` |
 | A command, a flag, or anything the skill for app builders tells its reader | `skills/smrutibase/` itself, whose examples `tests/skill/skill.mjs` runs |
+| A script in `tools/` | `tests/tools/` |
 | A number or a script that documents and skills name | `tests/unit/Repository/` checks that they agree |
 | How it runs on another system or CPU | `matrix.yml` |
 
@@ -180,7 +181,7 @@ To see that a new test catches the change, run it once against a build without i
   - **The repository** (`Repository/`): one version number everywhere; the scripts that documents and skills name exist, their links work, and the test skill expects the same results as `CLAUDE.md`.
 - **Run:** `dotnet test --project tests/unit -c Release` (one class: add `--filter-class "*PickerTests"`)
 - **Pass:** `failed: 0`.
-- **Last result:** 254 tests on Windows x64 (2026-12-24).
+- **Last result:** 263 tests on Windows x64 (2026-12-24), one of them for Linux and macOS only.
 - On macOS the curve constants are checked against their published values only: Apple's crypto can't export a named curve ("Only named curves are supported on this platform").
 
 ### 4b. Custom routes and request hooks: `tests/hooks/`

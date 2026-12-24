@@ -195,7 +195,7 @@ internal static partial class GoOs
         else if (info is DirectoryInfo)
         {
             m |= GoFileMode.ModeDir;
-            size = FolderSize;
+            size = FolderSize(info.FullName);
         }
         else
         {
@@ -694,6 +694,16 @@ internal static partial class GoOs
         return list;
     }
 
-    /// <summary>os.Getwd.</summary>
-    public static string Getwd() => Directory.GetCurrentDirectory();
+    /// <summary>
+    /// os.Getwd: on Windows as the system has it (.NET would make short 8.3 names long); elsewhere the shell's PWD while
+    /// it is the current folder, so that a folder reached through a link keeps the link's name.
+    /// </summary>
+    public static string Getwd()
+    {
+        if (s_windows) return GoWin.CurrentDirectory() ?? throw GoErrno.Of(GoWin.LastError);
+        if (Environment.GetEnvironmentVariable("PWD") is ['/', ..] pwd
+            && GoUnixStat.TryGet(".", out var dot, out _) && GoUnixStat.TryGet(pwd, out var d, out _) && dot == d)
+            return pwd;
+        return Directory.GetCurrentDirectory();
+    }
 }

@@ -12,6 +12,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
 import { decodePng } from '../lib/png.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { root, startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -115,7 +116,7 @@ try {
       console.log(`${file} damaged ${n}: ${res.status} ${d ? `${d.w}x${d.h} pixels=${hash(d.pixels)}` : buf.equals(bytes) ? 'the original' : buf.toString('utf8').slice(0, 200)}`);
     }
   }
-  await new Promise((r) => setTimeout(r, 3500)); // the log is written every 3 seconds
+  await logsStored(srv.url, su.authStore.token);
   const logs = await su.logs.getList(1, 500, { filter: 'level > 0', sort: '@rowid' });
   console.log(`warnings: ${logs.items.length}`);
   for (const l of logs.items) console.log(mask(`  ${l.level} ${l.message} ${JSON.stringify(Object.fromEntries(Object.entries(l.data ?? {}).sort()))}`));

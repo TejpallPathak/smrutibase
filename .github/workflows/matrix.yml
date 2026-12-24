@@ -84,6 +84,16 @@ jobs:
           node -p "process.version + ' ' + process.platform + '/' + process.arch"
           uname -a || true
 
+      # From the cache when it is there: its server refuses connections when many jobs download at once.
+      - name: PocketBase cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            tools/bin/pocketbase
+            tools/bin/pocketbase.exe
+            tools/bin/pocketbase.version
+          key: pocketbase-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/POCKETBASE_VERSION', 'tools/get-pocketbase.mjs') }}
+
       - name: PocketBase (pinned version, sha256-verified)
         run: node tools/get-pocketbase.mjs
 
@@ -327,6 +337,16 @@ jobs:
         working-directory: tests
         run: npm ci --no-audit --no-fund
 
+      # From the cache when it is there: its server refuses connections when many jobs download at once.
+      - name: PocketBase cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            tools/bin/pocketbase
+            tools/bin/pocketbase.exe
+            tools/bin/pocketbase.version
+          key: pocketbase-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/POCKETBASE_VERSION', 'tools/get-pocketbase.mjs') }}
+
       # The tests below run once every build above and this reference are ready, each even when an earlier test failed.
       - name: PocketBase linux-x64 (reference for the distro table)
         id: ready
@@ -528,6 +548,16 @@ jobs:
       - name: Test packages
         working-directory: tests
         run: npm ci --no-audit --no-fund
+
+      # From the cache when it is there: its server refuses connections when many jobs download at once.
+      - name: PocketBase cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            tools/bin/pocketbase
+            tools/bin/pocketbase.exe
+            tools/bin/pocketbase.version
+          key: pocketbase-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/POCKETBASE_VERSION', 'tools/get-pocketbase.mjs') }}
 
       # The tests below run once every build above and this reference are ready, each even when an earlier test failed.
       - name: PocketBase linux-arm64 (reference for the distro table)

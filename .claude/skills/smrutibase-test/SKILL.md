@@ -13,7 +13,7 @@ Every test starts its own throwaway servers on free `127.0.0.1` ports, with temp
 node tools/check.mjs --pr                    # before every push (D24): the guard, the build, then everything CI runs, in parallel
 node tools/check.mjs                         # build + the same tests one by one, stops at the first failure
 node tools/check.mjs --no-build              # tests only, on the existing build
-node tools/check.mjs --only=unit,compat      # chosen steps: pocketbase, admin-ui, quickjs, sqlite, publish, unit, jsvm, compat, routes, jshooks, migrations, skill, probes, sample, admin, frontends
+node tools/check.mjs --only=unit,compat      # chosen steps: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations, skill, probes, sample, admin, frontends
 node tests/probe/run.mjs --only=dbx,views    # chosen probes (--list shows them all)
 ```
 
@@ -24,6 +24,7 @@ To test another binary, set `SMRUTIBASE_EXE=<path>`. To test another PocketBase,
 | Step | Pass | Notes |
 |---|---|---|
 | unit | `failed: 0` | `tests/unit` (xUnit v3): PocketBase's own Go test tables on the ports, crypto against published vectors and the platform, hooks and cron, file types, the database layer, one version number, and that documents and skills name what exists. One class: `dotnet test --project tests/unit -c Release --filter-class "*PickerTests"` |
+| tools | `fail 0` | `node --test "tests/tools/*.test.mjs"`: the tools' own tests |
 | probes | `Probes: all 70 passed` | `tests/probe/run.mjs`: every probe on both servers, compared line by line. Both outputs of a failing one are in `artifacts/probes/` |
 | compat | `Identical: 487/487; known gaps: 0; same status code: 487/487` | No known gaps. Any difference is a bug, unless you add it to `knownGaps` in `tests/compat/compat.mjs` with its reason |
 | routes | `Identical: 186/186; same status code: 186/186` | `tests/hooks/hooks.mjs`: the same custom routes, middlewares, request hooks, `OnRecordEnrich`, bootstrap/terminate hooks, cron jobs and App/record API calls as a `pb_hooks` file on PocketBase and as a C# host (`tests/hooks/host`) on SmrutiBase. The terminate step runs only off Windows (SIGTERM); on Windows use `tests/probe/terminate-probe.mjs` |
@@ -41,6 +42,9 @@ If a feature adds compat steps, the expected counts change. Update them in `CLAU
 
 - The runner prints each differing line twice: what PocketBase printed, and below it what SmrutiBase printed.
 - Run the probe by hand to see the whole output: `node tests/probe/<name>-probe.mjs pb` and `... sb`.
+- Two servers can miss the same thing at the same time, and then the probe passes without testing it. Check that the output shows the case you meant to test.
+- Never wait with a fixed pause for something the server does later: it fails on a slow machine. After an email, `await smtp.sent()` (`tests/lib/smtp.mjs`; the server sets its "try again later" guard only once the send has ended). Before reading the request log, `await logsStored(url, token)`, and compare a list of its entries through `sortEntries` (both in `tests/lib/logs.mjs`).
+- To see whether a probe is steady, run it on a few CPUs only, as slow as a CI machine (Linux: `taskset -c 0-3 node tests/probe/run.mjs`; on Windows set the process's `ProcessorAffinity`).
 - PocketBase itself is random in places (Go's map order, goroutines that log). Sort or mask that in the probe, on both sides the same. Don't run the suite again and hope.
 - `known/<name>.txt` holds the exact lines of the known differences. `--accept` rewrites it: use it only for a difference somebody decided on, read its diff, and write the reason in `expected.mjs`. A known difference that is gone fails too, so the file never holds old lines.
 - A probe that passes on Windows has not passed on Linux: paths, error texts, folders without permissions, a server that answers before it has restarted. Pull request CI is the first place where it runs there. Read each line with Go's source for that system (`file_unix.go`, not `file_windows.go`) and correct the product; only then think of a known difference.

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from 'pocketbase';
 import { startOAuth2 } from '../lib/oauth2.mjs';
+import { logsStored, sortEntries } from '../lib/logs.mjs';
 import { label, root, startServer } from '../lib/servers.mjs';
 import { mailParts, mailToken, startSmtp } from '../lib/smtp.mjs';
 
@@ -578,7 +579,7 @@ async function scenario(kind) {
     });
 
     // ---- request logs of the steps above ----
-    await sleep(3500); // both servers write request logs in batches (every 3 s)
+    await logsStored(base, st);
     await step(r, 'request logs', async () => {
       const urls = ['/x/', '/hooked/', '/members/', '/api/batch', '/api/nothing', 'hooked_', '/api/settings', '/api/files', '/api/realtime'];
       const list = await su.logs.getList(1, 500, { filter: urls.map((u) => `data.url ~ '${u}'`).join(' || ') });
@@ -598,7 +599,7 @@ async function scenario(kind) {
     });
     await step(r, 'enrich hooks: the warnings logged for failed expands', async () => {
       const list = await su.logs.getList(1, 50, { filter: 'level = 4', sort: 'created' });
-      return list.items.map((l) => [l.message, l.data]);
+      return sortEntries(list.items.map((l) => [l.message, l.data]));
     });
     await step(r, 'app API: the logger\'s entries', async () => {
       const list = await su.logs.getList(1, 50, { filter: "message ~ 'hooks-logger'", sort: 'message' });

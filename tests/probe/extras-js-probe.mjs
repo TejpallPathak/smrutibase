@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { exePath, startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -480,7 +481,7 @@ try {
       }
       for (const name of Object.keys(cases)) {
         if (!wanted(name)) continue;
-        if (name === 'loggerRows') await new Promise((r) => setTimeout(r, 3500)); // the logs are written in batches
+        if (name === 'loggerRows') await logsStored(server.url, token);
         const res = await fetch(server.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify({ code: cases[name] }), signal: AbortSignal.timeout(15_000) });
         const text = await res.text();
         let body;

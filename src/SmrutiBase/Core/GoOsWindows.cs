@@ -169,6 +169,24 @@ internal static unsafe partial class GoWin
     /// <summary>Go's UTF16PtrFromString check: a NUL in the name is EINVAL.</summary>
     public static bool HasNul(string s) => s.Contains('\0');
 
+    [LibraryImport("kernel32.dll", EntryPoint = "GetCurrentDirectoryW", SetLastError = true)]
+    private static partial uint GetCurrentDirectory(uint size, char* buffer);
+
+    /// <summary>Go's syscall.Getwd: the current folder as the process was given it; null when the call fails.</summary>
+    public static string? CurrentDirectory()
+    {
+        var size = 300u;
+        while (true)
+        {
+            var buffer = new char[size];
+            uint n;
+            fixed (char* p = buffer) n = GetCurrentDirectory(size, p);
+            if (n == 0) return null;
+            if (n < size) return new string(buffer, 0, (int)n);
+            size = n; // the length it needs, with the final zero
+        }
+    }
+
     /// <summary>Go's syscall.FullPath: GetFullPathNameW of the name.</summary>
     public static string? FullPath(string name, out int error)
     {

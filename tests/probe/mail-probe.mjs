@@ -51,8 +51,11 @@ async function run(label, fn, { expectMail = 0, quiet = false } = {}) {
   if (expectMail) {
     const deadline = Date.now() + 10_000;
     while (smtp.messages.length < expectMail && Date.now() < deadline) await sleep(50);
-  } else await sleep(300);
-  await smtp.idle();
+    await smtp.sent();
+  } else {
+    await sleep(300);
+    await smtp.idle();
+  }
   console.log(`## ${label}: ${r.status} ${r.text.replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<token>').replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<datetime>').replace(/"otpId":"\w+"/g, '"otpId":"<id>"')}`);
   console.log(`  emails: ${smtp.messages.length}`);
   if (!quiet) for (const m of smtp.messages) console.log(show(m));

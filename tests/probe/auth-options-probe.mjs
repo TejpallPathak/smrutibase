@@ -37,6 +37,7 @@ const norm = (c) => (c && typeof c === 'object' ? { ...c, created: '*', updated:
 
 try {
   const su = (await api('POST', '/api/collections/_superusers/auth-with-password', { identity: srv.email, password: srv.password })).json.token;
+  const suTtl = ttl(su); // now: on a slow machine the end of the probe is several seconds away
   const S = (label, method, path, body, pick) => show(label, method, path, body, su, pick);
 
   // --- 1. The collection JSON and its defaults -------------------------------------------------------------------
@@ -227,7 +228,7 @@ try {
   const ft = (await api('POST', '/api/files/token', undefined, pt)).json.token;
   line('file token ttl', ttl(ft));
   line('file token claims', Object.keys(claims(ft)).sort());
-  line('superuser token ttl', ttl(su));
+  line('superuser token ttl', suTtl);
   const bobId = claims(pt).id;
   for (const d of [0, 50, -1, 3.5, '20', null]) {
     const r = await api('POST', `/api/collections/people/impersonate/${bobId}`, { duration: d }, su);

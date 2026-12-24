@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventSource } from 'eventsource';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 globalThis.EventSource = EventSource;
@@ -105,9 +106,10 @@ try {
     return `${res.status} ${show(await res.text()).replace(/"id":"[a-z0-9]{15}"/g, '"id":"<id>"').replace(/pbc_\d+/g, '<colid>').slice(0, 300)}`;
   };
   for (const v of ['{"title":x}', '{"title":"a"} x', '{"title":"a","title":"b"}', '[1]', '', ' ']) console.log(`form @jsonPayload ${JSON.stringify(v)}: ${await form('/api/collections/deep/records', [['@jsonPayload', v]])}`);
-  await new Promise((r) => setTimeout(r, 3500)); // the log is written every 3 seconds
+  await logsStored(srv.url, token);
   const logs = await su.logs.getList(1, 500, { filter: "data.status >= 400 && data.url !~ '/bind/'", sort: '@rowid', skipTotal: true });
-  for (const l of logs.items) console.log(`log ${l.level} ${l.message} ${l.data.status} ${show(JSON.stringify([l.data.error, l.data.details]))}`);
+  // sorted: PocketBase logs requests that follow each other closely in either order
+  for (const l of logs.items.map((l) => `log ${l.level} ${l.message} ${l.data.status} ${show(JSON.stringify([l.data.error, l.data.details]))}`).sort()) console.log(l);
 
   // ---------------------------------------------------------------- 3. deep values
   const arrays = (n) => '['.repeat(n) + '1' + ']'.repeat(n);

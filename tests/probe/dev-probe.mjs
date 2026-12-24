@@ -109,9 +109,11 @@ const scenario = async (dev) => {
       seen.push(`${i}:${r.status}${seen.some((s) => s.endsWith(`=${r.json.otpId}`)) ? ' again' : ''}=${r.json.otpId}`);
     }
     line(`${tag}, 12 OTP requests`, seen.map((s) => s.replace(/=.*/, '')).join(' '));
-    await sleep(3500);
+    await sleep(6000); // the log is stored every 3 s; asking for it earlier would print more statements
     const logs = await api(srv, 'GET', `/api/logs?perPage=200&sort=created&filter=${encodeURIComponent("data.type != 'request'")}`, undefined, su);
-    line(`${tag}, app logs kept`, logs.json.items.map((l) => `${l.level} ${l.message}`));
+    line(`${tag}, app logs kept`, logs.json.items.map((l) => `${l.level} ${l.message}`).sort());
+    // the log was written and read meanwhile, in auxiliary.db: only the main database's statements are printed
+    line(`${tag}, statements on the log printed`, (srv.stdout().match(/^\[\d+\.\d\dms\] .*_logs\b/gm) ?? []).length);
   } finally {
     await srv.stop();
     await smtp.stop();
@@ -153,9 +155,9 @@ if (only !== 'timeout') {
     // A missing collection: its 404 keeps the finder's error.
     const missing = await api(srv, 'GET', '/api/collections/nope/records', undefined, su);
     line('missing collection', `${missing.status} ${JSON.stringify(missing.json)}`);
-    await sleep(3500);
+    await sleep(6000); // the log is stored every 3 s; asking for it earlier would print more statements
     const logs = await api(srv, 'GET', `/api/logs?perPage=20&sort=created&filter=${encodeURIComponent("data.status >= 400")}`, undefined, su);
-    line('queryTimeout=1: the request log', logs.json.items.map((l) => `${l.level} ${String(l.data.error)} ${String(l.data.details).replace(/; failed query: [\s\S]*/, '; failed query: <sql>')}`));
+    line('queryTimeout=1: the request log', logs.json.items.map((l) => `${l.level} ${String(l.data.error)} ${String(l.data.details).replace(/; failed query: [\s\S]*/, '; failed query: <sql>')}`).sort()); // entries of the same millisecond come in either order
   } finally {
     await srv.stop();
   }

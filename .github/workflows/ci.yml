@@ -86,6 +86,16 @@ jobs:
         with:
           node-version: lts/*
 
+      # From the cache when it is there: its server refuses connections when many jobs download at once.
+      - name: PocketBase cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            tools/bin/pocketbase
+            tools/bin/pocketbase.exe
+            tools/bin/pocketbase.version
+          key: pocketbase-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/POCKETBASE_VERSION', 'tools/get-pocketbase.mjs') }}
+
       - name: PocketBase (pinned version, sha256-verified)
         run: node tools/get-pocketbase.mjs
 
@@ -139,11 +149,12 @@ jobs:
               node tests/compat/compat.mjs || failed=1
               node tests/hooks/hooks.mjs || failed=1
               node tests/migrations/migrations.mjs || failed=1
-          - name: JavaScript hooks and the user skill
+          - name: JavaScript hooks, the user skill and the tools
             run: |
               node tests/jshooks/jshooks.mjs || failed=1
               node tests/jsvm/jsvm.mjs || failed=1
               node tests/skill/skill.mjs || failed=1
+              node --test "tests/tools/*.test.mjs" || failed=1
           - name: Sample server from the package
             run: |
               node tools/get-sqlite.mjs

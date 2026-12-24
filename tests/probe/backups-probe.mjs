@@ -2,6 +2,7 @@
 // Prints one line per case so `pb` and `sb` outputs can be diffed.
 // Usage: node tests/probe/backups-probe.mjs [pb|sb]
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -89,7 +90,7 @@ try {
   await show('after restore: old token still works', async () => (await su.backups.getFullList()).map((b) => b.key));
   await show('after restore: users created after the backup', afterBackup);
   console.log(`process exited: ${srv.proc.exitCode}`);
-  await sleep(4000); // the logs are stored within 3 s
+  await logsStored(srv.url, su.authStore.token);
   await show('error logs after restore', async () => (await su.logs.getList(1, 5, { filter: 'level > 0 && data.type != "request"', sort: '-created' })).items.map((i) => i.message + ' ' + JSON.stringify(i.data)));
   console.log(`server output after restore: ${JSON.stringify(srv.log().split(/\r?\n/).filter((l) => /restor|restart|error/i.test(l)).slice(-6))}`);
 } finally {

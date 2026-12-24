@@ -1,7 +1,7 @@
 // Starts PocketBase ("pb") or SmrutiBase ("sb") on a throwaway data folder and a free 127.0.0.1 port.
 // The superuser is created before `serve` with a random password that is never printed.
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -23,15 +23,21 @@ export function exePath(kind) {
 
 export const label = (kind) => (kind === 'pb' ? 'PocketBase' : '.NET (SmrutiBase)');
 
-export function freePort() {
-  return new Promise((ok, fail) => {
-    const srv = createServer();
-    srv.once('error', fail);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => ok(port));
+/**
+ * A port nobody listens on, for a server that is started right after. It is outside the ranges systems take ports for
+ * outgoing connections from (32768 and up on Linux, 49152 and up on macOS and Windows): the many connections of the
+ * tests that run beside this one could take such a port before the server does.
+ */
+export async function freePort() {
+  for (;;) {
+    const port = randomInt(20_000, 32_000);
+    const free = await new Promise((done) => {
+      const srv = createServer();
+      srv.once('error', () => done(false)); // taken, or reserved by Windows
+      srv.listen(port, '127.0.0.1', () => srv.close(() => done(true)));
     });
-  });
+    if (free) return port;
+  }
 }
 
 /** @returns {Promise<{kind,url,port,dataDir,email,password,proc,log:()=>string,stdout:()=>string,stderr:()=>string,stop:()=>Promise<void>}>} */

@@ -5,6 +5,7 @@
 // Usage: node tests/probe/expand-probe.mjs [pb|sb]
 // Expected differences: none known. The paths that fail in one request are logged in Go's map order, which is random,
 // so the probe sorts the lines of each logged error.
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -170,8 +171,7 @@ try {
     line(`realtime ${x.token ? 'superuser' : 'guest'} ${x.ev.startsWith('ex_a') ? 'expand="b.c,bs,nope"' : 'expand="hb,vb,ex_hback_via_h"'}`, tree(x.data.record));
   for (const ac of conns) ac.abort();
 
-  // PocketBase writes its logs in batches; wait for them before reading.
-  await new Promise((r) => setTimeout(r, 4000));
+  await logsStored(srv.url, su);
   const logs = await api('GET', '/api/logs?perPage=200&sort=created&filter=' + encodeURIComponent('level != 0'), undefined, su);
   line('warning logs', logs.json.items.length);
   // Go joins the failed paths of one request in map order (random), so the lines of one error are sorted here.

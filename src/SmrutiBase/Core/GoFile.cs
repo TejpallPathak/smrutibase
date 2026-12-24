@@ -536,7 +536,9 @@ internal sealed class GoFile : Stream
     (List<string> Names, List<GoFileStat> Infos) ReadDirUnix(int n, bool namesOnly)
     {
         CheckOpen("readdir");
-        if (_dirPath is null) throw Error("readdirent", GoErrno.Of(20));
+        // the call that fails first: opening the folder's list on macOS, reading it on Linux
+        var op = OperatingSystem.IsMacOS() ? "fdopendir" : "readdirent";
+        if (_dirPath is null) throw Error(op, GoErrno.Of(20));
         if (_unixNames is null)
         {
             try
@@ -545,7 +547,7 @@ internal sealed class GoFile : Stream
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                throw Error("readdirent", GoOs.UnixErrno(e, Name));
+                throw Error(op, GoOs.UnixErrno(e, Name));
             }
             _unixNext = 0;
         }

@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { EventSource } from 'eventsource';
 import PocketBase from 'pocketbase';
 import { decodePng } from '../lib/png.mjs';
+import { logsStored, sortEntries } from '../lib/logs.mjs';
 import { makePng, pngSize, root, setupSchema, startServer, label } from '../lib/servers.mjs';
 import { startOAuth2 } from '../lib/oauth2.mjs';
 import { startS3 } from '../lib/s3.mjs';
@@ -243,7 +244,7 @@ async function scenario(kind) {
     await step(r, 'deleted note is gone', () => a.collection('notes').getOne(note1.id));
 
     // Admin features: logs and backups
-    await sleep(3500); // both servers write request logs in batches (every 3 s)
+    await logsStored(base, su.authStore.token);
     await step(r, 'logs list', async () => {
       const l = await su.logs.getList(1, 5);
       return { status: 200, body: { hasItems: l.totalItems > 20, item: l.items[0] ? { ...l.items[0], data: Object.keys(l.items[0].data).sort() } : null } };
@@ -414,7 +415,7 @@ async function scenario(kind) {
       await fetch(base + '/api/health?compat=proxy', { headers: { 'X-Forwarded-For': '198.51.100.1, 203.0.113.9', Authorization: a.authStore.token } });
       await su.settings.update({ logs: { logIP: false, logAuthId: false } });
       await fetch(base + '/api/health?compat=noip');
-      await sleep(3500);
+      await logsStored(base, su.authStore.token);
       const l = await su.logs.getList(1, 10, { filter: "data.url ~ 'compat='", sort: 'data.url' });
       return l.items.map((i) => ({ url: i.data.url, keys: Object.keys(i.data).sort(), ip: i.data.userIP ?? null, authId: i.data.authId === aId }));
     });
@@ -441,8 +442,8 @@ async function scenario(kind) {
       out.refused = await guest.health.check().catch((e) => e.response);
       out.superuser = await statuses(3, () => su.health.check());
       out.jobsAfter = await limiterJobs();
-      await sleep(3500);
-      out.logs = (await su.logs.getList(1, 5, { filter: 'data.status = 429', sort: 'created' })).items.map((l) => ({ url: l.data.url, details: l.data.details }));
+      await logsStored(base, su.authStore.token);
+      out.logs = sortEntries((await su.logs.getList(1, 5, { filter: 'data.status = 429', sort: 'created' })).items.map((l) => ({ url: l.data.url, details: l.data.details })));
       return out;
     });
     await step(r, 'rate limits: a settings save resets them', async () => {
@@ -1343,7 +1344,7 @@ async function scenario(kind) {
       const mailTo = (to) => smtp.waitFor((m) => m.to.includes(to));
       // verification and password reset emails go out in the background; the 2-minute resend guard is set once the
       // SMTP session ends, so wait for that too
-      const settled = async () => { await smtp.idle(); await sleep(200); };
+      const settled = () => smtp.sent();
       const noMail = async (fn) => { smtp.clear(); const ok = await fn(); await sleep(300); await smtp.idle(); return { ok, emails: smtp.messages.length }; };
       await step(r, 'email: enable SMTP', async () => {
         const s = await su.settings.update({

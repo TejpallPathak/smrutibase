@@ -9,6 +9,7 @@
 // rolls it back; PocketBase keeps it on a pooled connection, which goes on reading the old data.
 import { createHash } from 'node:crypto';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const srv = await startServer(process.argv[2] ?? 'pb');
@@ -169,7 +170,7 @@ try {
   const until = async (test) => { for (let i = 0; i < 40; i++) { if (await test()) return true; await new Promise((r) => setTimeout(r, 250)); } return false; };
   const total = async () => (await pb.logs.getList(1, 1)).totalItems;
   out('logs before', String(await until(async () => (await total()) > 0)));
-  await new Promise((r) => setTimeout(r, 3500));
+  await logsStored(srv.url, token);
   out('truncate', await call('DELETE', '/api/logs'));
   out('logs after', String(await total()));
   out('truncate again', await call('DELETE', '/api/logs'));

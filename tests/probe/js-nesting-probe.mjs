@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -122,11 +123,12 @@ try {
   // The request log of the e.json calls that failed: the error, with a long JSON pointer shortened.
   const su = new PocketBase(server.url);
   await su.collection('_superusers').authWithPassword(server.email, server.password);
-  await new Promise((r) => setTimeout(r, 3500)); // the request log is written in batches
+  await logsStored(server.url, su.authStore.token);
   const logs = (await su.logs.getList(1, 200, { filter: "data.url = '/nest' && level > 0", sort: 'created' })).items;
   console.log(`request log: ${logs.length} entries with an error`);
   const short = (s) => String(s ?? '').replace(/(\/a){3,}/g, (m) => `/a x${m.length / 2}`).replace(/(\/self){3,}/g, (m) => `/self x${m.length / 5}`);
-  for (const l of logs) console.log(`  ${l.level} ${l.data.status} error ${JSON.stringify(short(l.data.error))} details ${JSON.stringify(short(l.data.details))}`);
+  // sorted: PocketBase logs requests that follow each other closely in either order
+  for (const l of logs.map((l) => `  ${l.level} ${l.data.status} error ${JSON.stringify(short(l.data.error))} details ${JSON.stringify(short(l.data.details))}`).sort()) console.log(l);
 } finally {
   await server.stop();
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

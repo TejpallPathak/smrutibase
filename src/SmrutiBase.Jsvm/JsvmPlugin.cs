@@ -92,7 +92,7 @@ public sealed partial class JsvmPlugin
     {
         try
         {
-            return GoFilepath.Join(Directory.GetCurrentDirectory(), "pb.js");
+            return GoFilepath.Join(GoOs.Getwd(), "pb.js");
         }
         catch (Exception ex)
         {

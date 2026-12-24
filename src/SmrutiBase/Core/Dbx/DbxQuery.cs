@@ -12,14 +12,12 @@ internal enum DbxRoute { Dual, Concurrent, Nonconcurrent }
 /// queries on the concurrent readers, everything else on the writer), and the concurrent and nonconcurrent builders.
 /// Inside a transaction every query joins it, as PocketBase's transaction builder does.
 /// </summary>
-internal sealed class DbxDb(Db db, DbxRoute route, bool data, GoContext? context = null)
+internal sealed class DbxDb(Db db, DbxRoute route, GoContext? context = null)
 {
     /// <summary>The context of an app made by withContext, which its queries end with; null: the app's own.</summary>
     public GoContext? Context { get; } = context;
     public Db Db { get; } = db;
     public DbxRoute Route { get; } = route;
-    /// <summary>The data database (dev mode prints its statements, as PocketBase does for it only).</summary>
-    public bool IsData { get; } = data;
 
     /// <summary>dbx's NewQuery, routed by the text's first word on the dual builder.</summary>
     public DbxQuery NewQuery(string sql) => new(this, Route switch
@@ -316,7 +314,7 @@ internal sealed partial class DbxQuery
         finally
         {
             Logs?.Write(this, kind, Stopwatch.GetElapsedTime(started), LogSql(), done, failed);
-            if (Owner.IsData && Db.PrintSql)
+            if (Owner.Db.PrintSql)
             {
                 // PocketBase's QueryLogFunc and ExecLogFunc in dev mode: float64(t.Milliseconds()) with "%.2f".
                 var ms = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
