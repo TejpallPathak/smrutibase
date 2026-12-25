@@ -123,7 +123,7 @@ A failed call throws a `ClientResponseError` with `status` and `response.data`, 
 
 ## 5. Check it
 
-Before you say it works, try the rules as the wrong person: with no sign-in, and as a second user who asks for the first one's records. Raw requests show it best, because a frontend hides what it doesn't ask for.
+Before you say it works, try the rules as the wrong person: with no sign-in, and as a second user who asks for the first one's records. Raw requests show it best, because a frontend hides what it doesn't ask for. The admin UI's "Collections overview" has a "Rules" tab that shows one rule across all collections: anything in red is open to everybody.
 
 ## Keep it safe
 

@@ -24,7 +24,7 @@ To test another binary, set `SMRUTIBASE_EXE=<path>`. To test another PocketBase,
 | Step | Pass | Notes |
 |---|---|---|
 | unit | `failed: 0` | `tests/unit` (xUnit v3): PocketBase's own Go test tables on the ports, crypto against published vectors and the platform, hooks and cron, file types, the database layer, one version number, and that documents and skills name what exists. One class: `dotnet test --project tests/unit -c Release --filter-class "*PickerTests"` |
-| tools | `fail 0` | `node --test "tests/tools/*.test.mjs"`: the tools' own tests |
+| tools | `fail 0` | `node --test "tests/tools/*.test.mjs"`: the tools' own tests, and the admin UI's functions that need no browser |
 | probes | `Probes: all 79 passed` | `tests/probe/run.mjs`: every probe on both servers, compared line by line. Both outputs of a failing one are in `artifacts/probes/` |
 | compat | `Identical: 487/487; known gaps: 0; same status code: 487/487` | No known gaps. Any difference is a bug, unless you add it to `knownGaps` in `tests/compat/compat.mjs` with its reason |
 | routes | `Identical: 186/186; same status code: 186/186` | `tests/hooks/hooks.mjs`: the same custom routes, middlewares, request hooks, `OnRecordEnrich`, bootstrap/terminate hooks, cron jobs and App/record API calls as a `pb_hooks` file on PocketBase and as a C# host (`tests/hooks/host`) on SmrutiBase. The terminate step runs only off Windows (SIGTERM); on Windows use `tests/probe/terminate-probe.mjs` |

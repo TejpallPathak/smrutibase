@@ -62,7 +62,7 @@ This holds for the maintainer, for agents, and for every contributor.
 | The admin UI | A walk-through step in `tests/admin/admin.mjs` |
 | The package, or how a program is built | `tests/sample/` |
 | A command, a flag, or anything the skill for app builders tells its reader | `skills/smrutibase/` itself, whose examples `tests/skill/skill.mjs` runs |
-| A script in `tools/` | `tests/tools/` |
+| A script in `tools/`, or a function of the admin UI that needs no browser | `tests/tools/` |
 | A number or a script that documents and skills name | `tests/unit/Repository/` checks that they agree |
 | How it runs on another system or CPU | `matrix.yml` |
 
@@ -121,11 +121,12 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the embedded admin UI works, and how its load cost compares with PocketBase's.
 - **What it does:**
   1. **Load cost:** cold loads in new browser contexts, interleaved between the two servers, median of N runs. It measures time to the sign-in form, bytes transferred, and time from sign-in to the collections list.
-  2. **Walk-through:** 40 steps, each checked against the REST API:
+  2. **Walk-through:** 41 steps, each checked against the REST API:
      - sign in
      - open a collection
      - filter
      - the API preview (B46): it shows the collection's own rule and fields, the arrow keys change the language, the example is copied as shown, "Batch" is marked as off, Escape gives the focus back, and no topic is wider than a phone's screen
+     - the collections overview (B47): a table for each collection and a line for each relation, `notes` left of `users`, the focus brings out a collection's relations, and seven rules read as the API has them
      - create a record
      - delete a record
      - logs

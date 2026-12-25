@@ -40,6 +40,7 @@ import { errorText, Pb } from './pb';
         </nav>
         <nav aria-label="System">
           <div class="nav-head"><span>System</span></div>
+          <a routerLink="/overview" routerLinkActive="active">Collections overview</a>
           <a routerLink="/import-export" routerLinkActive="active">Import/export</a>
           <a routerLink="/logs" routerLinkActive="active">Logs</a>
           <a routerLink="/backups" routerLinkActive="active">Backups</a>

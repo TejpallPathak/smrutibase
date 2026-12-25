@@ -42,7 +42,7 @@ function storedLanguage(): Language {
 
           <div class="example">
             <div class="bar">
-              <fieldset>
+              <fieldset class="choices">
                 <legend class="sr-only">Language of the examples</legend>
                 @for (l of languages; track l.id) {
                   <label><input type="radio" name="api-language" [value]="l.id" [checked]="l.id === language()" (change)="choose(l.id)" />{{ l.title }}</label>
@@ -129,12 +129,6 @@ function storedLanguage(): Language {
     .example, section { min-width: 0; }
     section { display: grid; gap: .6rem; grid-template-columns: minmax(0, 1fr); border-top: 1px solid var(--line); padding-top: .9rem; margin-top: .4rem; }
     .example .bar { margin: 0 0 .4rem; }
-    fieldset { border: 0; margin: 0; padding: 0; display: flex; gap: .25rem; }
-    fieldset label { display: block; position: relative; padding: .25rem .6rem; border-radius: .4rem; cursor: pointer; }
-    fieldset label:hover { background: var(--hover); }
-    fieldset label:has(:checked) { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .35rem; text-decoration-thickness: 2px; }
-    fieldset label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-    fieldset input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
     .copy { display: flex; align-items: center; gap: .6rem; font-size: .85rem; }
     pre { margin: 0; padding: .8rem 1rem; background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; overflow: auto; font: .82rem/1.55 var(--mono); tab-size: 2; }
     pre:focus-visible, .table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

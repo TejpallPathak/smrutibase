@@ -62,6 +62,13 @@ dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { background: rgb(0 0 0 / .4); overflow: hidden; overscroll-behavior: contain; }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; margin: .5rem 0; }
 .actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+/* One of a few choices in a row: radio buttons that look like tabs, with the browser's own arrow keys. */
+.choices { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem; }
+.choices label { display: block; position: relative; padding: .25rem .6rem; border-radius: .4rem; cursor: pointer; }
+.choices label:hover { background: var(--hover); }
+.choices label:has(:checked) { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .35rem; text-decoration-thickness: 2px; }
+.choices label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.choices input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 
 /* The OAuth2 redirect pages (/api/oauth2-redirect) keep PocketBase's markup and link this stylesheet. */
 .wrapper { max-width: 34rem; margin: 0 auto; }

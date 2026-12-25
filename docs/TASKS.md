@@ -10,7 +10,7 @@ What is built, what is open, and the technical decisions behind the code. Commen
 
 | # | Task | Notes |
 |---|---|---|
-| E1 | Admin UI: what PocketBase's still has and ours lacks | The relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions. The API preview is done (B46) |
+| E1 | Admin UI: what PocketBase's still has and ours lacks | A rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions. The API preview (B46) and the relations diagram (B47) are done |
 | E2 | Automatic HTTPS (`serve domain.com`) and the `update` command | Today TLS ends at a reverse proxy. Built-in HTTPS on Linux would load OpenSSL, which the server avoids on purpose, so it needs a design first |
 | E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
 | T6 | Tests for what `tools/coverage.mjs` lists first | 87.6% of the lines were reached on 2026-12-25 (Windows x64), after 83.8% the day it was first measured. Done so far: B42 to B45, six new probes and 1,564 of the HTML parser's own test documents. Next: `os.Root` and `$os.cmd`'s rare members, the SMTP client's rare answers, legacy bash completion. Code for Linux and macOS counts as not reached on Windows |
@@ -98,6 +98,7 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | B36 | The SQL console, emptying the log, the OAuth2 provider list, a view query's dry run | `Api/SqlApi.cs`, `superuser-tools-probe.mjs` |
 | B37 | Admin UI: every field option, indexes, a record picker, bulk delete, account actions, the SQL console page | `src/admin-ui/src/app/` |
 | B46 | Admin UI: the API preview | For each collection: how an app lists, views, creates, updates, deletes, watches and batches its records, gets its files and signs its users in, with examples in JavaScript, Dart and curl, the collection's own fields and rules, and sample answers (2026-12-26). `api-preview-probe.mjs` runs every JavaScript and curl example on both servers and compares each sample answer with the real one; the Dart examples are written by the same rules but not run |
+| B47 | Admin UI: the collections overview | A diagram of the collections with a line for each relation, and one rule at a time across all collections (2026-12-26). Tables stand left of the ones they point to, so arrows run to the right; PocketBase puts them into five columns by name. It scrolls with touch, wheel and keyboard, and each relation is also written in its field's row (`src/admin-ui/src/app/overview.ts`, `relations-layout.ts`) |
 
 ### The steps of B9
 

@@ -192,6 +192,68 @@ try {
     }
     return `${names.length} fields in "Create", copied as shown`;
   });
+  await step('collections overview: the diagram has every relation, the rules are the API\'s', async () => {
+    const all = (await (await s.api('/api/collections?perPage=500')).json()).items;
+    const box = page.locator('.canvas'), tables = box.locator('section'), lines = box.locator('svg:not(.front) > path');
+    // what the diagram must show: a table for each collection, and a line for each relation between two of them
+    const drawn = async (collections) => {
+      const ids = new Set(collections.map((c) => c.id));
+      const relations = collections.flatMap((c) => c.fields.filter((f) => f.type === 'relation' && ids.has(f.collectionId))).length;
+      await page.waitForFunction((n) => document.querySelectorAll('.canvas section').length === n, collections.length, { timeout: 5000 });
+      const names = (await tables.locator('h2 a').allInnerTexts()).sort().join(), expected = collections.map((c) => c.name).sort().join();
+      if (names !== expected) throw new Error(`the diagram shows ${names}, the API has ${expected}`);
+      if (!relations || await lines.count() !== relations) throw new Error(`${await lines.count()} lines for ${relations} relations`);
+      return relations;
+    };
+    await page.click('nav[aria-label=System] a:has-text("Collections overview")');
+    const relations = await drawn(all.filter((c) => !c.system));
+    const table = (name) => tables.filter({ has: page.locator('h2 a', { hasText: name }) });
+    // an arrow runs to the right: notes.owner points to users
+    const [notes, users] = [await table('notes').boundingBox(), await table('users').boundingBox()];
+    if (!(notes.x + notes.width < users.x)) throw new Error('"notes" is not left of "users"');
+    if (!/→ users/.test(await table('notes').locator('li', { hasText: 'owner' }).innerText())) throw new Error('"owner" does not say that it points to "users"');
+    // the focus on a collection brings out its relations, and its neighbours
+    await table('notes').locator('h2 a').focus();
+    await box.locator('svg.front > path').first().waitFor({ state: 'attached', timeout: 5000 });
+    if (!(await table('users').getAttribute('class') ?? '').includes('near')) throw new Error('"users" is not brought out with "notes"');
+    const size = () => page.locator('output').innerText();
+    const before = await size();
+    await page.click('button[aria-label=Smaller]');
+    await page.waitForFunction((old) => document.querySelector('output').innerText !== old, before, { timeout: 5000 });
+    await page.locator('label', { hasText: 'Every field' }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.canvas li')].every((li) => /^id\b|→/.test(li.innerText)), null, { timeout: 5000 });
+    await page.locator('label', { hasText: 'System collections' }).click();
+    await drawn(all);
+    // the rules, one at a time across all collections
+    await page.locator('nav[aria-label=Overview] a', { hasText: 'Rules' }).click();
+    for (const [title, key] of [['List', 'listRule'], ['View', 'viewRule'], ['Create', 'createRule'], ['Update', 'updateRule'], ['Delete', 'deleteRule'], ['Sign in', 'authRule'], ['Manage accounts', 'manageRule']]) {
+      await page.locator('.choices label', { hasText: title }).first().click();
+      await page.locator('thead th', { hasText: title }).waitFor({ timeout: 5000 });
+      const has = all.filter((c) => (key in c) && (c.type !== 'view' || key === 'listRule' || key === 'viewRule'));
+      const rows = await page.locator('tbody tr').evaluateAll((trs) => trs.map((tr) => [tr.querySelector('th a').textContent, tr.querySelector('code')?.textContent ?? tr.querySelector('td').innerText]));
+      const words = { null: key === 'authRule' ? 'Nobody' : 'Superusers only', '': key === 'authRule' ? 'Every account' : key === 'manageRule' ? 'Everybody who may update the record' : 'Everybody, without signing in' };
+      const wrong = has.filter((c) => rows.find(([name]) => name === c.name)?.[1] !== (c[key] || words[c[key]]));
+      if (rows.length !== has.length || wrong.length) throw new Error(`${title}: ${rows.length} rows for ${has.length} collections, wrong: ${wrong.map((c) => c.name).join()}`);
+    }
+    // on a phone, both parts fit the screen's width
+    const screen = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 800 });
+    try {
+      for (const part of ['Rules', 'Relations']) {
+        await page.locator('nav[aria-label=Overview] a', { hasText: part }).click();
+        await page.locator('nav[aria-label=Overview] a[aria-current=page]', { hasText: part }).waitFor({ timeout: 5000 });
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+        if (wide > 390) throw new Error(`"${part}" is ${wide} px wide on a screen of 390`);
+      }
+    } finally {
+      await page.setViewportSize(screen);
+    }
+    // a table's name opens the collection
+    await table('notes').locator('h2 a').click();
+    await page.locator('h1', { hasText: 'notes' }).waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => document.querySelectorAll('tbody tr').length >= 3);
+    return `${all.length} collections, ${relations} relations without the system's`;
+  });
   await step('create a record in the dialog', async () => {
     await page.fill('input[name=filter]', '');
     await page.press('input[name=filter]', 'Enter');
