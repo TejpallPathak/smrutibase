@@ -416,6 +416,7 @@ internal static partial class RecordsApi
         rec.RawSet("id", requestedId.Length > 0 ? requestedId
             : idField.AutogeneratePattern.Length > 0 ? GoRegexp.GoRandom.TryStringByRegex(idField.AutogeneratePattern) : "");
 
+        if (given is null) await CheckUploadsAsync(e, c);
         Apply(rec, payload, superuser);
 
         // PocketBase checks the create rule against the unvalidated record first, then the manage rule, then the
@@ -467,6 +468,17 @@ internal static partial class RecordsApi
         catch (BodyLoadException ex) { throw new ApiException(400, ApiException.Generic) { Details = ex.Message }; }
     }
 
+    // An empty body binds nothing, whatever its type, but PocketBase's extractUploadedFiles still reads a multipart one
+    // when the collection has a file field, and fails.
+    private static async Task CheckUploadsAsync(RequestEvent e, Collection c)
+    {
+        var ctx = e.HttpContext;
+        if (ctx.Request.ContentType?.StartsWith("multipart/form-data", StringComparison.Ordinal) != true || GoRequestForm.Of(ctx).Multipart is not null) return;
+        if (!c.Fields.Any(f => f.Type == "file")) return;
+        if (await GoRequestForm.Of(ctx).ParseMultipartFormAsync() is { } error)
+            throw new ApiException(400, "Failed to read the submitted data.") { Details = error.Message };
+    }
+
     /// <summary>PATCH /records/{id}. <paramref name="given"/> is the body when the batch API calls it.</summary>
     internal static async Task Update(RequestEvent e, AppState s, string name, string id, Payload? given, bool writeAfterTx = true)
     {
@@ -483,6 +495,7 @@ internal static partial class RecordsApi
         var existing = s.Records.Query(c, plain, 1, 0).FirstOrDefault() ?? throw ApiException.NotFound();
         var rec = existing.Clone();
 
+        if (given is null) await CheckUploadsAsync(e, c);
         Apply(rec, payload, superuser);
         var manage = superuser;
         if (!superuser && (c.UpdateRule!.Length > 0 || c.IsAuth))
@@ -1053,9 +1066,10 @@ internal static partial class RecordsApi
             if (ae.AuthMethod.Length > 0 && c.Auth.AuthAlertEnabled)
             {
                 try { await AuthRecords.AuthAlertAsync(ctx, s, r); }
-                catch (Exception ex) when (ex is MailException or ApiException or Microsoft.Data.Sqlite.SqliteException)
+                // whatever failed (the email, a hook, another sign-in that stored the same device first), the user is signed in
+                catch (Exception ex) when (ex is not (GoPanicException or OperationCanceledException))
                 {
-                    s.Logs.AddApp(4, "[recordAuthResponse] Failed to send login alert", ("error", ex.Message));
+                    s.App.Logger().Warn("[recordAuthResponse] Failed to send login alert", "error", ex);
                 }
             }
             var answerToken = ae.Token;

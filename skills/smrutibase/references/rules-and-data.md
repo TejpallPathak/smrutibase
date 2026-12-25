@@ -23,6 +23,8 @@
 | `onCreate`, `onUpdate` | `autodate` | When the date is set. A new collection has no `created` or `updated` unless you add them |
 | `hidden` | all | Never sent to anyone but superusers |
 
+Send a `date` as text (`new Date().toISOString()`). Over the API a number is not read as a date, and in a hook it counts seconds, not the milliseconds of `Date.now()`.
+
 ## Rules
 
 Each collection has `listRule`, `viewRule`, `createRule`, `updateRule` and `deleteRule`. Superusers pass all of them.

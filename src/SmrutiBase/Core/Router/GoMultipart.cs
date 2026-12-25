@@ -1,16 +1,22 @@
 using System.Text;
+using Microsoft.AspNetCore.WebUtilities;
 using SmrutiBase.GoHttp;
 
 namespace SmrutiBase;
 
 /// <summary>
-/// Go's mime/multipart Reader, which <c>e.request.multipartReader()</c> gives a script: a multipart body read part by
-/// part from the network, without keeping it (the server's own forms go through <see cref="GoRequestForm"/>).
+/// Go's mime/multipart Reader: a multipart body read part by part from the network, without keeping it. The server's forms
+/// (<see cref="GoRequestForm"/>) and a backup's upload are read with it, and <c>e.request.multipartReader()</c> gives it to a
+/// script.
 /// </summary>
 internal sealed class GoMultipartReader
 {
     private const int PeekBufferSize = 4096;
-    private const long MaxFormMemory = 10 << 20;
+    private const long MaxFormMemory = 10 << 20, MaxHeaderMemory = 10 << 20;
+    private const int MaxHeaders = 10_000, MaxParts = 1000;
+    private const string TooLarge = "multipart: message too large";
+    // what a file may take in memory; a larger one goes to a temporary file
+    private const int FileInMemory = 64 << 10;
 
     private readonly GoBufReader _reader;
     private readonly byte[] _dashBoundary, _dashBoundaryDash;
@@ -33,20 +39,31 @@ internal sealed class GoMultipartReader
     /// Reader.NextPart and NextRawPart: the next part, or io.EOF after the last one. What is left of the part before is
     /// skipped. <paramref name="raw"/>: a quoted-printable part is given as it was sent.
     /// </summary>
-    public async Task<GoMultipartPart> NextPartAsync(bool raw, CancellationToken ct)
+    public Task<GoMultipartPart> NextPartAsync(bool raw, CancellationToken ct) => NextPartAsync(raw, MaxHeaderMemory, MaxHeaders, ct);
+
+    private async Task<GoMultipartPart> NextPartAsync(bool raw, long maxHeaderMemory, long maxHeaders, CancellationToken ct)
     {
         if (_current is not null) await _current.SkipAsync(ct);
         if (_dashBoundary.Length == 2) throw new GoNetError("multipart: boundary is empty");
         var expectNewPart = false;
         while (true)
         {
-            var (line, eof) = await _reader.TakeLineAsync(ct);
+            byte[] line;
+            bool eof;
+            try
+            {
+                (line, eof) = await _reader.TakeLineAsync(ct);
+            }
+            catch (GoNetError e)
+            {
+                throw new GoNetError("multipart: NextPart: " + e.GoText, e.InnerException ?? e);
+            }
             if (eof && IsFinalBoundary(line)) throw new GoEofError();
             if (eof) throw new GoNetError("multipart: NextPart: EOF");
             if (IsBoundaryLine(line))
             {
                 _partsRead++;
-                return _current = await GoMultipartPart.ReadAsync(this, raw, ct);
+                return _current = await GoMultipartPart.ReadAsync(this, raw, maxHeaderMemory, maxHeaders, ct);
             }
             if (IsFinalBoundary(line)) throw new GoEofError();
             if (expectNewPart) throw new GoNetError("multipart: expecting a new Part; got line " + GoStr.Quote(GoStr.FromBytes(line)));
@@ -134,44 +151,79 @@ internal sealed class GoMultipartReader
         return -1;
     }
 
-    /// <summary>Reader.ReadForm: every part, the values and the files under their names; the values may take 10 MB more than <paramref name="maxMemory"/>.</summary>
-    public async Task<GoMultipartForm> ReadFormAsync(long maxMemory, CancellationToken ct)
+    /// <summary>
+    /// Reader.ReadForm: every part that has a name, the values and the files. The files may take <paramref name="maxMemory"/>
+    /// bytes, everything else 10 MB more, and there may be 1,000 parts. With <paramref name="onDispose"/>, a file that is large
+    /// goes to a temporary file, which lives until the stream it gets is disposed.
+    /// </summary>
+    public async Task<GoMultipartForm> ReadFormAsync(long maxMemory, CancellationToken ct, Action<IDisposable>? onDispose = null)
     {
+        const int mapEntryOverhead = 200, fileHeaderSize = 100;
         var form = new GoMultipartForm();
+        maxMemory = Math.Max(maxMemory, 0);
+        var files = Math.Min(maxMemory, long.MaxValue - 1);
         var left = maxMemory > long.MaxValue - MaxFormMemory ? long.MaxValue : maxMemory + MaxFormMemory;
-        while (true)
+        long headers = MaxHeaders;
+        for (var parts = MaxParts; ; parts--)
         {
             GoMultipartPart part;
             try
             {
-                part = await NextPartAsync(raw: false, ct);
+                part = await NextPartAsync(raw: false, left, headers, ct);
             }
             catch (GoEofError)
             {
                 return form;
             }
+            if (parts <= 0) throw new GoNetError(TooLarge);
             var name = part.FormName();
             if (name.Length == 0) continue;
-            var content = new MemoryStream();
-            var buffer = new byte[PeekBufferSize];
             var file = part.FileName();
-            for (int n; (n = await part.ReadAsync(buffer, ct)) > 0;)
-            {
-                content.Write(buffer, 0, n);
-                if (file.Length == 0 && (left -= n) < 0) throw new GoNetError("multipart: message too large");
-            }
-            var key = GoStr.ToText(name);
+            left -= Encoding.UTF8.GetByteCount(name) + mapEntryOverhead;
+            if (left < 0) throw new GoNetError(TooLarge);
             if (file.Length == 0)
             {
-                if (!form.Value.TryGetValue(key, out var values)) form.Value[key] = values = [];
-                values.Add(GoStr.ToText(GoStr.FromBytes(content.GetBuffer().AsSpan(0, (int)content.Length))));
+                var value = new MemoryStream();
+                var buffer = new byte[PeekBufferSize];
+                for (int n; (n = await part.ReadAsync(buffer, ct)) > 0;)
+                {
+                    if ((left -= n) < 0) throw new GoNetError(TooLarge);
+                    value.Write(buffer, 0, n);
+                }
+                if (!form.Value.TryGetValue(name, out var values)) form.Value[name] = values = [];
+                values.Add(GoStr.ToText(GoStr.FromBytes(value.GetBuffer().AsSpan(0, (int)value.Length))));
                 continue;
             }
-            if (!form.File.TryGetValue(key, out var files)) form.File[key] = files = [];
-            var shown = GoStr.ToText(file);
-            var headers = new HeaderDictionary();
-            foreach (var (k, list) in part.Header.Header!) headers[k] = list.ToArray();
-            files.Add(new GoFileHeader(new FormFile(content, 0, content.Length, key, shown) { Headers = headers }, shown, content.Length));
+            var header = new HeaderDictionary();
+            left -= 400 + mapEntryOverhead + fileHeaderSize; // mimeHeaderSize and the file's own
+            foreach (var (k, list) in part.Header.Header!)
+            {
+                header[k] = list.ToArray();
+                left -= k.Length + mapEntryOverhead + list.Sum(v => (long)Encoding.UTF8.GetByteCount(v));
+                headers -= list.Count;
+            }
+            if (left < 0) throw new GoNetError(TooLarge);
+            Stream content;
+            if (onDispose is null)
+            {
+                content = new MemoryStream();
+                await part.CopyToAsync(content, ct);
+            }
+            else
+            {
+                content = new FileBufferingReadStream(part, FileInMemory);
+                onDispose(content);
+                await content.DrainAsync(ct);
+            }
+            if (content.Length <= files)
+            {
+                files -= content.Length;
+                left -= content.Length;
+            }
+            if (!form.File.TryGetValue(name, out var sent)) form.File[name] = sent = [];
+            var upload = new FormFile(content, 0, content.Length, name, file) { Headers = header };
+            form.Files.Add(upload);
+            sent.Add(new GoFileHeader(upload, file, content.Length));
         }
     }
 }
@@ -184,17 +236,25 @@ internal sealed class GoMultipartPart : Stream
     private bool _ended;
     private GoQuotedPrintable? _decoder;
     private string? _disposition;
-    private Dictionary<string, string>? _parameters;
+    private string _name = "", _fileName = "";
 
     private GoMultipartPart(GoMultipartReader owner) => _owner = owner;
 
     /// <summary>The part's header (textproto.MIMEHeader), as a file header holds one.</summary>
     public GoFileHeader Header { get; } = new(null, "", 0) { Header = new(StringComparer.Ordinal) };
 
-    internal static async Task<GoMultipartPart> ReadAsync(GoMultipartReader owner, bool raw, CancellationToken ct)
+    internal static async Task<GoMultipartPart> ReadAsync(GoMultipartReader owner, bool raw, long maxHeaderMemory, long maxHeaders, CancellationToken ct)
     {
         var part = new GoMultipartPart(owner);
-        var header = await GoHeader.ReadMimeHeaderAsync(owner.Reader, ct);
+        GoHeader header;
+        try
+        {
+            header = await GoHeader.ReadMimeHeaderAsync(owner.Reader, ct, maxHeaderMemory, maxHeaders);
+        }
+        catch (GoNetError e) when (e.GoText == "message too large")
+        {
+            throw new GoNetError("multipart: message too large");
+        }
         foreach (var (k, list) in header.Entries) part.Header.Header![GoStr.ToText(k)] = list.ConvertAll(GoStr.ToText);
         if (!raw && GoQuotedPrintable.Is(header.Get("Content-Transfer-Encoding")))
         {
@@ -205,22 +265,24 @@ internal sealed class GoMultipartPart : Stream
     }
 
     /// <summary>Part.FormName: the name of a "form-data" disposition, or "".</summary>
-    public string FormName() => Disposition() == "form-data" ? _parameters!.GetValueOrDefault("name", "") : "";
+    public string FormName() => Disposition() == "form-data" ? _name : "";
 
     /// <summary>Part.FileName: the disposition's file name without its folders.</summary>
     public string FileName()
     {
         Disposition();
-        return _parameters!.GetValueOrDefault("filename", "") is { Length: > 0 } name ? GoFilepath.Base(name) : "";
+        return _fileName.Length > 0 ? GoFilepath.Base(_fileName) : "";
     }
 
     private string Disposition()
     {
         if (_disposition is not null) return _disposition;
         var value = Header.Header!.TryGetValue("Content-Disposition", out var list) && list.Count > 0 ? list[0] : "";
-        if (GoMediaType.TryParse(value, out var type, out var parameters, out _)) (_disposition, _parameters) = (type, parameters);
-        else (_disposition, _parameters) = ("", []);
-        return _disposition;
+        GoMediaType.Param name = new("name"), fileName = new("filename", allowExt: true);
+        if (!GoMediaType.Parse(value, out var type, out var parameters, out _) || GoMediaType.ParseParams(parameters, name, fileName) is not null)
+            return _disposition = "";
+        (_name, _fileName) = (name.Value, fileName.Value);
+        return _disposition = type;
     }
 
     private async ValueTask<int> ReadRawAsync(Memory<byte> buffer, CancellationToken ct)

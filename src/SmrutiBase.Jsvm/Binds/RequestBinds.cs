@@ -181,12 +181,7 @@ internal static class RequestBinds
         if (items.ContainsKey(ReaderKey)) throw new GoNetError("http: MultipartReader called twice");
         if (Forms(e).Multipart is not null) throw new GoNetError("http: multipart handled by ParseMultipartForm");
         items[ReaderKey] = true;
-        var type = First(e.Request.Headers.ContentType);
-        if (type.Length == 0 || !GoMediaType.TryParse(type, out var media, out var parameters, out var error) || error is not null
-            || media is not ("multipart/form-data" or "multipart/mixed"))
-            throw new GoProtocolError("request Content-Type isn't multipart/form-data");
-        if (!parameters.TryGetValue("boundary", out var boundary)) throw new GoProtocolError("no multipart boundary param in Content-Type");
-        return c.Return(new GoMultipartReader(e.GoBody(), boundary));
+        return c.Return(GoRequestForm.NewMultipartReader(e.Request, e.GoBody(), allowMixed: true));
     }
 
     static JSValue Part(JsVm vm, object reader, bool raw) => vm.ToJs(CoreBinds.WaitFor(((GoMultipartReader)reader).NextPartAsync(raw, CancellationToken.None)));
@@ -210,8 +205,8 @@ internal static class RequestBinds
             CoreBinds.Wait(((GoMultipartPart)s).SkipAsync(CancellationToken.None));
             return JSValue.Undefined;
         }),
-        new("fileName", 0, (vm, s, _) => vm.NewString(GoStr.ToText(((GoMultipartPart)s).FileName()))),
-        new("formName", 0, (vm, s, _) => vm.NewString(GoStr.ToText(((GoMultipartPart)s).FormName()))),
+        new("fileName", 0, (vm, s, _) => vm.NewString(((GoMultipartPart)s).FileName())),
+        new("formName", 0, (vm, s, _) => vm.NewString(((GoMultipartPart)s).FormName())),
         new("read", 1, (vm, s, a) =>
         {
             var buffer = SecurityBinds.Bytes(vm, a, 0);

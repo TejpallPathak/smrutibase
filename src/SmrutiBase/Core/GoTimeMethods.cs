@@ -70,6 +70,15 @@ internal sealed class GoLocation
         return (start == long.MinValue ? null : start, end == long.MaxValue ? null : end);
     }
 
+    /// <summary>Whether a loaded zone's offset in effect at Unix second <paramref name="a"/> still is at <paramref name="b"/>, by the start and end the zone gives.</summary>
+    public bool SameStretch(long a, long b)
+    {
+        if (Kind == 2) return true;
+        if (_zone is null) return false;
+        var (_, _, start, end, _) = _zone.Lookup(a);
+        return b >= start && b < end;
+    }
+
     public override string ToString() => Name;
 }
 
@@ -416,9 +425,9 @@ internal readonly partial record struct GoTime
         var offset = loc.Lookup(new GoInstant(unix, 0)).Offset;
         if (offset != 0)
         {
+            // the offset holds when the moment it gives is in the same stretch of the zone
             var utc = unix - offset;
-            var other = loc.Lookup(new GoInstant(utc, 0)).Offset;
-            if (other != offset) offset = other;
+            if (!loc.SameStretch(unix, utc)) offset = loc.Lookup(new GoInstant(utc, 0)).Offset;
             unix -= offset;
         }
         return In(new GoInstant(unix, (int)nsec), loc);

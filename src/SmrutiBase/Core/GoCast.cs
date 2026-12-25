@@ -135,7 +135,7 @@ internal static class GoCast
             float f => GoFloat.F32(f),
             long or int or short or sbyte => Convert.ToInt64(v, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
             ulong or uint or ushort or byte => Convert.ToUInt64(v, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture),
-            byte[] bytes => Encoding.UTF8.GetString(bytes),
+            byte[] bytes => GoUtf8.Decode(bytes),
             GoInstant t => GoDate.Format(t), // types.DateTime's String()
             GoJsonRaw j => j.ToString(),
             GeoPoint p => p.ToString(),

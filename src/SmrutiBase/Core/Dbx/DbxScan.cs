@@ -430,7 +430,7 @@ internal static class DbxScan
     {
         null => null,
         string s => s,
-        byte[] b => Encoding.UTF8.GetString(b),
+        byte[] b => GoUtf8.Decode(b),
         GoTime t => t.Rfc3339Nano(),
         _ => AsString(v),
     };
@@ -477,7 +477,7 @@ internal static class DbxScan
                 dest.Set(s);
                 return null;
             case byte[] b when t.Kind == GoKind.String:
-                dest.Set(Encoding.UTF8.GetString(b));
+                dest.Set(GoUtf8.Decode(b));
                 return null;
             case GoTime tm when t.Kind == GoKind.Time:
                 dest.Set(tm);
@@ -559,7 +559,7 @@ internal static class DbxScan
     internal static string AsString(object? v) => v switch
     {
         string s => s,
-        byte[] b => Encoding.UTF8.GetString(b),
+        byte[] b => GoUtf8.Decode(b),
         long l => l.ToString(CultureInfo.InvariantCulture),
         double d => GoFloat.G(d),
         bool b => b ? "true" : "false",
@@ -578,7 +578,7 @@ internal static class DbxScan
                 value = b;
                 return null;
             case string or byte[]:
-                var s = src is string str ? str : Encoding.UTF8.GetString((byte[])src);
+                var s = src is string str ? str : GoUtf8.Decode((byte[])src);
                 if (GoCast.ParseBool(s) is { } parsed)
                 {
                     value = parsed;

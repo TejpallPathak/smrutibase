@@ -1036,12 +1036,8 @@ internal sealed class Payload : IDisposable
                 var bytes = System.Text.Encoding.UTF8.GetBytes(v ?? "");
                 AddObject(ParseFirstValue(bytes, whole: true), Offset(bytes));
             }
-        foreach (var file in forms.Parts?.Files ?? FormCollection.Empty.Files)
+        foreach (var file in forms.Multipart?.Files ?? [])
         {
-            // Go's textproto refuses control characters in a part's header values, which fails the whole body in PocketBase.
-            foreach (var (_, values) in file.Headers)
-                foreach (var v in values)
-                    if (v is not null && v.Any(ch => (ch < 0x20 && ch != '	') || ch == 0x7f)) throw ApiException.BadRequest();
             if (!Files.TryGetValue(file.Name, out var list)) Files[file.Name] = list = [];
             list.Add(file);
         }

@@ -60,6 +60,21 @@ internal static class Thumbs
                 throw new ThumbException("image headers decoding failed: " + e.Message);
             }
         }
+        if (BmpDecoder.IsBmp(start[..n]))
+        {
+            // the longest header and 256 colors
+            var head = new byte[14 + 124 + 1024];
+            var read = header.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
+            try
+            {
+                var bmp = BmpDecoder.ReadConfig(head.AsSpan(0, read));
+                return (bmp.Width, bmp.Height);
+            }
+            catch (BmpException e)
+            {
+                throw new ThumbException("image headers decoding failed: " + e.Message);
+            }
+        }
         var info = StbImageSharp.ImageInfo.FromStream(header);
         if (info is null) throw new ThumbException("image headers decoding failed: image: unknown format");
         return (info.Value.Width, info.Value.Height);
@@ -76,13 +91,18 @@ internal static class Thumbs
                 var (rgba, w, h) = WebP.Webp.Decode(bytes);
                 img = new Image(w, h, rgba);
             }
+            else if (BmpDecoder.IsBmp(bytes))
+            {
+                var (rgba, w, h) = BmpDecoder.Decode(bytes);
+                img = new Image(w, h, rgba);
+            }
             else
             {
                 var decoded = StbImageSharp.ImageResult.FromMemory(bytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
                 img = FixOrientation(new Image(decoded.Width, decoded.Height, decoded.Data), ReadOrientation(bytes));
             }
         }
-        catch (Exception e) when (e is WebP.WebpException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
+        catch (Exception e) when (e is WebP.WebpException or BmpException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
         {
             throw new ThumbException(e.Message);
         }

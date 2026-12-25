@@ -480,10 +480,10 @@ internal sealed class GoFmt
                     _buf.Append(']');
                 }
                 break;
-            case 's': PadString(TruncateString(Encoding.UTF8.GetString(v))); break;
+            case 's': PadString(TruncateString(GoUtf8.Decode(v))); break;
             case 'x': FmtSbx(v, LDigits); break;
             case 'X': FmtSbx(v, UDigits); break;
-            case 'q': FmtQ(Encoding.UTF8.GetString(v)); break;
+            case 'q': FmtQ(GoUtf8.Decode(v)); break;
             default:
                 // printValue of the []byte: a list of uint8 with the verb
                 _buf.Append('[');
@@ -534,7 +534,12 @@ internal sealed class GoFmt
             BadVerb(arg, verb);
             return true;
         }
-        if (_sharpV) return false;
+        if (_sharpV)
+        {
+            if (arg.Data is not GoTime syntax || arg.Type != GoTType.Time) return false;
+            FmtS(syntax.GoStringText()); // fmt.GoStringer
+            return true;
+        }
         if (verb is not ('v' or 's' or 'x' or 'X' or 'q')) return false;
         string? text = null;
         if (arg.Data is GoTime t && arg.Type == GoTType.Time) text = t.ToString();
@@ -572,6 +577,8 @@ internal sealed class GoFmt
         }
         if (!HandleMethods(arg, verb)) PrintValue(arg, verb, 0);
     }
+
+    static readonly GoTType s_uint64 = new("uint64", GoKind.Uint64), s_location = new("*time.Location", GoKind.Pointer);
 
     void PrintValue(GoValue value, char verb, int depth)
     {
@@ -633,7 +640,17 @@ internal sealed class GoFmt
                 break;
             case GoKind.Struct:
                 if (_sharpV) _buf.Append(value.Type!.Name);
-                _buf.Append('{').Append('}');
+                _buf.Append('{');
+                if (value.Data is GoTime time)
+                {
+                    // time.Time's own fields: wall (the nanoseconds), ext (the seconds since the year 1) and loc (nil for UTC)
+                    PrintValue(GoValue.Of(s_uint64, (ulong)time.Instant.Nsec), verb, depth + 1);
+                    _buf.Append(' ');
+                    PrintValue(GoValue.Of(GoTType.Int64, time.Instant.Sec - GoInstant.ZeroSec), verb, depth + 1);
+                    _buf.Append(' ');
+                    PrintValue(GoValue.Of(s_location, time.Loc.IsUtc ? null : time.Loc), verb, depth + 1);
+                }
+                _buf.Append('}');
                 break;
             case GoKind.Interface:
             {
@@ -919,9 +936,63 @@ internal sealed class GoErrorValue(string message)
     public string Message { get; } = message;
 }
 
-/// <summary>strconv.FormatFloat: Go's 'e', 'f', 'g' and 'b' forms, exactly rounded (half to even on the exact value).</summary>
+/// <summary>strconv.FormatFloat: Go's 'e', 'f', 'g', 'b' and 'x' forms, exactly rounded (half to even on the exact value).</summary>
 internal static class GoStrconv
 {
+    // strconv's fmtX (%x: -0x1.yyyyyyyyp±ddd)
+    static string FmtX(double v, char fmt, int prec, int bitSize)
+    {
+        ulong mant;
+        int exp, mantBits;
+        if (bitSize == 32)
+        {
+            var bits = BitConverter.SingleToUInt32Bits((float)v);
+            (mantBits, exp, mant) = (23, (int)(bits >> 23) & 0xFF, bits & ((1u << 23) - 1));
+            if (exp == 0) exp++;
+            else mant |= 1UL << 23;
+            exp -= 127;
+        }
+        else
+        {
+            var bits = BitConverter.DoubleToUInt64Bits(v);
+            (mantBits, exp, mant) = (52, (int)(bits >> 52) & 0x7FF, bits & ((1UL << 52) - 1));
+            if (exp == 0) exp++;
+            else mant |= 1UL << 52;
+            exp -= 1023;
+        }
+        if (mant == 0) exp = 0;
+        // the leading 1, if any, at bit 1<<60
+        mant <<= 60 - mantBits;
+        while (mant != 0 && (mant & (1UL << 60)) == 0)
+        {
+            mant <<= 1;
+            exp--;
+        }
+        if (prec is >= 0 and < 15)
+        {
+            var shift = prec * 4;
+            var extra = (mant << shift) & ((1UL << 60) - 1);
+            mant >>= 60 - shift;
+            if ((extra | (mant & 1)) > 1UL << 59) mant++;
+            mant <<= 60 - shift;
+            if ((mant & (1UL << 61)) != 0)
+            {
+                mant >>= 1;
+                exp++;
+            }
+        }
+        var hex = fmt == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+        var sb = new StringBuilder(double.IsNegative(v) ? "-0" : "0").Append(fmt).Append((char)('0' + ((mant >> 60) & 1)));
+        mant <<= 4;
+        if (prec < 0 ? mant != 0 : prec > 0) sb.Append('.');
+        for (var i = 0; prec < 0 ? mant != 0 : i < prec; i++)
+        {
+            sb.Append(hex[(int)(mant >> 60) & 15]);
+            mant <<= 4;
+        }
+        return sb.Append(fmt == 'X' ? 'P' : 'p').Append(exp < 0 ? '-' : '+').Append(Math.Abs(exp).ToString("D2", CultureInfo.InvariantCulture)).ToString();
+    }
+
     public static string FormatFloat(double v, char fmt, int prec, int bitSize)
     {
         if (double.IsNaN(v)) return "NaN";
@@ -929,7 +1000,7 @@ internal static class GoStrconv
         if (double.IsNegativeInfinity(v)) return "-Inf";
         var neg = double.IsNegative(v);
         if (fmt == 'b') return FmtB(v, bitSize);
-        if (fmt is 'x' or 'X') fmt = fmt == 'x' ? 'g' : 'G'; // hexadecimal floats aren't ported (known difference)
+        if (fmt is 'x' or 'X') return FmtX(v, fmt, prec, bitSize);
         var shortest = prec < 0;
         string d; // digits without leading or trailing zeros
         int dp;

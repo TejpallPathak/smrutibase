@@ -535,12 +535,11 @@ internal sealed class TemplateState(TextTemplate tmpl, StringBuilder wr, IGoHost
     // Through pointers and interfaces; a host object is its own end (its fields and methods come from the binding).
     static (GoValue Value, bool IsNil) Indirect(GoValue v)
     {
-        while (v.Kind == GoKind.Interface)
+        while (v.HasElem)
         {
             if (v.IsNil) return (v, true);
             v = v.Elem();
         }
-        if (v.Kind == GoKind.Pointer && v.Data is null) return (v, true);
         return (v, false);
     }
 
@@ -869,12 +868,11 @@ internal static class TemplateBuiltins
         foreach (var raw in indexes)
         {
             var index = IndirectInterface(raw);
-            while (item.Kind == GoKind.Interface)
+            while (item.HasElem)
             {
                 if (item.IsNil) throw new GoCallError("index of nil pointer");
                 item = item.Elem();
             }
-            if (item.Kind == GoKind.Pointer && item.Data is null) throw new GoCallError("index of nil pointer");
             switch (item.Kind)
             {
                 case GoKind.Array or GoKind.Slice or GoKind.String:
@@ -902,7 +900,7 @@ internal static class TemplateBuiltins
     {
         item = IndirectInterface(item);
         if (!item.IsValid) throw new GoCallError("slice of untyped nil");
-        while (item.Kind == GoKind.Interface)
+        while (item.HasElem)
         {
             if (item.IsNil) throw new GoCallError("slice of nil pointer");
             item = item.Elem();
@@ -942,13 +940,12 @@ internal static class TemplateBuiltins
 
     static GoValue Length(GoValue item)
     {
-        while (item.Kind == GoKind.Interface)
+        while (item.HasElem)
         {
             if (item.IsNil) throw new GoCallError("len of nil pointer");
             item = item.Elem();
         }
         if (!item.IsValid) throw new GoCallError("len of nil pointer");
-        if (item.Kind == GoKind.Pointer && item.Data is null) throw new GoCallError("len of nil pointer");
         if (item.Kind is GoKind.Array or GoKind.Chan or GoKind.Map or GoKind.Slice or GoKind.String) return GoValue.FromInt(item.Len);
         throw new GoCallError("len of type " + item.Type!.Name);
     }

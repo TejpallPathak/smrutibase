@@ -305,7 +305,7 @@ var user = app.FindAuthRecordByEmail("users", email);
 - A multiple select or relation gives a list.
 - `Set("tags+", "new")` appends to a list, and `Set("count-", 1)` subtracts.
 
-The typed getters convert the way PocketBase's do: `GetString`, `GetInt`, `GetFloat`, `GetBool`, `GetDateTime`, `GetStringSlice`, `GetGeoPoint`.
+The typed getters convert the way PocketBase's do: `GetString`, `GetInt`, `GetFloat`, `GetBool`, `GetDateTime`, `GetStringSlice`, `GetGeoPoint`. `GetInt` gives a C# `int`, which cuts a larger number to 32 bits: use `GetInt64` for a time in milliseconds, for example.
 
 Auth records also have `Email()`, `SetEmail`, `SetPassword`, `ValidatePassword`, `Verified()`, `SetVerified`.
 

@@ -159,25 +159,11 @@ public class RequestEvent : HookEvent
     /// </summary>
     internal async Task<List<FileUpload>> FindUploadedFilesAsync(string key)
     {
-        // net/http's multipartReader: the Content-Type parsed with mime.ParseMediaType
-        var type = HttpContext.Request.Headers.ContentType.ToString();
-        if (type.Length == 0 || !GoMediaType.TryParse(type, out var media, out var parameters, out var error) || error is not null ||
-            media != "multipart/form-data")
-            throw new GoHttp.GoProtocolError("request Content-Type isn't multipart/form-data");
-        if (!parameters.ContainsKey("boundary")) throw new GoHttp.GoProtocolError("no multipart boundary param in Content-Type");
-        Payload payload;
-        try
-        {
-            payload = await ReadPayloadAsync();
-        }
-        catch (Exception e) when (e is IOException or InvalidDataException or BodyLoadException)
-        {
-            throw new GoHttp.GoNetError(GoHttp.GoStr.FromText(e.Message), e);
-        }
-        if (!payload.Files.TryGetValue(key, out var files) || files.Count == 0) throw new GoHttp.GoNetError("http: no such file");
+        var forms = GoRequestForm.Of(HttpContext);
+        if (forms.Multipart is null && await forms.ParseMultipartFormAsync() is { } error) throw error;
+        if (!forms.Multipart!.File.TryGetValue(key, out var files) || files.Count == 0) throw new GoHttp.GoNetError("http: no such file");
         var result = new List<FileUpload>(files.Count);
-        foreach (var file in files)
-            result.Add(FileUpload.FromMultipart(new GoFileHeader(file, FileStorage.OriginalName(file), file.Length)));
+        foreach (var file in files) result.Add(FileUpload.FromMultipart(new GoFileHeader(file.Content, file.Filename, file.Size)));
         return result;
     }
 

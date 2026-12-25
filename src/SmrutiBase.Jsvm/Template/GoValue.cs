@@ -28,6 +28,8 @@ internal sealed class GoTType
     public bool IsStringer { get; init; }
     /// <summary>The String() of a named number type (time.Month, time.Duration, ...), which fmt prints.</summary>
     public Func<GoValue, string>? StringOf { get; init; }
+    /// <summary>Whether the type has a MarshalJSON method (PocketBase's JSON types), which a script context uses instead of String().</summary>
+    public bool IsJson { get; init; }
     /// <summary>An interface type's method count: 0 is the empty interface.</summary>
     public int NumMethod { get; init; }
 
@@ -59,6 +61,13 @@ internal sealed class GoTType
     public static readonly GoTType GojaValue = new("goja.Value", GoKind.Interface) { NumMethod = 12 };
     /// <summary>goja's export of a JavaScript function: a Go func no template can call with a value it has.</summary>
     public static readonly GoTType JsFunc = new("func(goja.FunctionCall) goja.Value", GoKind.Func) { In = [GojaFunctionCall], Out = [GojaValue] };
+
+    // PocketBase's JSON types: a json field, and the JSON columns of a query's row. Each prints as its JSON.
+    public static readonly GoTType JsonRaw = new("types.JSONRaw", GoKind.Slice) { Elem = Uint8, IsStringer = true, IsJson = true, StringOf = v => Encoding.UTF8.GetString((byte[])v.Data!) };
+    public static readonly GoTType JsonMap = new("types.JSONMap[interface {}]", GoKind.Map)
+        { Key = String, Elem = EmptyInterface, IsStringer = true, IsJson = true, StringOf = v => v.Data is ExportedMap m ? GoJsonWriter.TryMarshal(m.Raw) ?? "{}" : "{}" };
+    public static readonly GoTType JsonArray = new("types.JSONArray[interface {}]", GoKind.Slice)
+        { Elem = EmptyInterface, IsStringer = true, IsJson = true, StringOf = v => v.Data is ExportedSlice l ? GoJsonWriter.TryMarshal(l.Raw) ?? "[]" : "[]" };
 
     // html/template's content types (content.go)
     public static readonly GoTType Css = new("template.CSS", GoKind.String);
@@ -167,6 +176,11 @@ internal sealed class GoValue
     public bool IsValid => Type is not null;
     public GoKind Kind => Type?.Kind ?? GoKind.Invalid;
 
+    static readonly GoTType s_strings = GoTType.SliceOf(GoTType.String);
+
+    /// <summary>A pointer to <paramref name="inner"/> (invalid: a nil pointer), as a query's nullable column is one.</summary>
+    public static GoValue PointerTo(string elem, GoValue inner) => new(new("*" + elem, GoKind.Pointer), inner.IsValid ? inner : null);
+
     /// <summary>reflect.ValueOf of what goja's Export gives.</summary>
     public static GoValue FromExport(object? o, IGoHostResolver? hosts) => o switch
     {
@@ -174,9 +188,10 @@ internal sealed class GoValue
         bool b => FromBool(b),
         long l => new(GoTType.Int64, l),
         int i => new(GoTType.Int64, (long)i),
-        double d => FromNumber(d),
+        double d => new(GoTType.Float64, d),
         string s => new(GoTType.String, s),
         List<object?> list => new(GoTType.SliceAny, new ExportedSlice(list, hosts)),
+        List<string> texts => new(s_strings, new ExportedSlice([.. texts], hosts)), // a select, file or relation field
         Dictionary<string, object?> map => new(GoTType.MapStringAny, new ExportedMap(map, hosts)),
         byte[] bytes => new(GoTType.Bytes, bytes),
         DateTime dt => new(GoTType.Time, GoTime.From(dt)),
@@ -186,15 +201,6 @@ internal sealed class GoValue
         _ when hosts is not null && hosts.TryValue(o, out var hv) => hv,
         _ => hosts is null ? new(new GoTType("*" + o.GetType().Name, GoKind.Pointer), o) : new(hosts.TypeOf(o), o),
     };
-
-    // goja keeps a whole number as an integer (floatToValue), so it exports as int64; -0, NaN, infinities, fractions
-    // and numbers outside int64 stay float64.
-    static GoValue FromNumber(double d)
-    {
-        if (d == Math.Floor(d) && d >= -9.2233720368547758E18 && d < 9.2233720368547758E18 && !(d == 0 && double.IsNegative(d)))
-            return new(GoTType.Int64, (long)d);
-        return new(GoTType.Float64, d);
-    }
 
     public bool Bool => (bool)Data!;
     public long Int => Data switch { long l => l, int i => i, _ => 0 };
@@ -211,8 +217,14 @@ internal sealed class GoValue
         _ => throw new InvalidOperationException("reflect: call of reflect.Value.IsNil on " + Type + " Value"),
     };
 
+    /// <summary>
+    /// Whether <see cref="Elem"/> leads on to another value: an interface, or a pointer to a value (<see cref="PointerTo"/>)
+    /// or to nothing. A pointer to a host object stands for the object itself.
+    /// </summary>
+    public bool HasElem => Kind == GoKind.Interface || Kind == GoKind.Pointer && Data is null or GoValue;
+
     /// <summary>Elem of an interface or pointer value: the value held (invalid for nil).</summary>
-    public GoValue Elem() => Kind == GoKind.Interface ? Data as GoValue ?? Invalid : this;
+    public GoValue Elem() => HasElem ? Data as GoValue ?? Invalid : this;
 
     /// <summary>Interface(): the dynamic value an <c>any</c> argument gets (an interface's content).</summary>
     public GoValue Concrete() => Kind == GoKind.Interface ? Data as GoValue ?? Invalid : this;
@@ -232,7 +244,7 @@ internal sealed class GoValue
     public GoValue Index(int i) => Data switch
     {
         string s => new(GoTType.Uint8, (ulong)Encoding.UTF8.GetBytes(s)[i]),
-        ExportedSlice l => Iface(Type!.Elem!, l[i]),
+        ExportedSlice l => Type!.Elem!.Kind == GoKind.Interface ? Iface(Type.Elem, l[i]) : l[i],
         byte[] b => new(GoTType.Uint8, (ulong)b[i]),
         GoValue[] a => a[i],
         _ => throw new InvalidOperationException("reflect: call of reflect.Value.Index on " + Type + " Value"),

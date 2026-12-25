@@ -65,7 +65,7 @@ internal sealed class HtmlNode
 internal sealed class HtmlParseException(string message) : Exception(message);
 
 /// <summary>
-/// A port of golang.org/x/net/html's Parse (parse.go, v0.61.0): the HTML5 tree construction with its insertion
+/// A port of golang.org/x/net/html's Parse (parse.go, v0.65.0): the HTML5 tree construction with its insertion
 /// modes, the active formatting elements and the adoption agency steps, foster parenting, templates and foreign
 /// (SVG and MathML) content. Fragment parsing is left out (html2Text doesn't use it), and so are the SVG and MathML
 /// attribute renames, which change no element names, text or href.

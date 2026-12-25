@@ -12,15 +12,13 @@ internal static class GoUtf8
 {
     public static string Decode(ReadOnlySpan<byte> s)
     {
-        var i = 0;
-        while (i < s.Length && s[i] < 0x80) i++;
-        if (i == s.Length) return Encoding.ASCII.GetString(s);
+        if (System.Text.Unicode.Utf8.IsValid(s)) return Encoding.UTF8.GetString(s);
         var sb = new StringBuilder(s.Length);
-        sb.Append(Encoding.ASCII.GetString(s[..i]));
-        while (i < s.Length)
+        Span<char> chars = stackalloc char[2];
+        for (var i = 0; i < s.Length;)
         {
             var (rune, size) = DecodeRune(s[i..]);
-            sb.Append(char.ConvertFromUtf32(rune));
+            sb.Append(chars[..new Rune(rune).EncodeToUtf16(chars)]);
             i += size;
         }
         return sb.ToString();

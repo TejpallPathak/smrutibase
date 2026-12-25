@@ -1,10 +1,14 @@
 using System.Text;
+using SmrutiBase.GoHttp;
 
 namespace SmrutiBase;
 
 /// <summary>
 /// Go's <c>mime.ParseMediaType</c> and <c>mime.FormatMediaType</c> (Go 1.27, with internal/mediatype): what
-/// PocketBase's blob writer normalizes a given content type with. Error texts are Go's.
+/// PocketBase's blob writer normalizes a given content type with. Error texts are Go's. A request's own headers
+/// (its Content-Type and a form part's Content-Disposition) are read with <see cref="Parse"/> and
+/// <see cref="ParseParams"/> instead, as net/http and mime/multipart read them: only the parameters asked for, and
+/// without joining RFC 2231's numbered pieces.
 /// </summary>
 internal static class GoMediaType
 {
@@ -12,24 +16,14 @@ internal static class GoMediaType
     public static bool TryParse(string v, out string mediaType, out Dictionary<string, string> parameters, out string? error)
     {
         parameters = new Dictionary<string, string>(StringComparer.Ordinal);
-        error = null;
-        var semi = v.IndexOf(';');
-        var baseText = semi < 0 ? v : v[..semi];
-        mediaType = baseText.ToLowerInvariant().Trim();
-        error = CheckMediaTypeDisposition(mediaType);
-        if (error is not null)
-        {
-            mediaType = "";
-            return false;
-        }
-        var rest = semi < 0 ? "" : v[baseText.Length..];
+        if (!Parse(v, out mediaType, out var rest, out error)) return false;
 
         Dictionary<string, Dictionary<string, string>>? continuation = null;
         while (rest.Length > 0)
         {
             if (!NextParam(rest, out var key, out var value, out var after))
             {
-                error = "mime: invalid media parameter";
+                error = InvalidParameter;
                 parameters = [];
                 return false;
             }
@@ -86,6 +80,62 @@ internal static class GoMediaType
         }
         return true;
     }
+
+    /// <summary>internal/mediatype's Parse: the lower-cased type before the first ";" and the unread parameters after it.</summary>
+    public static bool Parse(string v, out string mediaType, out string parameters, out string? error)
+    {
+        var semi = v.IndexOf(';');
+        mediaType = (semi < 0 ? v : v[..semi]).ToLowerInvariant().Trim();
+        parameters = semi < 0 ? "" : v[semi..];
+        error = CheckMediaTypeDisposition(mediaType);
+        if (error is null) return true;
+        mediaType = parameters = "";
+        return false;
+    }
+
+    /// <summary>A parameter to read with <see cref="ParseParams"/> (internal/mediatype's Param).</summary>
+    public sealed class Param(string name, bool allowExt = false)
+    {
+        public string Name => name;
+        /// <summary>Whether <c>name*=charset'language'value</c> is read too; it then wins over the plain one.</summary>
+        public bool AllowExt => allowExt;
+        public bool IsSet;
+        public string Value = "";
+        internal bool ExtIsSet;
+        internal string ExtValue = "";
+    }
+
+    /// <summary>internal/mediatype's ParseParams: fills the wanted parameters, checks the others' syntax; Go's error or null.</summary>
+    public static string? ParseParams(string v, params ReadOnlySpan<Param> wanted)
+    {
+        while (v.Length > 0)
+        {
+            if (!NextParam(v, out var name, out var value, out var rest)) return InvalidParameter;
+            if (name.Length == 0) break;
+            v = rest;
+            var ext = name.EndsWith('*');
+            if (ext) name = name[..^1];
+            foreach (var p in wanted)
+            {
+                if (p.Name != name) continue;
+                if (ext)
+                {
+                    if (!p.AllowExt) break;
+                    if (p.ExtIsSet && p.ExtValue != value) return InvalidParameter;
+                    (p.ExtValue, p.ExtIsSet) = (value, true);
+                    break;
+                }
+                if (p.IsSet && p.Value != value) return InvalidParameter;
+                (p.Value, p.IsSet) = (value, true);
+                break;
+            }
+        }
+        foreach (var p in wanted)
+            if (p.ExtIsSet && DecodeExtValue(p.ExtValue) is { } decoded) (p.Value, p.IsSet) = (decoded, true);
+        return null;
+    }
+
+    private const string InvalidParameter = "mime: invalid media parameter";
 
     /// <summary>mime.FormatMediaType: "" when the type or a parameter name isn't a token.</summary>
     public static string Format(string t, IReadOnlyDictionary<string, string> param)
@@ -233,7 +283,7 @@ internal static class GoMediaType
         return PercentHexUnescape(rest[(q2 + 1)..]);
     }
 
-    // Percent escapes decoded to bytes; the result read back as UTF-8 (a Go string of those bytes).
+    // Percent escapes decoded to bytes; the result is the text a Go string of those bytes shows.
     private static string? PercentHexUnescape(string s)
     {
         if (!s.Contains('%')) return s;
@@ -250,7 +300,7 @@ internal static class GoMediaType
             bytes.Add(Convert.ToByte(s.Substring(i + 1, 2), 16));
             i += 3;
         }
-        return Encoding.UTF8.GetString([.. bytes]);
+        return GoStr.ToText(GoStr.FromBytes([.. bytes]));
     }
 
     private static bool IsTSpecial(char c) => c is '(' or ')' or '<' or '>' or '@' or ',' or ';' or ':' or '\\' or '"' or '/' or '[' or ']' or '?' or '=';
