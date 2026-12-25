@@ -292,15 +292,47 @@ internal sealed class GoZoneInfo
         return file.Exists && file.Length <= MaxFileSize ? File.ReadAllBytes(file.FullName) : null;
     }
 
-    // loadTzinfoFromZip: an entry of this exact name, stored without compression
+    // loadTzinfoFromZip: an entry of this exact name, stored without compression, found through the central directory
+    // (checksums are not looked at); null for a damaged archive.
     static byte[]? FromZip(string zip, string name)
     {
-        using var archive = System.IO.Compression.ZipFile.OpenRead(zip);
-        if (archive.GetEntry(name) is not { } entry || entry.CompressedLength != entry.Length || entry.Length > MaxFileSize) return null;
-        using var stream = entry.Open();
-        using var ms = new MemoryStream();
-        stream.CopyTo(ms);
-        return ms.ToArray();
+        const uint End = 0x06054b50, Central = 0x02014b50, Local = 0x04034b50;
+        using var file = File.OpenHandle(zip);
+        var length = RandomAccess.GetLength(file);
+        if (ReadAt(length - 22, 22) is not { } end || U32(end, 0) != End) return null;
+        if (ReadAt(U32(end, 16), U32(end, 12)) is not { } directory) return null;
+        var at = 0;
+        for (var i = U16(end, 10); i > 0 && at + 46 <= directory.Length && U32(directory, at) == Central; i--)
+        {
+            int method = U16(directory, at + 10), nameLength = U16(directory, at + 28);
+            uint size = U32(directory, at + 24), offset = U32(directory, at + 42);
+            if (at + 46 + nameLength > directory.Length) return null;
+            var found = Encoding.UTF8.GetString(directory, at + 46, nameLength) == name;
+            at += 46 + nameLength + U16(directory, at + 30) + U16(directory, at + 32);
+            if (!found) continue;
+            if (method != 0 || size > MaxFileSize) return null;
+            if (ReadAt(offset, 30 + nameLength) is not { } head || U32(head, 0) != Local || U16(head, 8) != method || U16(head, 26) != nameLength
+                || Encoding.UTF8.GetString(head, 30, nameLength) != name) return null;
+            return ReadAt((long)offset + 30 + nameLength + U16(head, 28), size);
+        }
+        return null;
+
+        byte[]? ReadAt(long offset, long count)
+        {
+            if (offset < 0 || offset + count > length) return null;
+            var buffer = new byte[count];
+            var read = 0;
+            while (read < buffer.Length)
+            {
+                var n = RandomAccess.Read(file, buffer.AsSpan(read), offset + read);
+                if (n == 0) return null;
+                read += n;
+            }
+            return buffer;
+        }
+
+        static int U16(byte[] b, int i) => System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(i));
+        static uint U32(byte[] b, int i) => System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(i));
     }
 
     /// <summary>time.LoadLocationFromTZData: a TZif file's 64-bit block when it has one; null for malformed data.</summary>

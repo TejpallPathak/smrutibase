@@ -367,26 +367,8 @@ internal static class FilterParser
 /// <summary>Go's %q formatting, for error messages that match PocketBase's.</summary>
 internal static partial class Go
 {
-    public static string Quote(string s)
-    {
-        var sb = new StringBuilder("\"");
-        foreach (var r in s.EnumerateRunes())
-        {
-            switch (r.Value)
-            {
-                case '"': sb.Append("\\\""); break;
-                case '\\': sb.Append("\\\\"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\t': sb.Append("\\t"); break;
-                case '\r': sb.Append("\\r"); break;
-                default:
-                    if (r.Value < 0x20 || r.Value == 0x7f) sb.Append("\\x").Append(r.Value.ToString("x2", CultureInfo.InvariantCulture));
-                    else sb.Append(r.ToString());
-                    break;
-            }
-        }
-        return sb.Append('"').ToString();
-    }
+    /// <summary>strconv.Quote.</summary>
+    public static string Quote(string s) => GoJsonV1.QuoteBytes(Encoding.UTF8.GetBytes(s));
 
     public static string QuoteRune(char ch) => ch switch
     {

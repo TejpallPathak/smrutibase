@@ -419,6 +419,7 @@ export class Settings implements OnInit {
         backups: { cron: f.backupCron.trim(), cronMaxKeep: Number(f.backupKeep), s3: s3Body(f.backupsS3) },
       });
       this.pb.hideControls.set(s['meta'].hideControls);
+      this.pb.batch.set(Boolean(s['batch']?.enabled));
       f.s3.secret = '';
       f.backupsS3.secret = '';
       f.smtp.password = '';

@@ -180,7 +180,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
             try
             {
                 // a Go method's result has its declared type: Get and GetRaw return any, the others a concrete type
-                var result = Typed(host, GoValue.FromExport(vm.Export(r, markFunctions: true), this));
+                var result = Typed(host, name, args, GoValue.FromExport(vm.Export(r, markFunctions: true), this));
                 return result.IsValid && name is not ("get" or "getRaw") ? result : GoValue.Iface(GoTType.EmptyInterface, result);
             }
             finally
@@ -196,9 +196,29 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
         }
     }
 
-    // cobra's and pflag's numbers are Go ints, which the usage template's rpad takes
-    static GoValue Typed(object host, GoValue value) =>
-        host is GoCommand or GoCommandGroup or GoFlagSet or GoFlag && value is { IsValid: true, Data: long n } && value.Type == GoTType.Int64 ? GoValue.Of(GoTType.Int, n) : value;
+    // A number read through the VM has lost its Go type when it is whole: a record's number field, a geo point and a
+    // query's float column are float64 ("%.2f" formats them), and cobra's and pflag's numbers are ints, which the
+    // usage template's rpad takes.
+    static GoValue Typed(object host, string name, GoValue[] args, GoValue value)
+    {
+        if (value is not { IsValid: true, Data: long n } || value.Type != GoTType.Int64) return value;
+        return host switch
+        {
+            GoCommand or GoCommandGroup or GoFlagSet or GoFlag => GoValue.Of(GoTType.Int, n),
+            Rec r => name switch
+            {
+                "getInt" => GoValue.Of(GoTType.Int, n),
+                "getFloat" => Float(),
+                "get" or "getRaw" when args is [var key] && ArgOf(key) is string field && r.Get(field) is double => Float(),
+                _ => value,
+            },
+            GeoPoint => Float(),
+            DbxStruct row when Array.Exists(row.Shape.Fields, f => f.GoName == name && f.Type == DbxType.Float64) => Float(),
+            _ => value,
+        };
+
+        GoValue Float() => GoValue.Of(GoTType.Float64, (double)n);
+    }
 
     // a method's argument as the script gets it: Go's time values as the bound Go values, the rest as goja exports them
     static object? ArgOf(GoValue v)
@@ -219,11 +239,17 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
         var obj = vm.ToJs(host);
         try
         {
+            // a NULL in a nullable column: a nil pointer, which prints as <nil> and is false
+            if (host is DbxStruct row && Array.FindIndex(row.Shape.Fields, f => f.GoName == goName) is var i and >= 0 && row.Values[i] is null && row.Shape.Fields[i].Type is { Elem: { } elem } type && type.Name.StartsWith('*'))
+            {
+                value = GoValue.PointerTo(elem.Name, GoValue.Invalid);
+                return true;
+            }
             var v = vm.Get(obj, DbxBinds.JsName(goName));
             try
             {
                 if (v.IsUndefined || vm.IsFunction(v)) return false;
-                value = Typed(host, GoValue.FromExport(vm.Export(v, markFunctions: true), this));
+                value = Typed(host, goName, [], GoValue.FromExport(vm.Export(v, markFunctions: true), this));
                 return true;
             }
             finally
@@ -241,7 +267,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
     static readonly GoTType WeekdayType = new("time.Weekday", SmrutiBase.Jsvm.Template.GoKind.Int) { IsStringer = true, StringOf = v => TimeBinds.DayName((int)v.Int) };
     static readonly GoTType DurationType = new("time.Duration", SmrutiBase.Jsvm.Template.GoKind.Int64) { IsStringer = true, StringOf = v => GoDuration.String(v.Int) };
 
-    // time.Month, time.Weekday and time.Duration are Go number types with a String() method
+    // the values that aren't pointers to a struct in Go: number types with a String() method, JSON types, slices
     public bool TryValue(object host, out GoValue value)
     {
         value = host switch
@@ -249,6 +275,12 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
             GoMonthValue m => GoValue.Of(MonthType, (long)m.Month),
             GoWeekdayValue d => GoValue.Of(WeekdayType, (long)d.Day),
             GoDurationValue d => GoValue.Of(DurationType, d.Ns),
+            // a json field's value, and what a query filled: rows (arrayOf), JSON columns, a nullable column
+            GoJsonRaw j => GoValue.Of(GoTType.JsonRaw, System.Text.Encoding.UTF8.GetBytes(j.ToString())),
+            GoJsonMap m => GoValue.Of(GoTType.JsonMap, m.Map is null ? null : new ExportedMap(m.Map, this)),
+            GoJsonArray a => GoValue.Of(GoTType.JsonArray, a.Items is null ? null : new ExportedSlice(a.Items, this)),
+            GoSlice s => GoValue.Of(new("*[]" + s.Elem.Name, SmrutiBase.Jsvm.Template.GoKind.Slice) { Elem = GoTType.EmptyInterface }, new ExportedSlice(s.Items, this)),
+            GoPtr p => GoValue.PointerTo(p.Elem.Name, GoValue.FromExport(p.Value, this)),
             _ => GoValue.Invalid,
         };
         return value.IsValid;
@@ -258,6 +290,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
     {
         GoErrorValue e => e.Text,
         GoInstant t => GoDate.Format(t),
+        GeoPoint p => p.ToString(),
         Exception e => e.Message,
         _ => null,
     };

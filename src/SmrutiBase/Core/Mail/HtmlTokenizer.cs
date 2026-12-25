@@ -18,7 +18,7 @@ internal sealed class HtmlToken
 }
 
 /// <summary>
-/// A port of golang.org/x/net/html's Tokenizer (token.go, v0.61.0) over a complete document in memory: the same
+/// A port of golang.org/x/net/html's Tokenizer (token.go, v0.65.0) over a complete document in memory: the same
 /// state machine on bytes, including raw text and RCDATA elements, the script data escape states, comments with
 /// their abrupt ends, doctypes, CDATA in foreign content, attributes (lowercased, later duplicates dropped),
 /// newline normalisation, NUL handling and entity decoding.

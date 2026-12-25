@@ -40,6 +40,7 @@ import { errorText, Pb } from './pb';
         </nav>
         <nav aria-label="System">
           <div class="nav-head"><span>System</span></div>
+          <a routerLink="/overview" routerLinkActive="active">Collections overview</a>
           <a routerLink="/import-export" routerLinkActive="active">Import/export</a>
           <a routerLink="/logs" routerLinkActive="active">Logs</a>
           <a routerLink="/backups" routerLinkActive="active">Backups</a>
@@ -53,7 +54,7 @@ import { errorText, Pb } from './pb';
     </div>
   `,
   styles: `
-    .layout { display: grid; grid-template-columns: 15rem 1fr; min-height: 100dvh; }
+    .layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100dvh; }
     aside { border-right: 1px solid var(--line); padding: 1rem .75rem; display: flex; flex-direction: column; gap: 1.25rem; background: var(--panel); }
     .brand { font-weight: 700; font-size: 1.1rem; padding: 0 .5rem; }
     nav { display: grid; gap: .1rem; }
@@ -67,7 +68,7 @@ import { errorText, Pb } from './pb';
     .nav-head a { padding: 0; color: var(--accent); }
     .signout { margin-top: auto; font-size: .85rem; }
     main { padding: 1.25rem 1.5rem; min-width: 0; }
-    @media (max-width: 720px) { .layout { grid-template-columns: 1fr; } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
+    @media (max-width: 720px) { .layout { grid-template-columns: minmax(0, 1fr); } aside { border-right: 0; border-bottom: 1px solid var(--line); } }
   `,
 })
 export class Shell implements OnInit {

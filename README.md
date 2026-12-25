@@ -32,7 +32,7 @@ Every number below comes from a script in this repo, and you can reproduce it ([
 | What if many users update one record at once? | Nothing is lost: 500 simultaneous `likes+` count 500, and 20 simultaneous uploads keep 20 files. PocketBase 0.43.3 counted 18 and kept 1 in the same test | `tests/probe/concurrent-updates-probe.mjs` (2026-12-23) |
 | Memory? | Peak working set under the same load: **262 MB** vs PocketBase's 3,265 MB. Idle working set a little higher (31.0 vs 24.4 MB), idle private bytes 2.1x lower | same benchmark |
 | JavaScript hooks? | The same `pb_hooks` files give the same answers, errors and logs in **197 of 198** steps (1 known difference; 2026-12-24). With them loaded, JS routes run 1.15x to 1.61x faster than on PocketBase with 1.8–2.6x less CPU, and peak memory is 214 MB against 1,270 MB | `tests/jshooks`; `tests/bench --hooks`, same machine, 5 interleaved rounds (2026-12-13) |
-| Admin UI? | Cold load 68–81 ms vs 89–149 ms; **96 KB** sent vs 592 KB. All 39 steps of the walk-through pass, each checked against the API | `tests/admin` |
+| Admin UI? | Cold load 68–86 ms vs 89–149 ms; **97 KB** sent vs 592 KB. All 41 steps of the walk-through pass, each checked against the API | `tests/admin` |
 | Which operating systems? | Linux, macOS and Windows, each on x64 and ARM64: all six give **487 of 487** identical SDK answers (2026-12-24). A Linux build with SQLite linked in runs on Ubuntu 20.04–24.04, Debian 11–13, RHEL 8–10 family, Fedora, Amazon Linux 2023, openSUSE 15.6, and on Alpine (musl build) | [Public GitHub Actions run](https://github.com/TejpallPathak/smrutibase/actions/runs/51486879868) and minimal container images ([RESULTS §7](docs/RESULTS.md)) |
 | Is SQLite the right database? | Yes. More than 20 embedded engines were reviewed and 5 benchmarked; SQLite's single writer handles about 20,000 commits/s, and queued writes share a commit, so the HTTP API stores 16,000 to 23,000 new records a second, depending on the run | `tests/dbbench` |
 
@@ -132,7 +132,7 @@ Compared with PocketBase 0.43:
 - a few rare methods of PocketBase's JavaScript API for hooks. The `smrutibase` program loads `sb_hooks/*.pb.js` files and JavaScript migrations: routes, middlewares, the hook functions, cron jobs, `require`, the watcher, `$app`, records, collections, settings, the request and its answers, `$security`, `$app.db()`, `$dbx`, `$mails`, `$http`, `$filesystem`, `$os` (with `$os.cmd`), `$filepath`, `$template`, the forms, `Buffer` and console commands work as in PocketBase. `--automigrate`, `migrate collections` and the `types.d.ts` file for editors work too. In C#, hooks, routes, migrations and cron jobs work through the library ([docs/EXTENDING.md](docs/EXTENDING.md))
 - automatic HTTPS (`serve domain.com`): put nginx or Caddy in front
 - the `update` command
-- in the admin UI: UI extensions, API preview docs, the relations diagram, the rich text editor and the map picker
+- in the admin UI: UI extensions, the rich text editor and the map picker
 
 The full list is in [RESULTS §8](docs/RESULTS.md#8-what-pocketbase-has-that-smrutibase-doesnt-yet). What is planned is in [docs/TASKS.md](docs/TASKS.md).
 

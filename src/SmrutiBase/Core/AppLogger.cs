@@ -178,6 +178,8 @@ internal static class LogAttrs
             {
                 case ValidationException { Tree: null } ve:
                     return ve.Errors.ToDictionary(x => x.Key, x => (object?)GoErrorText.Raw(x.Value), StringComparer.Ordinal);
+                case ScriptException script:
+                    return script.GoText; // with the place it was thrown at
                 case Exception ex:
                     return GoErrorText.Of(ex);
                 case IDictionary dict:

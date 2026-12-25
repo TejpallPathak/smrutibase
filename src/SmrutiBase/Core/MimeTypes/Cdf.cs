@@ -120,7 +120,8 @@ internal sealed class Cdf
 
     private Kind DetectKind()
     {
-        foreach (var name in (ReadOnlySpan<string>)["\x05SummaryInformation", "\x05DocumentSummaryInformation"])
+        // \u0005, not \x05: C# would read \x05D as one character
+        foreach (var name in (ReadOnlySpan<string>)["\u0005SummaryInformation", "\u0005DocumentSummaryInformation"])
             if (DetectFromSummary(name, out var t)) return t;
         foreach (var d in RootChildren())
             if (LookupSection(d.Name, d.Typ, out var t)) return t;

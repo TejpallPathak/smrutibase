@@ -411,7 +411,7 @@ public sealed partial class Rec
         {
             string s => JsonFieldValue(s),
             GoJsonRaw j => string.IsNullOrEmpty(j.Raw) ? null : j.Raw,
-            byte[] b => b.Length == 0 ? null : System.Text.Encoding.UTF8.GetString(b),
+            byte[] b => b.Length == 0 ? null : GoUtf8.Decode(b),
             null => null,
             _ => GoJsonWriter.TryMarshal(value),
         };
@@ -426,7 +426,7 @@ public sealed partial class Rec
             case null: return GeoPoint.ZeroText;
             case GeoPoint p: return p.ToString();
             case GoJsonRaw j: value = j.Raw ?? ""; break;
-            case byte[] b: value = System.Text.Encoding.UTF8.GetString(b); break;
+            case byte[] b: value = GoUtf8.Decode(b); break;
         }
         var text = value as string ?? GoJsonWriter.TryMarshal(value);
         if (string.IsNullOrEmpty(text)) return GeoPoint.ZeroText;

@@ -49,11 +49,11 @@ internal static class ModelBinds
         {
             null => "",
             string s => s,
-            byte[] b => Encoding.UTF8.GetString(b),
+            byte[] b => GoUtf8.Decode(b),
             GoJsonRaw r => r.Raw ?? "",
             var v => GoJsonWriter.TryMarshal(v, null, null, out var error) ?? throw new GoError(error ?? "json: unsupported value"),
         }))
-        .Action("unmarshalJSON", 1, (c, _) => SetRaw(c, Encoding.UTF8.GetString(SecurityBinds.Bytes(c.Vm, c.Args, 0))))
+        .Action("unmarshalJSON", 1, (c, _) => SetRaw(c, GoUtf8.Decode(SecurityBinds.Bytes(c.Vm, c.Args, 0))))
         .MarshalJson(j => j.ToString())
         .Stringer(j => j.ToString());
 
@@ -147,8 +147,8 @@ internal static class ModelBinds
             if (Arg(c, 0) is Dictionary<string, object?> data) r.Load(data);
         })
         .Method("getString", 1, (c, r) => c.Vm.NewString(r.GetString(c.String(0))))
-        .Method("getInt", 1, (c, r) => JSValue.Number(r.GetInt(c.String(0))))
-        .Method("getInt64", 1, (c, r) => JSValue.Number(r.GetInt(c.String(0))))
+        .Method("getInt", 1, (c, r) => JSValue.Number(r.GetInt64(c.String(0)))) // Go's int has 64 bits
+        .Method("getInt64", 1, (c, r) => JSValue.Number(r.GetInt64(c.String(0))))
         .Method("getFloat", 1, (c, r) => JSValue.Number(r.GetFloat(c.String(0))))
         .Method("getBool", 1, (c, r) => JSValue.Bool(r.GetBool(c.String(0))))
         .Method("getStringSlice", 1, (c, r) => c.Return(r.GetStringSlice(c.String(0))))
@@ -184,8 +184,8 @@ internal static class ModelBinds
         .Method("unhide", 0, (c, r) => c.Return(r.Unhide(c.Strings(0))))
         .Method("withCustomData", 1, (c, r) => c.Return(r.WithCustomData(c.Bool(0))))
         .Method("ignoreEmailVisibility", 1, (c, r) => c.Return(r.IgnoreEmailVisibility(c.Bool(0))))
-        .Method("customData", 0, (c, r) => c.Return(r.CustomData()))
-        .Method("publicExport", 0, (c, r) => c.Return(PublicExport(r)))
+        .Method("customData", 0, (c, r) => LiveViews.ToJs(c.Vm, r.CustomData()))
+        .Method("publicExport", 0, (c, r) => LiveViews.ToJs(c.Vm, PublicExport(r)))
         .Method("expand", 0, (c, r) => c.Return(r.GoGet("expand")))
         .Action("setExpand", 1, (c, r) => r.Set("expand", Arg(c, 0)))
         .Action("mergeExpand", 1, (c, r) =>
@@ -214,7 +214,7 @@ internal static class ModelBinds
         .Method("newFileToken", 0, (c, r) => c.Vm.NewString(Jwt.CreateFile(AuthCollection(r), r)))
         .Method("getRaw", 1, (c, r) => c.Return(r.GetRaw(c.String(0))))
         .Action("setRaw", 2, (c, r) => r.SetRaw(c.String(0), Arg(c, 1)))
-        .Method("fieldsData", 0, (c, r) => c.Return(r.Collection.Fields.ToDictionary(f => f.Name, f => r.GoGet(f.Name), StringComparer.Ordinal)))
+        .Method("fieldsData", 0, (c, r) => LiveViews.ToJs(c.Vm, r.Collection.Fields.ToDictionary(f => f.Name, f => r.GoGet(f.Name), StringComparer.Ordinal)))
         // json.Unmarshal of the field's text into the value (a DynamicModel or a model; a plain object is only Go's copy)
         .Action("unmarshalJSONField", 2, (c, r) => UtilBinds.UnmarshalText(r.GetString(c.String(0)), Arg(c, 1)))
         .Method("replaceModifiers", 1, (c, r) => Arg(c, 0) is Dictionary<string, object?> data ? c.Return(r.ReplaceModifiers(data)) : JSValue.Null)
@@ -223,7 +223,7 @@ internal static class ModelBinds
             var name = c.String(0);
             return c.Return(r.Collection.Fields.FirstOrDefault(f => f.Type == "file" && r.GetStringSlice(f.Name).Contains(name, StringComparer.Ordinal)));
         })
-        .Method("dbExport", 1, (c, r) => c.Return(r.Collection.Fields.ToDictionary(f => f.Name,
+        .Method("dbExport", 1, (c, r) => LiveViews.ToJs(c.Vm, r.Collection.Fields.ToDictionary(f => f.Name,
             f => f.Type == "password" ? r.GoGet(f.Name + ":hash") : r.GetRaw(f.Name), StringComparer.Ordinal)))
         .Action("postScan", 0, (_, r) => r.PostScan())
         .Method("pk", 0, (c, r) => c.Vm.NewString(r.Id))

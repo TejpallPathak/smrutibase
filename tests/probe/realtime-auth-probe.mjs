@@ -119,8 +119,8 @@ try {
   // requests of the same moment are logged in any order
   const refused = (logs.json?.items ?? []).map((item) => `${item.data.status} ${item.message} ${JSON.stringify(item.data.error ?? '')} ${JSON.stringify(item.data.details ?? '')}`);
   for (const entry of refused.sort()) line('log', entry);
-  const ips = await api('GET', '/api/logs?perPage=6&sort=-created,-id&filter=' + encodeURIComponent("data.url = '/api/realtime' && data.method = 'POST'"), undefined, su);
-  // (sorted: entries written in the same millisecond come back in either order)
+  const ips = await api('GET', '/api/logs?perPage=200&filter=' + encodeURIComponent("data.url = '/api/realtime' && data.method = 'POST'"), undefined, su);
+  // all of them, sorted: which ones are the last few depends on when each was logged
   line('log ips', (ips.json?.items ?? []).map((item) => `${item.data.status} ${item.data.userIP}`).sort().join(', '));
 } finally {
   for (const ac of conns) ac.abort();

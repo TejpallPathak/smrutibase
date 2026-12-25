@@ -196,7 +196,7 @@ internal static partial class BatchApi
             throw;
         }
 
-        if (form?.Parts is { } parts) AttachFiles(parts, items);
+        if (form?.Multipart is { } parts) AttachFiles(parts.Files, items);
         return (doc, items);
     }
 
@@ -250,13 +250,13 @@ internal static partial class BatchApi
         };
     }
 
-    private static void AttachFiles(IFormCollection form, List<Item> items)
+    private static void AttachFiles(IFormFileCollection files, List<Item> items)
     {
         for (var i = 0; i < items.Count; i++)
         {
             var dot = $"requests.{i}.";
             var bracket = $"requests[{i}].";
-            foreach (var file in form.Files)
+            foreach (var file in files)
             {
                 var key = file.Name.StartsWith(dot, StringComparison.Ordinal) ? file.Name[dot.Length..]
                     : file.Name.StartsWith(bracket, StringComparison.Ordinal) ? file.Name[bracket.Length..]

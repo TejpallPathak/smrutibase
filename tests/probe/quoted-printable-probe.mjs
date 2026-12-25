@@ -96,6 +96,25 @@ try {
   };
   await upload('good', zip);
   await upload('bad', 'no zip');
+  // forms that stop too early or have odd parts, posted as a record, to a hook and as a backup
+  const odd = {
+    'no end': '--B\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc', 'no end, a line break': '--B\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n', 'only the start': '--B', 'only the start line': '--B\r\n', nothing: '', 'only the end': '--B--\r\n', 'only the end, no line break': '--B--',
+    'another boundary': '--C\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n--C--\r\n', 'text before and after': 'before\r\n--B\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\nafter', 'line feeds alone': '--B\nContent-Disposition: form-data; name="title"\n\nabc\n--B--\n',
+    'no headers': '--B\r\n\r\nabc\r\n--B--\r\n', 'no colon': '--B\r\nContent-Disposition form-data\r\n\r\nabc\r\n--B--\r\n', 'a folded header': '--B\r\nContent-Disposition: form-data;\r\n name="title"\r\n\r\nabc\r\n--B--\r\n', 'a header that starts with a blank': '--B\r\n Content-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\n', 'a control byte in a header': '--B\r\nContent-Disposition: form-data; name="ti\u0001tle"\r\n\r\nabc\r\n--B--\r\n',
+    'a boundary with blanks': '--B  \r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--  \r\n', 'nearly a boundary': '--B\r\nContent-Disposition: form-data; name="title"\r\n\r\na\r\n--Bx\r\n--\r\n-B\r\n--B--\r\n', 'an empty value': '--B\r\nContent-Disposition: form-data; name="title"\r\n\r\n\r\n--B--\r\n', 'a value that is missing': '--B\r\nContent-Disposition: form-data; name="title"\r\n\r\n--B--\r\n', 'a byte order mark': '--B\r\nContent-Disposition: form-data; name="title"\r\n\r\n\ufeffabc\r\n--B--\r\n',
+    'a part without a name': '--B\r\nContent-Disposition: form-data\r\n\r\nx\r\n--B\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\n', 'a part without a disposition': '--B\r\nX: y\r\n\r\nx\r\n--B\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\n', 'another charset': '--B\r\nContent-Disposition: form-data; name="title"\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\ncaf\u00e9\r\n--B--\r\n',
+    '1000 parts': body(...Array.from({ length: 1000 }, () => ['title', 'x', null, null])), '1001 parts': body(...Array.from({ length: 1001 }, () => ['title', 'x', null, null])), '10000 headers': `--B\r\n${'X: y\r\n'.repeat(9999)}Content-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\n`, '10001 headers': `--B\r\n${'X: y\r\n'.repeat(10000)}Content-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\n`,
+    'a long header': `--B\r\nX: ${'y'.repeat(100000)}\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\n`, 'a long line before': `${'y'.repeat(5000)}\r\n--B\r\nContent-Disposition: form-data; name="title"\r\n\r\nabc\r\n--B--\r\n`,
+  };
+  for (const [name, text] of Object.entries(odd)) {
+    await record(`form with ${name}`, text);
+    for (const path of ['form', 'reader']) {
+      const [status, r] = await post(`/${path}`, text);
+      console.log(`${path} with ${name}: ${status} ${(Array.isArray(r) ? r : [r]).map((x) => long(JSON.stringify(x))).join(' ')}`);
+    }
+    const [status, answer] = await post('/api/backups/upload', text, token);
+    console.log(`backup with ${name}: ${status} ${long(JSON.stringify(answer))}`);
+  }
 } finally {
   await server.stop();
   rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

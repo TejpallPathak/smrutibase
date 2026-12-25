@@ -68,6 +68,8 @@ Follow the existing patterns:
 - Angular standalone components live in `src/admin-ui/src/app/`; add a route in `routes.ts`.
 - Use `pb.ts` (the SDK client).
 - Dialogs are native `<dialog>` elements opened with `showModal()`. Something that can't be undone for many records asks for the name with `sb-confirm-name` (`confirm-name.ts`). A field type's new option is one line in `field-options.ts`. Put a large form or dialog in `@defer (on immediate)` inside its `@if`, so the page that opens it stays small (`records.ts`).
+- When a call's parameters, answers or errors change, change what the API preview says about it: `src/admin-ui/src/app/api-docs.ts`, plain data that `tests/probe/api-preview-probe.mjs` runs and compares.
+- Check a new page at a phone's width too (390 px): no part of it may be wider than the screen.
 - Add a step to `tests/admin/admin.mjs` that does the action in the UI and checks the result through the API.
 - After a click that adds an element (a field row, a table row), wait for it before using `.last()` or `.nth()`: the UI renders a moment later, and `.last()` would still find the old element.
 - An input with a bound `[name]` and `ngModel` has no `name` attribute in the DOM (the binding goes to `ngModel`), so a test can't find it with `input[name=...]`. Give it `[attr.aria-label]` and find it by that.

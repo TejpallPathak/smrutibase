@@ -10,10 +10,10 @@ What is built, what is open, and the technical decisions behind the code. Commen
 
 | # | Task | Notes |
 |---|---|---|
-| E1 | Admin UI: what PocketBase's still has and ours lacks | API preview docs, the relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions |
+| E1 | Admin UI: what PocketBase's still has and ours lacks | A rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions. The API preview (B46) and the relations diagram (B47) are done |
 | E2 | Automatic HTTPS (`serve domain.com`) and the `update` command | Today TLS ends at a reverse proxy. Built-in HTTPS on Linux would load OpenSSL, which the server avoids on purpose, so it needs a design first |
 | E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
-| T6 | Tests for what `tools/coverage.mjs` lists first | 83.8% of the lines were reached on 2026-12-25 (Windows x64). The largest parts without a test: the HTML parser's rare modes (an email's plain text), `os.Root` and `$os.cmd`'s rare members, printing and quoting in `$template`, dates in unusual formats, BMP thumbnails. Code for Linux and macOS counts as not reached on Windows |
+| T6 | Tests for what `tools/coverage.mjs` lists first | 87.6% of the lines were reached on 2026-12-25 (Windows x64), after 83.8% the day it was first measured. Done so far: B42 to B45, six new probes and 1,564 of the HTML parser's own test documents. Next: `os.Root` and `$os.cmd`'s rare members, the SMTP client's rare answers, legacy bash completion. Code for Linux and macOS counts as not reached on Windows |
 
 ## Decisions
 
@@ -73,6 +73,10 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | B39 | JSON nested up to 10,000 levels in every program on the library | Every walk over JSON is a loop, and `Json.Parse` limits what one text may cost (`Core/Json.cs`, `tests/unit/Json`, the hooks suite) |
 | B40 | `$os`, `$http` and time zones on Linux and macOS as PocketBase has them there | The first run of every probe on Linux (2026-12-24) found what no test had compared there: `rename`, `removeAll`, `truncate` and `openRoot` with Go's errors, a rename that never replaces an empty folder, a folder's size, the name server in a failed lookup, and the local zone's name when `TZ` is set. The first run on macOS and ARM64 (the same day) found the rest: thumbnails with the pixels PocketBase gives them on ARM64, a folder's real size, and `$os.getwd()` with a short Windows name or a linked folder as given (`Core/GoOsFiles.cs`, `Core/GoUnixStat.cs`, `Core/GoHttp/GoNetErrors.cs`, `Core/GoZoneInfo.cs`, `Core/Thumbs.cs`, `tests/unit/Files`) |
 | B41 | Form parts sent as quoted-printable | Decoded as Go's `mime/multipart` does, in values, files, batches and backup uploads (`Core/Router/GoQuotedPrintable.cs`). Before (also in 0.1.1), the text was stored as it was sent, a file too. `tools/coverage.mjs` showed that no test had ever run the decoder. `quoted-printable-probe.mjs`: 151 lines, identical |
+| B42 | Multipart forms read as Go's `mime/multipart` reads them | A port of `ReadForm` with its limits (`Core/Router/GoMultipart.cs`) replaces ASP.NET Core's form reader (2026-12-25). Before (also in 0.1.1), one part without a usable `Content-Disposition` failed the whole form, a part's name in capitals was lost, and errors had .NET's texts. `quoted-printable-probe.mjs` (267 lines) and the headers part of `go-texts-js-probe.mjs` |
+| B43 | Numbers and values that hooks hand to the database and to templates | A whole number past 32 bits (`Date.now()`) stays an integer, as in goja: in an SQL parameter it was a decimal (`1709168523000.0` in a text column), and `record.getInt` cut it to 32 bits (both also in 0.1.1). In `$template`, a record's number is a float64 (`printf "%.2f"` failed for whole ones), query rows work with `range`, and JSON fields print as JSON. `values-js-probe.mjs`: 409 lines, identical |
+| B44 | File types, time zone archives, BMP thumbnails and text from broken bytes as in Go | An Office file with only a document summary is recognised (C# read `"\x05D"` as one character), a `ZONEINFO` archive is read as Go reads it, BMP files go through a port of Go's reader (`Core/BmpDecoder.cs`), and bytes that aren't valid text give one U+FFFD each. `file-types-probe.mjs` (2,214 files), `zones-js-probe.mjs` (2,297 lines) and `bytes-js-probe.mjs` (370 lines), identical |
+| B45 | A failed login alert never refuses a sign-in | As in PocketBase, whatever goes wrong while the device of a sign-in is stored or its email is sent is logged, and the user is signed in (`RecordsApi`, `concurrent-sign-ins-probe.mjs`). Before (also in 0.1.1), one user's first sign-ins at the same moment could get a 400 (28 of 288 in the probe), and so did every sign-in when a hook on `_authOrigins` threw. Found by CI: the memory probe signs one user in several times at once |
 | B15 | WebP thumbnails | `Core/WebP/`, `webp-thumbs-probe.mjs` |
 | B16 | JSON text escaped as Go's json v2 escapes it | `Core/GoJsonEncoder.cs`, `json-text-probe.mjs` |
 | B17, B19 | Request bodies read as PocketBase's `BindBody` reads them: JSON, forms, `@jsonPayload`, and Go's error texts in the log | `Core/GoShape.cs`, `body-probe.mjs`, `json-body-probe.mjs`, `form-body-probe.mjs`. One difference on purpose: a form never opens a collection rule it doesn't send (PocketBase turns a locked rule into a public one there) |
@@ -93,6 +97,8 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | B35 | Admin UI: rate limits and the backup schedule | `src/admin-ui/src/app/settings.ts` |
 | B36 | The SQL console, emptying the log, the OAuth2 provider list, a view query's dry run | `Api/SqlApi.cs`, `superuser-tools-probe.mjs` |
 | B37 | Admin UI: every field option, indexes, a record picker, bulk delete, account actions, the SQL console page | `src/admin-ui/src/app/` |
+| B46 | Admin UI: the API preview | For each collection: how an app lists, views, creates, updates, deletes, watches and batches its records, gets its files and signs its users in, with examples in JavaScript, Dart and curl, the collection's own fields and rules, and sample answers (2026-12-26). `api-preview-probe.mjs` runs every JavaScript and curl example on both servers and compares each sample answer with the real one; the Dart examples are written by the same rules but not run |
+| B47 | Admin UI: the collections overview | A diagram of the collections with a line for each relation, and one rule at a time across all collections (2026-12-26). Tables stand left of the ones they point to, so arrows run to the right; PocketBase puts them into five columns by name. It scrolls with touch, wheel and keyboard, and each relation is also written in its field's row (`src/admin-ui/src/app/overview.ts`, `relations-layout.ts`) |
 
 ### The steps of B9
 
@@ -133,8 +139,8 @@ The numbers and methods are in [RESULTS §3](RESULTS.md).
 
 | # | Task | Result |
 |---|---|---|
-| T1 | One suite of every probe, with a verdict | 72 probes, about 16,000 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
-| T2 | Unit tests | 263 tests in one xUnit project (`tests/unit`), with 317 cases from PocketBase's own Go tests; it replaced three check programs |
+| T1 | One suite of every probe, with a verdict | 79 probes, about 22,900 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
+| T2 | Unit tests | 264 tests in one xUnit project (`tests/unit`), with 317 cases from PocketBase's own Go tests and 1,564 documents of the HTML parser's; it replaced three check programs |
 | T3 | One process for every change | `tools/check.mjs --pr` locally, the same tests in CI in parallel jobs with one verdict, and a guard that a change has a test (D26) |
 | T4 | A script that shows which code no test reaches | `node tools/coverage.mjs` (Windows x64, about five minutes): the suites on builds that count the lines they run, then the files and methods with the most lines left (2026-12-25). It found B41 on its first day |
 | T5 | Probes that pass on slow machines too | They wait for the event itself, not for a fixed time (`tests/lib/logs.mjs`, `sent` in `tests/lib/smtp.mjs`), and downloads try again (`tools/download.mjs`). All 70 passed twice in a row on 4 of 28 CPUs (2026-12-24, Windows x64) |

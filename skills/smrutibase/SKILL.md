@@ -117,11 +117,13 @@ const page = await pb.collection("notes").getList(1, 20, {
 console.log(page.items.map((n) => n.title).join())
 ```
 
+For any other call, open the collection in the admin UI and press "API preview": it shows each one with this collection's fields and rules, in JavaScript, Dart and curl, and what the server answers.
+
 A failed call throws a `ClientResponseError` with `status` and `response.data`, which names each wrong field: `{ title: { code, message } }`. Show those messages in the form.
 
 ## 5. Check it
 
-Before you say it works, try the rules as the wrong person: with no sign-in, and as a second user who asks for the first one's records. Raw requests show it best, because a frontend hides what it doesn't ask for.
+Before you say it works, try the rules as the wrong person: with no sign-in, and as a second user who asks for the first one's records. Raw requests show it best, because a frontend hides what it doesn't ask for. The admin UI's "Collections overview" has a "Rules" tab that shows one rule across all collections: anything in red is open to everybody.
 
 ## Keep it safe
 

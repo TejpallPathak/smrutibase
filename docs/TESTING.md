@@ -58,11 +58,11 @@ This holds for the maintainer, for agents, and for every contributor.
 | The engine's binding layer | `tests/jsvm/` |
 | Migrations or the command line | `tests/migrations/`, `cli-flags-probe.mjs` |
 | Something that keeps memory, files or connections | `memory-probe.mjs` or `vm-memory-probe.mjs` |
-| Writes that meet at the same time | `concurrent-updates-probe.mjs`, `write-group-probe.mjs` |
+| Writes that meet at the same time | `concurrent-updates-probe.mjs`, `concurrent-sign-ins-probe.mjs`, `write-group-probe.mjs` |
 | The admin UI | A walk-through step in `tests/admin/admin.mjs` |
 | The package, or how a program is built | `tests/sample/` |
 | A command, a flag, or anything the skill for app builders tells its reader | `skills/smrutibase/` itself, whose examples `tests/skill/skill.mjs` runs |
-| A script in `tools/` | `tests/tools/` |
+| A script in `tools/`, or a function of the admin UI that needs no browser | `tests/tools/` |
 | A number or a script that documents and skills name | `tests/unit/Repository/` checks that they agree |
 | How it runs on another system or CPU | `matrix.yml` |
 
@@ -121,10 +121,12 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the embedded admin UI works, and how its load cost compares with PocketBase's.
 - **What it does:**
   1. **Load cost:** cold loads in new browser contexts, interleaved between the two servers, median of N runs. It measures time to the sign-in form, bytes transferred, and time from sign-in to the collections list.
-  2. **Walk-through:** 39 steps, each checked against the REST API:
+  2. **Walk-through:** 41 steps, each checked against the REST API:
      - sign in
      - open a collection
      - filter
+     - the API preview (B46): it shows the collection's own rule and fields, the arrow keys change the language, the example is copied as shown, "Batch" is marked as off, Escape gives the focus back, and no topic is wider than a phone's screen
+     - the collections overview (B47): a table for each collection and a line for each relation, `notes` left of `users`, the focus brings out a collection's relations, and seven rules read as the API has them
      - create a record
      - delete a record
      - logs
@@ -170,6 +172,7 @@ To see that a new test catches the change, run it once against a build without i
 
 - **Proves:** the library's own parts are right, each on its own, without a server. A failure names the part that broke.
 - **What it does** (xUnit v3, `dotnet test`):
+  - **The HTML parser's own documents** (`Mail/HtmlParserTests.cs`): 1,564 documents of golang.org/x/net/html's tests with the tree Go makes of each (the plain text of an email comes from this parser). `tools/gen-go-tests.mjs` copies them, at the version PocketBase uses, into `vectors/html.json`.
   - **PocketBase's own test tables** (`PocketBase/`, 317 cases of 39 of its Go tests) run on the ports of the same code: filters, sorting and functions, indexes, the field picker, dates, tokens, encryption, the tokenizer, cron expressions, names and lists. `tools/gen-go-tests.mjs` copies the tables from PocketBase's source at the pinned version, checked against Go's public checksum log. After raising the PocketBase version, run it: PocketBase's new cases then fail here until the port follows.
   - **Hooks and cron** (`Hooks/`): the cases of PocketBase's `tools/hook` and `tools/cron` tests, translated to C#. The start and stop test runs in real time.
   - **Crypto without OpenSSL** (`Crypto/`): SHA-256/384/512, HMAC and MD5 against the FIPS 180-4, RFC 4231 and RFC 1321 vectors and, on 5,000 random inputs, the platform; AES-GCM against the test cases of its specification and the platform; RSA, Ed25519 (RFC 8032) and ES256 signatures and PEM keys against the platform's; bcrypt salts; random strings (chi-square); Go's base64. SmrutiBase uses its own code here so that Linux needs no OpenSSL (RESULTS §7.2).
@@ -181,7 +184,7 @@ To see that a new test catches the change, run it once against a build without i
   - **The repository** (`Repository/`): one version number everywhere; the scripts that documents and skills name exist, their links work, and the test skill expects the same results as `CLAUDE.md`.
 - **Run:** `dotnet test --project tests/unit -c Release` (one class: add `--filter-class "*PickerTests"`)
 - **Pass:** `failed: 0`.
-- **Last result:** 263 tests on Windows x64 (2026-12-24), one of them for Linux and macOS only.
+- **Last result:** 264 tests on Windows x64 (2026-12-25), one of them for Linux and macOS only.
 - On macOS the curve constants are checked against their published values only: Apple's crypto can't export a named curve ("Only named curves are supported on this platform").
 
 ### 4b. Custom routes and request hooks: `tests/hooks/`
@@ -335,8 +338,8 @@ To see that a new test catches the change, run it once against a build without i
      - promise jobs, use from many threads one after another, use from a second thread refused, 8 VMs in parallel, and a leak check over 3,000 rounds (objects, strings, atoms, allocations and handles)
   4. Prints the stack table (the JS stack each kind of thread gets and the recursion depth it reaches) and a timing table.
 - **Run:** `node tests/jsvm/jsvm.mjs` (`--rid=<rid>` to build for another target where the compiler allows it; `--quickjs-lib=<path>` to use a library built elsewhere, as the distro containers do; `--no-build` to run the last build again)
-- **Pass:** the last line reads `jsvm: all checks passed (230 checks)`.
-- **Last result:** 230/230 on Windows x64 (2026-12-25), with 0 IL/AOT warnings. In CI it passes on Linux x64 and ARM64, Windows ARM64 and macOS, and the distro builds pass on Ubuntu 20.04 and 24.04, Debian 11, AlmaLinux 8, Fedora and two Alpine versions. With the server's 16 MB thread stacks, JavaScript recursed 15,634 levels on Fedora, 22,929 on Alpine and 3,710 on Windows, where MSVC gives the interpreter loop larger stack frames.
+- **Pass:** the last line reads `jsvm: all checks passed (233 checks)`.
+- **Last result:** 233/233 on Windows x64 (2026-12-25), with 0 IL/AOT warnings. In CI it passes on Linux x64 and ARM64, Windows ARM64 and macOS, and the distro builds pass on Ubuntu 20.04 and 24.04, Debian 11, AlmaLinux 8, Fedora and two Alpine versions. With the server's 16 MB thread stacks, JavaScript recursed 15,634 levels on Fedora, 22,929 on Alpine and 3,710 on Windows, where MSVC gives the interpreter loop larger stack frames.
 
 ### 4f. JavaScript hooks: `tests/jshooks/`
 
@@ -392,12 +395,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 72 probes, about 16,000 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 79 probes, about 22,900 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 72 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 72 on Windows x64 (2026-12-25). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 79 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 79 on Windows x64 (2026-12-26). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -415,7 +418,14 @@ To see that a new test catches the change, run it once against a build without i
   - `write-group-probe.mjs` (C1, 2026-12-22: record writes that share a transaction. 200 requests at a time on one `UNIQUE` value, refused writes among good ones, creates, updates, deletes and batches that must add up, and the server killed in the middle of a load: every write that was answered must still be there. Each line must say `ok`, on both servers)
   - `slow-reads-probe.mjs` (C3, 2026-12-22: how long single-record views take while 8 slow lists run on 2 CPUs; it prints timings, so nothing to compare line by line)
   - `json-body-probe.mjs` (B25 and B19, 2026-12-22: broken bodies with Go's error texts, and values nested up to 10,001 levels, rules that read a JSON value of the body, 512 lines)
-  - `quoted-printable-probe.mjs` (B41, 2026-12-25: form parts sent as quoted-printable, 151 lines)
+  - `quoted-printable-probe.mjs` (B41 and B42, 2026-12-25: form parts sent as quoted-printable, and odd or broken forms, 267 lines)
+  - `go-texts-js-probe.mjs` (T6, 2026-12-25: the texts of Go's `fmt`, `strconv`, `time` and `mime`, 609 lines; a third argument runs some groups only, for example `printf,dates`)
+  - `values-js-probe.mjs` (B43, 2026-12-25: large whole numbers, and the values of records and query rows in templates, 409 lines)
+  - `file-types-probe.mjs` (B44, 2026-12-25: the detected type of 2,214 files made by the probe)
+  - `api-preview-probe.mjs` (B46, 2026-12-26: the examples and sample answers of the admin UI's API preview, for 12 kinds of collection. It needs `curl`. A third argument names one collection, and a line with `WRONG` says what isn't true)
+  - `zones-js-probe.mjs` (B44, 2026-12-25: time zones from an archive and a folder made by the probe, 2,297 lines)
+  - `bytes-js-probe.mjs` (B44, 2026-12-25: bytes that aren't valid text, and BMP thumbnails, 370 lines)
+  - `concurrent-sign-ins-probe.mjs` (B45, 2026-12-25: first sign-ins of one user at the same moment, and a hook that throws while the device is stored, 8 lines)
   - `form-body-probe.mjs` (B19, 2026-12-22: form bodies on the settings, collections and batch routes, 143 lines)
   - `encryption-probe.mjs` (B11, 2026-12-22: `--encryptionEnv` with right, wrong and missing keys and broken stored values, each server on the other's data; `--restore` adds SmrutiBase's restore checks)
   - `json-text-probe.mjs` (B16, 2026-12-22: the exact bytes of JSON answers, 58 lines)

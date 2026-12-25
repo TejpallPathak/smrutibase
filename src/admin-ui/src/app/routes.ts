@@ -20,6 +20,7 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', redirectTo: 'collections' },
       { path: 'collections', loadComponent: () => import('./records').then((m) => m.Records) },
       { path: 'collections/:name', loadComponent: () => import('./records').then((m) => m.Records) },
+      { path: 'overview', loadComponent: () => import('./overview').then((m) => m.Overview) },
       { path: 'import-export', loadComponent: () => import('./collections-io').then((m) => m.CollectionsIo) },
       { path: 'logs', loadComponent: () => import('./logs').then((m) => m.Logs) },
       { path: 'backups', loadComponent: () => import('./backups').then((m) => m.Backups) },

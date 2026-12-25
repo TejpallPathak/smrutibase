@@ -117,7 +117,11 @@ using (var vm = new JsVm())
 {
     Equal("int", 3L, Run(vm, "1 + 2"));
     Equal("double", 0.30000000000000004, Run(vm, "0.1 + 0.2"));
-    Equal("2**53", 9007199254740992.0, Run(vm, "2 ** 53"));
+    // goja's floatToValue: a whole number up to 2^53 is an int64, also where QuickJS keeps a double
+    Equal("2**53", 9007199254740992L, Run(vm, "2 ** 53"));
+    Equal("2**53 + 2", 9007199254740994d, Run(vm, "2**53 + 2"));
+    Equal("-(2**53)", -9007199254740992L, Run(vm, "-(2**53)"));
+    Equal("Date.UTC", 1706745600000L, Run(vm, "Date.UTC(2024, 1, 1)"));
     Check("-0", Run(vm, "-0") is double nz && nz == 0 && double.IsNegative(nz), Show(Run(vm, "-0")));
     Check("NaN", Run(vm, "0 / 0") is double nan && double.IsNaN(nan));
     Equal("string", "abc", Run(vm, "'a' + 'bc'"));
@@ -183,7 +187,7 @@ using (var vm = new JsVm())
     Equal("ToJs round trip", "{b:1L,a:[\"x\",bytes[1,2]],d:" + Show(new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc)) + "}", Show(Run(vm, "m")));
     Equal("ToJs date in JS", "2026-01-02T03:04:05.000Z", Run(vm, "m.d.toISOString()"));
     Equal("ToJs bytes in JS", "Uint8Array 2", Run(vm, "m.a[1].constructor.name + ' ' + m.a[1].length"));
-    Equal("ToJs long beyond int32", 1099511627776.0 * 1024, Run(vm, "makeMap().big * 1024"));
+    Equal("ToJs long beyond int32", 1099511627776L * 1024, Run(vm, "makeMap().big * 1024"));
     var parsed = vm.ParseJson("{\"a\":[1,2,{\"b\":\"स्मृति\"}],\"c\":null,\"d\":1.5e300}");
     Equal("JSON round trip", "{\"a\":[1,2,{\"b\":\"स्मृति\"}],\"c\":null,\"d\":1.5e+300}", vm.Stringify(parsed));
     vm.Free(parsed);

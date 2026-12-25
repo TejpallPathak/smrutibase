@@ -34,7 +34,7 @@ internal static class CollectionBinds
         {
             null => new GoJsonRaw(null),
             GoJsonRaw r => r,
-            byte[] b => new GoJsonRaw(Encoding.UTF8.GetString(b)),
+            byte[] b => new GoJsonRaw(GoUtf8.Decode(b)),
             var other => new GoJsonRaw(GoCast.ToString(other)),
         })
         // the auth options (Go's embedded collectionAuthOptions)

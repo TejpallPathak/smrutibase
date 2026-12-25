@@ -50,9 +50,9 @@ internal static class GoHtmlEscapers
     // an argument as the any a Go func receives: a nil interface is Invalid (nil)
     static GoValue Unwrap(GoValue v)
     {
-        while (v.Kind == GoKind.Interface)
+        while (v.HasElem)
         {
-            if (v.IsNil) return GoValue.Invalid;
+            if (v.IsNil) return v.Kind == GoKind.Pointer ? v : GoValue.Invalid;
             v = v.Elem();
         }
         return v;
@@ -428,6 +428,9 @@ internal static class GoHtmlEscapers
             GoKind.Complex64 or GoKind.Complex128 => v.Complex,
             _ when v.Type!.IsInt => v.Int,
             _ when v.Type!.IsUint => (long)v.Uint,
+            _ when v.Type == GoTType.JsonRaw => new GoJsonRaw(v.Type.StringOf!(v)),
+            _ when v.Type == GoTType.JsonMap && v.Data is null => new Dictionary<string, object?>(),
+            _ when v.Type == GoTType.JsonArray && v.Data is null => new List<object?>(),
             GoKind.Map when v.Data is ExportedMap m => m.Raw,
             GoKind.Slice when v.Data is ExportedSlice l => l.Raw,
             GoKind.Slice when v.Data is byte[] bytes => bytes,
@@ -446,7 +449,8 @@ internal static class GoHtmlEscapers
             if (a.IsValid && a.Type == GoTType.JS) return a.Str;
             if (a.IsValid && a.Type == GoTType.JSStr) return "\"" + a.Str + "\"";
             // a fmt.Stringer that isn't a json.Marshaler is written as its String() (time.Month, time.Duration, ...)
-            raw = a.IsValid && a.Type?.StringOf is { } stringOf ? stringOf(a) : ToRaw(a);
+            raw = a.IsValid && a.Data is GeoPoint point ? point.ToString()
+                : a.IsValid && a.Type is { StringOf: { } stringOf, IsJson: false } ? stringOf(a) : ToRaw(a);
         }
         else
         {

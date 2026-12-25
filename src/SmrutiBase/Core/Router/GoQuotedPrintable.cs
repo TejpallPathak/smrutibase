@@ -1,5 +1,4 @@
 using System.Globalization;
-using Microsoft.AspNetCore.WebUtilities;
 using SmrutiBase.GoHttp;
 
 namespace SmrutiBase;
@@ -14,8 +13,6 @@ namespace SmrutiBase;
 /// <param name="atEnd">Whether nothing follows, asked without reading on; without it, a byte is read to find out.</param>
 internal sealed class GoQuotedPrintable(Func<Memory<byte>, CancellationToken, ValueTask<int>> source, Func<CancellationToken, ValueTask<bool>>? atEnd = null) : Stream
 {
-    private const string Header = "Content-Transfer-Encoding";
-
     // bufio.Reader's buffer, which holds one line at most
     private readonly byte[] _buffer = new byte[4096];
     private int _start, _end;
@@ -30,16 +27,6 @@ internal sealed class GoQuotedPrintable(Func<Memory<byte>, CancellationToken, Va
 
     /// <summary>Whether a part with this header is sent as quoted-printable (strings.EqualFold).</summary>
     public static bool Is(string encoding) => encoding.Equals("quoted-printable", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Makes a part of ASP.NET Core's reader give its decoded content, and takes the header away as Go does.</summary>
-    public static bool Decode(MultipartSection section)
-    {
-        if (section.Headers is not { } headers || !headers.TryGetValue(Header, out var value) || value.Count == 0 || !Is(value[0] ?? "")) return false;
-        headers.Remove(Header);
-        section.Body = new GoQuotedPrintable(section.Body.ReadAsync);
-        section.BaseStreamOffset = null; // a file is no longer a piece of the request's body
-        return true;
-    }
 
     // bufio.Reader.ReadSlice('\n'): the next line with its end, or what is left with io.EOF, or a full buffer with an error
     private async ValueTask ReadLineAsync(CancellationToken ct)

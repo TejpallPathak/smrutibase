@@ -1,3 +1,4 @@
+using SmrutiBase.GoHttp;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
@@ -91,24 +92,33 @@ internal static class BackupsApi
     {
         Req.RequireSuperuser(ctx);
         var required = new ApiException(400, Invalid, new Dictionary<string, FieldError> { ["file"] = ("validation_required", "Cannot be blank.") });
-        if (!MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var type) || !type.MediaType.Equals("multipart/form-data", StringComparison.OrdinalIgnoreCase))
-            throw required;
-        var boundary = HeaderUtilities.RemoveQuotes(type.Boundary).Value;
-        if (string.IsNullOrEmpty(boundary)) throw required;
-        var reader = new MultipartReader(boundary, ctx.Request.Body);
-        while (await reader.ReadNextSectionAsync(ctx.RequestAborted) is { } section)
+        // PocketBase answers the same for a request without a file and for a form it can't read
+        GoMultipartReader reader;
+        try
         {
-            if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var cd) || cd.Name.Value?.Trim('"') != "file") continue;
-            // Go's Part.FileName: the filename parameter through filepath.Base
-            var rawName = HeaderUtilities.RemoveQuotes(cd.FileNameStar.HasValue ? cd.FileNameStar : cd.FileName).Value ?? "";
-            var fileName = rawName.Length == 0 ? "" : GoFilepath.Base(rawName);
-            if (fileName.Length == 0) continue;
-            GoQuotedPrintable.Decode(section);
-            await s.Backups.SaveUploadAsync(section.Body, fileName, ctx.RequestAborted);
+            reader = GoRequestForm.NewMultipartReader(ctx.Request, ctx.Request.Body, allowMixed: false);
+        }
+        catch (GoNetError)
+        {
+            throw required;
+        }
+        // read as it arrives, without a copy of the whole backup first
+        while (true)
+        {
+            GoMultipartPart part;
+            try
+            {
+                part = await reader.NextPartAsync(raw: false, ctx.RequestAborted);
+            }
+            catch (GoNetError e)
+            {
+                throw e.InnerException as ApiException ?? required;
+            }
+            if (part.FormName() != "file" || part.FileName() is not { Length: > 0 } fileName) continue;
+            await s.Backups.SaveUploadAsync(part, fileName, ctx.RequestAborted);
             RequestEvent.WriteStatus(ctx, 204);
             return;
         }
-        throw required;
     }
 
     private static async Task Download(HttpContext ctx, AppState s, string key)

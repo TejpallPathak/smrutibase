@@ -1,8 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Primitives;
-using Microsoft.Net.Http.Headers;
 using SmrutiBase.GoHttp;
 
 namespace SmrutiBase;
@@ -69,6 +67,9 @@ internal sealed class GoMultipartForm
 {
     public Dictionary<string, List<string>> Value { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<GoFileHeader>> File { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The files in the order they were sent, as ASP.NET Core gives them.</summary>
+    public FormFileCollection Files { get; } = [];
 }
 
 /// <summary>
@@ -81,36 +82,20 @@ internal sealed class GoRequestForm(HttpContext ctx)
     // request.go's limit for a URL-encoded body
     private const int MaxFormSize = 10 << 20;
     private const string NotMultipart = "request Content-Type isn't multipart/form-data";
+    // PocketBase's router.DefaultMaxMemory
+    private const long MaxMemory = 16 << 20;
 
     private readonly RequestState? _state = StateOf(ctx);
-    private GoMultipartForm? _multipart;
 
     public GoUrlValues? Form { get; private set; }
     public GoUrlValues? PostForm { get; private set; }
 
-    /// <summary>The multipart body as the server's form reader read it.</summary>
-    public IFormCollection? Parts { get; private set; }
+    /// <summary>r.MultipartForm; null until the body was parsed.</summary>
+    public GoMultipartForm? Multipart { get; private set; }
 
     public static GoRequestForm Of(HttpContext ctx) => StateOf(ctx) is { } state ? state.Forms ??= new GoRequestForm(ctx) : new GoRequestForm(ctx);
 
     private static RequestState? StateOf(HttpContext ctx) => ctx.Items.TryGetValue(RequestEvent.StateKey, out var s) ? s as RequestState : null;
-
-    /// <summary>r.MultipartForm; null until the body was parsed.</summary>
-    public GoMultipartForm? Multipart
-    {
-        get
-        {
-            if (_multipart is not null || Parts is null) return _multipart;
-            var form = new GoMultipartForm();
-            foreach (var (key, list) in Parts) form.Value[key] = [.. list.Select(x => x ?? "")];
-            foreach (var file in Parts.Files)
-            {
-                if (!form.File.TryGetValue(file.Name, out var headers)) form.File[file.Name] = headers = [];
-                headers.Add(new GoFileHeader(file, FileStorage.OriginalName(file), file.Length));
-            }
-            return _multipart = form;
-        }
-    }
 
     /// <summary>
     /// Request.ParseForm: the URL-encoded body of a POST, PUT or PATCH, then the query's values after it. Returns Go's
@@ -143,7 +128,8 @@ internal sealed class GoRequestForm(HttpContext ctx)
     {
         var type = ctx.Request.Headers.ContentType is { Count: > 0 } sent ? sent[0] ?? "" : "";
         if (type.Length == 0) type = "application/octet-stream";
-        if (!GoMediaType.TryParse(type, out var media, out _, out var typeError)) media = "";
+        // a mistake in the parameters is an error, but the body is read all the same
+        if (GoMediaType.Parse(type, out var media, out var parameters, out var typeError)) typeError = GoMediaType.ParseParams(parameters);
         Exception? err = typeError is null ? null : new GoNetError(GoStr.FromText(typeError));
         if (media != "application/x-www-form-urlencoded") return (null, err);
         try
@@ -183,86 +169,39 @@ internal sealed class GoRequestForm(HttpContext ctx)
     {
         Exception? formError = null;
         if (Form is null) formError = await ParseFormAsync();
-        if (Parts is not null) return null;
-        // multipartReader(false)
-        var type = ctx.Request.Headers.ContentType is { Count: > 0 } sent ? sent[0] ?? "" : "";
-        if (type.Length == 0 || !GoMediaType.TryParse(type, out var media, out var parameters, out var typeError) || typeError is not null ||
-            media != "multipart/form-data")
-            return new GoProtocolError(NotMultipart);
-        if (!parameters.ContainsKey("boundary")) return new GoProtocolError("no multipart boundary param in Content-Type");
-        if (!ctx.Request.HasFormContentType) return new GoProtocolError(NotMultipart);
+        if (Multipart is not null) return null;
+        GoMultipartForm form;
         try
         {
-            Parts = await ReadPartsAsync(ctx.RequestAborted);
+            form = await NewMultipartReader(ctx.Request, ctx.Request.Body, allowMixed: false).ReadFormAsync(MaxMemory, ctx.RequestAborted, ctx.Response.RegisterForDispose);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or ApiException or GoNetError)
+        catch (GoNetError ex)
         {
-            return Error(ex);
+            return ex.InnerException as ApiException ?? (Exception)ex; // the body limit's 413
         }
-        foreach (var (key, list) in Parts)
+        foreach (var (key, values) in form.Value)
         {
-            Form!.Add(key, list.Select(x => x ?? ""));
-            PostForm!.Add(key, list.Select(x => x ?? ""));
+            Form!.Add(key, values);
+            PostForm!.Add(key, values);
         }
+        // a program's own ctx.Request.Form finds them too: the body can't be read again
+        ctx.Features.Set<IFormFeature>(new FormFeature(new FormCollection(form.Value.ToDictionary(x => x.Key, x => new StringValues([.. x.Value])), form.Files)));
+        Multipart = form;
         return formError;
     }
 
-    private static Exception Error(Exception ex) => ex is ApiException or GoNetError ? ex : new GoNetError(GoStr.FromText(ex.Message), ex);
-
-    // ASP.NET Core's FormFeature.InnerReadFormAsync for a multipart body, with two changes: the request's body limit in place
-    // of its own smaller ones, and a quoted-printable part is decoded, as Go's reader does.
-    private async Task<IFormCollection> ReadPartsAsync(CancellationToken ct)
+    /// <summary>Request.multipartReader: the reader for a multipart body, or Go's error for any other request.</summary>
+    public static GoMultipartReader NewMultipartReader(HttpRequest request, Stream body, bool allowMixed)
     {
-        var options = new FormOptions();
-        var max = (_state is null ? Apis.DefaultMaxBodySize : _state.BodyLimit) ?? long.MaxValue;
-        var values = new KeyValueAccumulator();
-        FormFileCollection? files = null;
-        if (ctx.Request.ContentLength != 0)
-        {
-            _ = MediaTypeHeaderValue.TryParse(ctx.Request.ContentType, out var type);
-            var boundary = HeaderUtilities.RemoveQuotes(type?.Boundary ?? default);
-            if (StringSegment.IsNullOrEmpty(boundary)) throw new InvalidDataException("Missing content-type boundary.");
-            if (boundary.Length > options.MultipartBoundaryLengthLimit)
-                throw new InvalidDataException($"Multipart boundary length limit {options.MultipartBoundaryLengthLimit} exceeded.");
-            var reader = new MultipartReader(boundary.ToString(), ctx.Request.Body)
-            {
-                HeadersCountLimit = options.MultipartHeadersCountLimit,
-                HeadersLengthLimit = options.MultipartHeadersLengthLimit,
-                BodyLengthLimit = max,
-            };
-            while (await reader.ReadNextSectionAsync(ct) is { } section)
-            {
-                if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition))
-                    throw new InvalidDataException("Form section has invalid Content-Disposition value: " + section.ContentDisposition);
-                GoQuotedPrintable.Decode(section);
-                if (disposition.IsFileDisposition())
-                {
-                    var part = new FileMultipartSection(section, disposition);
-                    if (!section.Body.CanSeek)
-                    {
-                        // in memory, or in a temporary file once it is larger
-                        section.Body = new FileBufferingReadStream(section.Body, options.MemoryBufferThreshold);
-                        ctx.Response.RegisterForDispose(section.Body);
-                    }
-                    await section.Body.DrainAsync(ct);
-                    // a piece of a body that is kept (a batch item's), or a buffer of its own
-                    var file = section.BaseStreamOffset is { } offset
-                        ? new FormFile(ctx.Request.Body, offset, section.Body.Length, part.Name, part.FileName)
-                        : new FormFile(section.Body, 0, section.Body.Length, part.Name, part.FileName);
-                    file.Headers = new HeaderDictionary(section.Headers);
-                    (files ??= []).Add(file);
-                }
-                else if (disposition.IsFormDisposition())
-                {
-                    var part = new FormMultipartSection(section, disposition);
-                    values.Append(part.Name, await part.GetValueAsync(ct));
-                }
-            }
-        }
-        if (ctx.Request.Body.CanSeek) ctx.Request.Body.Seek(0, SeekOrigin.Begin);
-        var form = values.HasValues || files is not null ? new FormCollection(values.GetResults(), files) : FormCollection.Empty;
-        // a program's own ctx.Request.Form finds them too
-        ctx.Features.Set<IFormFeature>(new FormFeature(form));
-        return form;
+        var type = request.Headers.ContentType is { Count: > 0 } sent ? sent[0] ?? "" : "";
+        var boundary = new GoMediaType.Param("boundary");
+        if (type.Length == 0 || !GoMediaType.Parse(type, out var media, out var parameters, out _)
+            || media != "multipart/form-data" && !(allowMixed && media == "multipart/mixed")
+            || GoMediaType.ParseParams(parameters, boundary) is not null)
+            throw new GoProtocolError(NotMultipart);
+        if (!boundary.IsSet) throw new GoProtocolError("no multipart boundary param in Content-Type");
+        return new GoMultipartReader(body, boundary.Value);
     }
+
+    private static Exception Error(Exception ex) => ex is ApiException ? ex : new GoNetError(GoStr.FromText(ex.Message), ex);
 }

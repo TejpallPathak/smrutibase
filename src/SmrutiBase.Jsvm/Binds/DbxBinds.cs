@@ -735,15 +735,12 @@ internal static class DbxBinds
     }
 
     /// <summary>
-    /// goja's export as Go sees it: a whole number is an int64 (JavaScript keeps them as doubles past int32), and a
-    /// function is a Go func; in lists and maps too.
+    /// goja's export as Go sees it: a function is a Go func, in lists and maps too.
     /// </summary>
     internal static object? Norm(object? value)
     {
         switch (value)
         {
-            case double d:
-                return Whole(d);
             case JsFunctionMarker:
                 return GoFuncValue.Instance;
             case List<object?> or Dictionary<string, object?>:
@@ -771,19 +768,9 @@ internal static class DbxBinds
         object? Step(object? v)
         {
             if (v is List<object?> or Dictionary<string, object?> && seen.Add(v)) open.Push(v);
-            return v switch
-            {
-                double d => Whole(d),
-                JsFunctionMarker => GoFuncValue.Instance,
-                _ => v,
-            };
+            return v is JsFunctionMarker ? GoFuncValue.Instance : v;
         }
     }
-
-    static object Whole(double d) =>
-        d == Math.Floor(d) && !double.IsInfinity(d) && !(d == 0 && double.IsNegative(d)) && d >= -9.2233720368547758E18 && d < 9.2233720368547758E18
-            ? (long)d
-            : d;
 
     // ---- DynamicModel -----------------------------------------------------------------------------------------------
 

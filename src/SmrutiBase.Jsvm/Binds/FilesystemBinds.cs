@@ -496,7 +496,7 @@ internal static class FilesystemBinds
     {
         var vm = rt.Vm;
         rt.SetGlobal("readerToString", vm.NewFunction("readerToString", 2, (v, _, a) =>
-            v.NewString(Encoding.UTF8.GetString(ReadAll(Reader(v, a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1)))))));
+            v.NewString(GoUtf8.Decode(ReadAll(Reader(v, a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1)))))));
         rt.SetGlobal("toBytes", vm.NewFunction("toBytes", 2, (v, _, a) => ByteArray(v, ToBytes(v, JsVm.Arg(a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1))))));
         rt.SetGlobal("toString", vm.NewFunction("toString", 2, (v, _, a) => v.NewString(ToText(v, JsVm.Arg(a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1))))));
 
@@ -567,7 +567,7 @@ internal static class FilesystemBinds
     // toString: a reader read; otherwise cast.ToStringE of the exported value, or its JSON (json.Deterministic), or "".
     static string ToText(JsVm vm, JSValue v, long max)
     {
-        if (vm.GetHost(v) is Stream r) return Encoding.UTF8.GetString(ReadAll(r, max));
+        if (vm.GetHost(v) is Stream r) return GoUtf8.Decode(ReadAll(r, max));
         var x = Exported(vm, v);
         if (GoCast.TryToString(x, out var s)) return s;
         return Json(x) ?? "";

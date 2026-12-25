@@ -276,9 +276,11 @@ internal sealed class GoErrorValue(GoNetError error)
 }
 
 /// <summary>textproto.MIMEHeader of a multipart.FileHeader: a Go map type with methods, shown as only its methods.</summary>
-internal sealed class GoMimeHeaderView(GoFileHeader header)
+internal sealed class GoMimeHeaderView(GoFileHeader header) : IGoJsonMarshaler
 {
     public GoFileHeader Header { get; } = header;
+
+    string? IGoJsonMarshaler.MarshalGoJson() => Header.Header is null ? "{}" : GoJsonWriter.TryMarshal(Header.Header);
 }
 
 /// <summary>blob.Attributes as a script sees it: a copy whose fields it may change (the stored file stays as it is).</summary>

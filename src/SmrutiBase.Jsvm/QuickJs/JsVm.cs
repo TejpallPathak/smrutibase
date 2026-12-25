@@ -1612,7 +1612,7 @@ internal sealed unsafe class JsVm : IDisposable
     public object? Tag { get; set; }
 
     /// <summary>
-    /// A JavaScript value as a .NET value: undefined and null as null, booleans, whole numbers in int32 range as long
+    /// A JavaScript value as a .NET value: undefined and null as null, booleans, whole numbers up to 2^53 as long
     /// and other numbers as double, strings, BigInt as long, Date as DateTime (UTC), Uint8Array and ArrayBuffer as
     /// byte[], arrays as List, host objects as the object they carry, functions and symbols as null, and other
     /// objects as a Dictionary of their own enumerable properties in JavaScript's order. Getters run. As goja's
@@ -1748,6 +1748,17 @@ internal sealed unsafe class JsVm : IDisposable
             throw new Runtime.JsErrorException(JsErrorKind.RangeError, "Maximum call stack size exceeded");
     }
 
+    /// <summary>
+    /// A number as goja exports it (its floatToValue): a whole number up to 2^53 is an int64, though QuickJS keeps those
+    /// past int32 as doubles (Date.now()); any other number, and -0, is a float64.
+    /// </summary>
+    internal static object GojaNumber(double d)
+    {
+        const double MaxInt = 1L << 53;
+        if (d == Math.Truncate(d) && Math.Abs(d) <= MaxInt && !(d == 0 && double.IsNegative(d))) return (long)d;
+        return d; // not "cond ? (long)d : d", which makes both a double
+    }
+
     // One value: scalars and the objects that aren't copied member by member are converted at once; an array or a
     // plain object becomes an empty List or Dictionary that is added to the open values (or the one copied before).
     // flags: 1 marks functions, 2 gives Dates as local times.
@@ -1756,7 +1767,7 @@ internal sealed unsafe class JsVm : IDisposable
         switch (v.Kind)
         {
             case JSValue.TagInt: return (long)v.AsInt32;
-            case JSValue.TagFloat64: return v.AsFloat64;
+            case JSValue.TagFloat64: return GojaNumber(v.AsFloat64);
             case JSValue.TagBool: return v.AsBool;
             case JSValue.TagString:
             case JSValue.TagStringRope: return ToNetString(v);

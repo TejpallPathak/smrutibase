@@ -140,40 +140,53 @@ internal sealed class GoHeader
     }
 
     /// <summary>textproto's readMIMEHeader (the header of a response or the trailer after a chunked body).</summary>
-    public static async ValueTask<GoHeader> ReadMimeHeaderAsync(GoBufReader r, CancellationToken ct)
+    /// <param name="r">The reader.</param>
+    /// <param name="ct">Ends the read.</param>
+    /// <param name="maxMemory">readMIMEHeader's limits, which mime/multipart sets: "message too large" past them.</param>
+    /// <param name="maxHeaders">How many header lines there may be.</param>
+    public static async ValueTask<GoHeader> ReadMimeHeaderAsync(GoBufReader r, CancellationToken ct, long maxMemory = long.MaxValue, long maxHeaders = long.MaxValue)
     {
+        const int mapEntryOverhead = 200;
+        if (maxMemory < 0) throw new GoNetError("message too large");
         var m = new GoHeader();
         var first = await r.PeekByteAsync(ct);
         if (first is ' ' or '\t')
         {
             var line = await r.ReadLineAsync(80, ct) ?? throw GoNetError.Eof();
-            throw new GoNetError("malformed MIME header initial line: " + line);
+            throw new GoNetError("malformed MIME header initial line: " + GoStr.Quote(line));
         }
         while (true)
         {
-            var kv = await ReadContinuedLineAsync(r, ct);
+            var kv = await ReadContinuedLineAsync(r, ct, maxMemory);
             if (kv.Length == 0) return m;
             var colon = kv.IndexOf(':');
             if (colon < 0 || !TryReceivedKey(kv[..colon], out var key))
-                throw new GoNetError("malformed MIME header line: " + kv);
+                throw new GoNetError("malformed MIME header line: " + GoStr.Quote(kv));
             var v = kv[(colon + 1)..];
             foreach (var c in v)
-                if (!ValidValueByte(c)) throw new GoNetError("malformed MIME header line: " + kv);
-            m.AddRaw(key, v.TrimStart(' ', '\t'));
+                if (!ValidValueByte(c)) throw new GoNetError("malformed MIME header line: " + GoStr.Quote(kv));
+            if (--maxHeaders < 0) throw new GoNetError("message too large");
+            v = v.TrimStart(' ', '\t');
+            if (!m.Has(key)) maxMemory -= key.Length + mapEntryOverhead;
+            maxMemory -= v.Length;
+            if (maxMemory < 0) throw new GoNetError("message too large");
+            m.AddRaw(key, v);
         }
     }
 
     /// <summary>textproto's readContinuedLineSlice with mustHaveFieldNameColon.</summary>
-    static async ValueTask<string> ReadContinuedLineAsync(GoBufReader r, CancellationToken ct)
+    static async ValueTask<string> ReadContinuedLineAsync(GoBufReader r, CancellationToken ct, long limit = long.MaxValue)
     {
-        var line = await r.ReadLineAsync(-1, ct) ?? throw GoNetError.Eof();
+        var line = await r.ReadLineAsync(limit, ct) ?? throw GoNetError.Eof();
         if (line.Length == 0) return line;
         if (!line.Contains(':')) throw new GoNetError("malformed MIME header: missing colon: " + GoStr.Quote(line));
         var sb = new StringBuilder(Trim(line));
+        limit -= sb.Length;
         while (await SkipSpaceAsync(r, ct) > 0)
         {
             sb.Append(' ');
-            var next = await r.ReadLineAsync(-1, ct);
+            if (sb.Length >= limit) throw new GoNetError("message too large");
+            var next = await r.ReadLineAsync(limit - sb.Length, ct);
             if (next is null) break;
             sb.Append(Trim(next));
         }

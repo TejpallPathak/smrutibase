@@ -235,7 +235,7 @@ internal static class DbxDriver
             case raw.SQLITE_FLOAT:
                 return raw.sqlite3_column_double(stmt, i);
             case raw.SQLITE_TEXT:
-                var text = raw.sqlite3_column_text(stmt, i).utf8_to_string() ?? "";
+                var text = GoUtf8.Decode(raw.sqlite3_column_blob(stmt, i)); // the text's bytes as they are stored
                 return isTime ? ParseTime(text) : text;
             case raw.SQLITE_BLOB:
                 return raw.sqlite3_column_blob(stmt, i).ToArray();
