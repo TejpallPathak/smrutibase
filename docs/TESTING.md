@@ -121,10 +121,11 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the embedded admin UI works, and how its load cost compares with PocketBase's.
 - **What it does:**
   1. **Load cost:** cold loads in new browser contexts, interleaved between the two servers, median of N runs. It measures time to the sign-in form, bytes transferred, and time from sign-in to the collections list.
-  2. **Walk-through:** 39 steps, each checked against the REST API:
+  2. **Walk-through:** 40 steps, each checked against the REST API:
      - sign in
      - open a collection
      - filter
+     - the API preview (B46): it shows the collection's own rule and fields, the arrow keys change the language, the example is copied as shown, "Batch" is marked as off, Escape gives the focus back, and no topic is wider than a phone's screen
      - create a record
      - delete a record
      - logs
@@ -393,12 +394,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 78 probes, about 22,800 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 79 probes, about 22,900 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 78 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 78 on Windows x64 (2026-12-25). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 79 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 79 on Windows x64 (2026-12-26). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -420,6 +421,7 @@ To see that a new test catches the change, run it once against a build without i
   - `go-texts-js-probe.mjs` (T6, 2026-12-25: the texts of Go's `fmt`, `strconv`, `time` and `mime`, 609 lines; a third argument runs some groups only, for example `printf,dates`)
   - `values-js-probe.mjs` (B43, 2026-12-25: large whole numbers, and the values of records and query rows in templates, 409 lines)
   - `file-types-probe.mjs` (B44, 2026-12-25: the detected type of 2,214 files made by the probe)
+  - `api-preview-probe.mjs` (B46, 2026-12-26: the examples and sample answers of the admin UI's API preview, for 12 kinds of collection. It needs `curl`. A third argument names one collection, and a line with `WRONG` says what isn't true)
   - `zones-js-probe.mjs` (B44, 2026-12-25: time zones from an archive and a folder made by the probe, 2,297 lines)
   - `bytes-js-probe.mjs` (B44, 2026-12-25: bytes that aren't valid text, and BMP thumbnails, 370 lines)
   - `concurrent-sign-ins-probe.mjs` (B45, 2026-12-25: first sign-ins of one user at the same moment, and a hook that throws while the device is stored, 8 lines)

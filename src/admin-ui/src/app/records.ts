@@ -3,6 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { CollectionField, CollectionModel, RecordModel } from 'pocketbase';
+import { ApiPreview } from './api-preview';
 import { CollectionForm } from './collection-form';
 import { ConfirmName } from './confirm-name';
 import { errorText, Pb } from './pb';
@@ -21,7 +22,7 @@ function storedColumns(): Record<string, string[]> {
 
 @Component({
   selector: 'sb-records',
-  imports: [FormsModule, RecordForm, CollectionForm, ConfirmName],
+  imports: [FormsModule, RecordForm, CollectionForm, ConfirmName, ApiPreview],
   template: `
     @if (creatingCollection()) {
       @defer (on immediate) {
@@ -33,6 +34,7 @@ function storedColumns(): Record<string, string[]> {
       <header class="bar">
         <h1>{{ collection()!.name }} <span class="tag">{{ collection()!.type }}</span></h1>
         <div class="actions">
+          <button (click)="showingApi.set(true)">API preview</button>
           @if (!pb.hideControls()) { <button (click)="editingCollection.set(true)">Edit collection</button> }
           @if (!pb.hideControls() && !readOnly()) { <button class="danger" (click)="asking.set('truncate')">Truncate</button> }
           @if (!pb.hideControls() && !collection()!.system) { <button class="danger" (click)="asking.set('delete')">Delete collection</button> }
@@ -105,6 +107,11 @@ function storedColumns(): Record<string, string[]> {
           <sb-record-form [collection]="collection()!" [record]="editing()!" [readOnly]="readOnly()" (saved)="recordSaved()" (cancelled)="editing.set(undefined)" />
         } @error { <p class="error" role="alert">This part of the page couldn't load. Reload the page.</p> }
       }
+      @if (showingApi()) {
+        @defer (on immediate) {
+          <sb-api-preview [collection]="collection()!" (closed)="showingApi.set(false)" />
+        } @error { <p class="error" role="alert">This part of the page couldn't load. Reload the page.</p> }
+      }
       @if (asking() === 'truncate') {
         <sb-confirm-name [title]="'Delete every record of ' + collection()!.name + '?'" action="Delete every record" [word]="collection()!.name"
           text="Records in other collections that point to them with cascade delete are deleted too. This can't be undone."
@@ -119,7 +126,7 @@ function storedColumns(): Record<string, string[]> {
   `,
   styles: `
     .filters { display: flex; gap: .5rem; margin: .75rem 0; }
-    .filters input { flex: 1; }
+    .filters input { flex: 1; min-width: 0; }
     .columns { margin: 0 0 .5rem; }
     .columns summary { cursor: pointer; width: max-content; }
     .columns .inline { display: inline-flex; gap: .3rem; align-items: center; margin: .35rem .9rem 0 0; }
@@ -168,6 +175,7 @@ export class Records {
   readonly sort = signal('-created');
   readonly editing = signal<RecordModel | null | undefined>(undefined);
   readonly editingCollection = signal(false);
+  readonly showingApi = signal(false);
   filter = '';
 
   constructor() {
@@ -178,6 +186,7 @@ export class Records {
       this.filter = '';
       this.asking.set(null);
       this.editingCollection.set(false);
+      this.showingApi.set(false);
       this.sort.set(c.fields.some((f) => f.name === 'created') ? '-created' : '');
       void this.load();
     });

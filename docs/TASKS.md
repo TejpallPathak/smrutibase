@@ -10,7 +10,7 @@ What is built, what is open, and the technical decisions behind the code. Commen
 
 | # | Task | Notes |
 |---|---|---|
-| E1 | Admin UI: what PocketBase's still has and ours lacks | API preview docs, the relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions |
+| E1 | Admin UI: what PocketBase's still has and ours lacks | The relations diagram, a rich text editor (an editor field is a text box with HTML), a map picker (a geoPoint is typed), and UI extensions. The API preview is done (B46) |
 | E2 | Automatic HTTPS (`serve domain.com`) and the `update` command | Today TLS ends at a reverse proxy. Built-in HTTPS on Linux would load OpenSSL, which the server avoids on purpose, so it needs a design first |
 | E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
 | T6 | Tests for what `tools/coverage.mjs` lists first | 87.6% of the lines were reached on 2026-12-25 (Windows x64), after 83.8% the day it was first measured. Done so far: B42 to B45, six new probes and 1,564 of the HTML parser's own test documents. Next: `os.Root` and `$os.cmd`'s rare members, the SMTP client's rare answers, legacy bash completion. Code for Linux and macOS counts as not reached on Windows |
@@ -97,6 +97,7 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | B35 | Admin UI: rate limits and the backup schedule | `src/admin-ui/src/app/settings.ts` |
 | B36 | The SQL console, emptying the log, the OAuth2 provider list, a view query's dry run | `Api/SqlApi.cs`, `superuser-tools-probe.mjs` |
 | B37 | Admin UI: every field option, indexes, a record picker, bulk delete, account actions, the SQL console page | `src/admin-ui/src/app/` |
+| B46 | Admin UI: the API preview | For each collection: how an app lists, views, creates, updates, deletes, watches and batches its records, gets its files and signs its users in, with examples in JavaScript, Dart and curl, the collection's own fields and rules, and sample answers (2026-12-26). `api-preview-probe.mjs` runs every JavaScript and curl example on both servers and compares each sample answer with the real one; the Dart examples are written by the same rules but not run |
 
 ### The steps of B9
 
@@ -137,7 +138,7 @@ The numbers and methods are in [RESULTS §3](RESULTS.md).
 
 | # | Task | Result |
 |---|---|---|
-| T1 | One suite of every probe, with a verdict | 78 probes, about 22,800 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
+| T1 | One suite of every probe, with a verdict | 79 probes, about 22,900 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
 | T2 | Unit tests | 264 tests in one xUnit project (`tests/unit`), with 317 cases from PocketBase's own Go tests and 1,564 documents of the HTML parser's; it replaced three check programs |
 | T3 | One process for every change | `tools/check.mjs --pr` locally, the same tests in CI in parallel jobs with one verdict, and a guard that a change has a test (D26) |
 | T4 | A script that shows which code no test reaches | `node tools/coverage.mjs` (Windows x64, about five minutes): the suites on builds that count the lines they run, then the files and methods with the most lines left (2026-12-25). It found B41 on its first day |

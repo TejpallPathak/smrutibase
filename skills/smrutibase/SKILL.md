@@ -117,6 +117,8 @@ const page = await pb.collection("notes").getList(1, 20, {
 console.log(page.items.map((n) => n.title).join())
 ```
 
+For any other call, open the collection in the admin UI and press "API preview": it shows each one with this collection's fields and rules, in JavaScript, Dart and curl, and what the server answers.
+
 A failed call throws a `ClientResponseError` with `status` and `response.data`, which names each wrong field: `{ title: { code, message } }`. Show those messages in the form.
 
 ## 5. Check it

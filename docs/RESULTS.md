@@ -97,6 +97,7 @@ The probes in `tests/probe/` compare more cases than the suites, one line per ca
 | `encryption-probe.mjs` | 40 | encrypted settings (B11, 2026-12-22): keys of each length, a missing, wrong or changed key, plain settings encrypted at the next save, broken stored values, each server reading the other's row. Known: PocketBase's program panics on a stored value that is too short (2 lines) |
 | `body-probe.mjs` | 200 | request bodies as PocketBase's `BindBody` reads them (Go's json v2): unreadable bodies (invalid, an array, a string, text after the value) on each of the 11 routes that read one, JSON edge cases (repeated names at any depth, BOM, invalid UTF-8, two values, comments, a number beyond float64) and Content-Type checks (case, charset, `+json`, none), member names matched ignoring case, `_` and `-` in a JSON body (sign-in, batch, settings, a collection's type and name) but only exactly in `@jsonPayload` and inside a collection's own decode (rules, `fields` and their items, whose type must be one of PocketBase's), form values typed for rules and joined by the query string, `@jsonPayload` over form values (a different kind is refused), null rules, each route's answer to `text/plain`, the realtime form checks (lengths, 1,000 topics, wrong types) and the collections, settings, batch and backups messages; since B34 the body limit met while a chunked body is read (the batch route's own, and 32 MB on 14 routes) and URL-encoded forms Go refuses (bad escapes, semicolons, too many values) |
 | `request-log-probe.mjs` | 547 lines | the request log entries (level, status, error and details), and since B9 step 6 the failed checks of records, collections, settings, sign-in, emails and backups (the answer makes each message a sentence, the log keeps the validator's own text, B20). It also covers bodies that can't be bound (an array, a string, a member of the wrong kind) on each of the 22 routes that read one, typed binding errors with Go's text and JSON pointer, form values bound into struct fields (a repeated key gives the first value, `strconv.ParseInt` for an int field), 45 collection members of the wrong type, under another case or with an unknown field type, on create and update, the answers PocketBase writes before it returns an error (the 204 of the password-reset and verification requests, the dummy OTP answer), and answers without a body (204 on 13 routes, and a file's 304, 412, 206, 416 and HEAD answers). Go's json v2 writes "cannot" or "unable to" in its type errors, picked at random once per process, so the probe prints both as "cannot" |
+| `api-preview-probe.mjs` | 111 | what the admin UI's API preview says (B46, 2026-12-26), for 12 kinds of collection: every JavaScript example run with the SDK, every curl example run with curl, and each sample answer compared with the real one |
 | `views-probe.mjs` | 78 | field inference, every query error, records, rules, files and dependencies |
 | `expand-probe.mjs` | 177 | `?expand` as PocketBase's `expandRecords` does it: path clean-up (spaces, dots, a path covered by a longer one), back relations (`x_via_y` and the old `x(y)`), 6 levels at most, a collection only superusers may view, a failed nested path leaving its outer relation out, repeated query keys, the auth answer, realtime, and the warnings PocketBase logs. Since PocketBase 0.43.1 (2026-12-15): hidden relation fields, single and multiple, direct, back and nested, which only superusers may expand (`only superusers can expand hidden field "hb"`), in lists, a view, the auth answer and realtime; and the deprecated `x(y)` format as a level-4 "Deprecated expand format" log entry with `current` and `recommended` (0.43.0 printed a line on stderr) |
 | `realtime-auth-probe.mjs` | 36 | a realtime client's auth between subscription requests (kept, refused with 403 for another user or a guest), cleared when its auth collection changes, gets a new token secret or is deleted; the client IP behind a trusted proxy; the request log |
@@ -476,6 +477,7 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 - superuser sign-in
 - a collections list, and a collection editor for fields (each type's options, their order), indexes and rules; view collections with a SQL query box and "Try the query"; for auth collections, `authRule`, `manageRule`, password sign-in with its identity fields, token lifetimes, multi-factor sign-in, the one-time password's lifetime and length, OAuth2 providers (with Apple's client-secret generator) and mapped fields
 - a records table with filter, sort, paging, a column chooser and delete for the ticked records, and a create/edit/duplicate dialog that generates inputs per field type, including a record picker for relations, file uploads with thumbnails and geoPoint (lon/lat); for accounts, the verification and password-reset emails and a sign-in token; view records open read-only
+- an API preview for each collection (2026-12-26, B46): how an app calls it, in JavaScript, Dart and curl, with the collection's own fields, rules and sample answers. Every JavaScript and curl example is run by a probe
 - request logs with filter, errors-only, an hourly chart, each entry's data, and Delete all entries
 - a SQL console (2026-12-23, B37)
 - backups and crons
@@ -489,13 +491,13 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 
 | Admin UI `/_/` | PocketBase | .NET |
 |---|---|---|
-| Cold load to sign-in form | 89–149 ms | 68–81 ms |
+| Cold load to sign-in form | 89–149 ms | 68–86 ms |
 | Sign-in to collections list | 79–86 ms | 73–86 ms |
-| Bytes transferred to sign-in form | 592 KB | 96 KB |
+| Bytes transferred to sign-in form | 592 KB | 97 KB |
 | Requests to sign-in form | 14 | 5 |
-| Bytes including the collections list | 646 KB | 126 KB |
+| Bytes including the collections list | 646 KB | 127 KB |
 
-(Ranges are the medians of three separate runs on a quiet PC. The last, 7 runs on 2026-12-23 after B37, gave 149 against 81 ms for the cold load and 86 ms for both from sign-in to the collections list. The bytes are from that run too; before B37 they were 93 and 110 KB. The collection editor, the record dialog and the record picker load when they are first opened.)
+(Ranges are the medians of four separate runs on a quiet PC. The last, 5 loads per server on 2026-12-26 after B46, gave 147 against 86 ms for the cold load, and 81 against 85 ms from sign-in to the collections list. The bytes are from that run too; before B37 they were 93 and 110 KB. The collection editor, the record dialog, the record picker and the API preview load when they are first opened.)
 
 **Functional walk-through of the .NET admin UI.** Every action is confirmed through the REST API:
 
@@ -504,6 +506,7 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 | Sign in | pass |
 | Open a collection: rows shown = API count | pass |
 | Filter | pass |
+| API preview (B46): the collection's rule and fields, the three languages with the arrow keys, the example copied, "Batch" marked as off until it is on, and nothing wider than a phone's screen | pass |
 | Create a record in the dialog | pass |
 | Delete a record | pass |
 | Logs page lists requests | pass |
@@ -897,7 +900,7 @@ Until A3 the ARM rows only proved start-up (`--help`). Since A3 (2026-12-13) the
 | Automatic HTTPS (Let's Encrypt) | yes (`serve domain.com`) | no (behind nginx or Caddy); `serve --https` and domain arguments are refused with an error (2026-12-08) |
 | Superuser CLI | create, upsert, update, delete, OTP | create, upsert, update, delete, otp, ips, with PocketBase's messages and exit codes |
 | Self-update command (`update`) | yes | no: download the new version from the Releases page |
-| Admin UI | full (all of the above) | everything above (section 4; since 2026-12-23, B37) but PocketBase's UI extensions, its API preview docs, the relations diagram, the rich text editor (a text box with HTML) and the map picker (longitude and latitude are typed) |
+| Admin UI | full (all of the above) | everything above (section 4; since 2026-12-26, B46, with the API preview) but PocketBase's UI extensions, the relations diagram, the rich text editor (a text box with HTML) and the map picker (longitude and latitude are typed) |
 
 **Known differences of the JavaScript hooks:**
 

@@ -11,6 +11,8 @@ export class Pb {
   readonly collections = signal<CollectionModel[]>([]);
   /** The meta.hideControls setting: hide collection create and edit controls. */
   readonly hideControls = signal(false);
+  /** The batch.enabled setting. */
+  readonly batch = signal(false);
 
   constructor() {
     this.client.autoCancellation(false);
@@ -42,6 +44,7 @@ export class Pb {
   async loadSettings(): Promise<void> {
     const s = await this.client.settings.getAll();
     this.hideControls.set(Boolean(s['meta']?.hideControls));
+    this.batch.set(Boolean(s['batch']?.enabled));
   }
 }
 

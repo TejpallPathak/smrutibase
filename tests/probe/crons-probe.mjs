@@ -80,6 +80,11 @@ try {
     console.log(`${label} app logs: ${lines.length ? '\n  ' + lines.map(mask).join('\n  ') : 'none'}`);
   };
   const backups = async () => (await api('GET', '/api/backups', undefined, su)).json.map((b) => b.key).sort();
+  // The job answers at once, makes its backup in the background and then deletes the oldest ones: wait for both.
+  const backedUp = (before) => until(async () => {
+    const now = await backups();
+    return now.some((k) => !before.includes(k)) && now.filter((k) => k.startsWith('@auto_')).length <= 2; // cronMaxKeep
+  });
   const settings = (patch) => api('PATCH', '/api/settings', patch, su);
 
   // 1. Access.
@@ -116,18 +121,16 @@ try {
   console.log('--- backups run by hand');
   await show('manual backup', 'POST', '/api/backups', { name: 'manual.zip' }, su);
   for (let i = 1; i <= 3; i++) {
-    const before = (await backups()).length;
+    const before = await backups();
     await show(`run the backup job (${i})`, 'POST', '/api/crons/__pbAutoBackup__', undefined, su);
-    // Wait for the new backup (or the pruned list); each run needs its own second for its name.
-    await until(async () => (await backups()).length !== before || i === 3 && (await backups()).length === before);
-    await sleep(1100);
+    await backedUp(before);
+    await sleep(1100); // each run needs its own second for its name
     console.log(`  backups: ${mask(JSON.stringify(await backups()))}`);
   }
   await show('a 70-character app name', 'PATCH', '/api/settings', { meta: { appName: 'A Very Long Application Name ' + 'x'.repeat(41) } }, su, (j) => j.meta.appName.length);
   const beforeLong = await backups();
   await show('run the backup job', 'POST', '/api/crons/__pbAutoBackup__', undefined, su);
-  await until(async () => JSON.stringify(await backups()) !== JSON.stringify(beforeLong));
-  await sleep(500);
+  await backedUp(beforeLong);
   console.log(`  backups: ${mask(JSON.stringify(await backups()))}`);
   await show('manual backup with the default name', 'POST', '/api/backups', {}, su);
   await sleep(500);

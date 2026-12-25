@@ -85,7 +85,7 @@ try {
 
   // ---------- 2. Functional walk-through of the .NET admin UI ----------
   const s = servers.sb;
-  const context = await browser.newContext();
+  const context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const consoleErrors = [];
@@ -137,6 +137,60 @@ try {
     await page.press('input[name=filter]', 'Enter');
     await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1);
     return '1 row';
+  });
+  await step('API preview: the calls of a collection, in three languages, on a phone too', async () => {
+    const opener = page.locator('button', { hasText: 'API preview' }), dialog = page.locator('dialog[open]');
+    const topic = (name) => dialog.locator('nav button', { hasText: name });
+    const example = (text) => dialog.locator('.example pre', { hasText: text }).waitFor({ timeout: 5000 });
+    await opener.click();
+    await dialog.locator('h3', { hasText: 'List and search' }).waitFor();
+    // its texts are checked by tests/probe/api-preview-probe.mjs; here: that they are about this collection and server
+    const notes = await (await s.api('/api/collections/notes')).json();
+    await example("await pb.collection('notes').getList(1, 50, {");
+    await example(`new PocketBase('${s.url}')`);
+    const rule = await dialog.locator('.rule').first().innerText();
+    if (rule !== notes.listRule) throw new Error(`the dialog shows the rule ${rule}, the API has ${notes.listRule}`);
+    // the answer is coloured: texts, never the names or what stands between them
+    const coloured = await dialog.locator('.answer pre').first().locator('.text').allInnerTexts();
+    if (!coloured.includes('"notes"') || coloured.includes('"collectionName"') || coloured.some((t) => typeof JSON.parse(t) !== 'string')) throw new Error(`coloured in the answer: ${coloured.join(' ')}`);
+    await topic('Create').click();
+    await dialog.locator('h3', { hasText: 'Create' }).waitFor();
+    const names = await dialog.locator('tbody th code').allInnerTexts();
+    const missing = notes.fields.filter((f) => !f.hidden && f.type !== 'autodate' && !names.includes(f.name));
+    if (missing.length) throw new Error(`"Create" doesn't name ${missing.map((f) => f.name).join(', ')}`);
+    // the languages are one group: the arrow keys choose
+    await dialog.locator('fieldset input:checked').focus();
+    await page.keyboard.press('ArrowRight');
+    await example("import 'package:pocketbase/pocketbase.dart';");
+    await page.keyboard.press('ArrowRight');
+    await example(`'${s.url}/api/collections/notes/records'`);
+    await dialog.locator('button', { hasText: 'Copy the example' }).click();
+    await dialog.locator('[role=status]', { hasText: 'Copied' }).waitFor({ timeout: 5000 });
+    const copied = (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'); // Windows' own line ends
+    if (copied !== await dialog.locator('.example pre').innerText()) throw new Error(`copied: ${copied.slice(0, 80)}`);
+    if (!/off$/.test(await topic('Batch').innerText())) throw new Error('"Batch" is not marked as off');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached', timeout: 5000 });
+    if (!/API preview/.test(await page.evaluate(() => document.activeElement.innerText))) throw new Error('the focus did not go back to the button');
+    // on a phone: neither the page nor any topic is wider than the screen, and the language stays chosen
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 800 });
+    try {
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+      if (wide > 390) throw new Error(`the page is ${wide} px wide on a screen of 390`);
+      await opener.click();
+      await example(`'${s.url}/api/collections/notes/records'`);
+      for (const button of await dialog.locator('nav button').all()) {
+        await button.click();
+        await dialog.locator('nav button[aria-current=true]', { hasText: (await button.innerText()).split('\n')[0] }).waitFor({ timeout: 5000 });
+        if (await dialog.locator('article').evaluate((a) => a.scrollWidth > a.clientWidth)) throw new Error(`"${await button.innerText()}" is wider than the screen`);
+      }
+      await dialog.locator('button', { hasText: 'Close' }).click();
+      await dialog.waitFor({ state: 'detached', timeout: 5000 });
+    } finally {
+      await page.setViewportSize(size);
+    }
+    return `${names.length} fields in "Create", copied as shown`;
   });
   await step('create a record in the dialog', async () => {
     await page.fill('input[name=filter]', '');
@@ -448,7 +502,16 @@ try {
     if (on.status !== 200 || (await count('notes', "title = 'batch from admin test'")) !== 1) throw new Error(`batch after enabling answered ${on.status}`);
     // Leave the data as the restore step expects it.
     await s.api(`/api/collections/notes/records/${(await on.json())[0].body.id}`, { method: 'DELETE' });
-    return 'batch refused while off; enabled in the UI; a batch create then worked';
+    // the API preview knows it at once, without loading the page again
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'notes' }).click();
+    await page.click('button:has-text("API preview")');
+    const topic = page.locator('dialog[open] nav button', { hasText: 'Batch' });
+    await topic.waitFor();
+    if (/off/.test(await topic.innerText())) throw new Error('the API preview still says that batches are off');
+    await page.keyboard.press('Escape');
+    await page.click('nav[aria-label=System] a:has-text("Settings")');
+    await page.locator('input[name=batchEnabled]').waitFor();
+    return 'batch refused while off; enabled in the UI; a batch create then worked; the API preview follows';
   });
   await step('settings: a rate limit rule limits guests, then off again', async () => {
     const section = page.locator('[data-rate-limits]');
