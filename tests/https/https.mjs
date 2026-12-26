@@ -94,7 +94,8 @@ async function part(name, options, body) {
 /** A TLS connection: { protocol, alpn, certificate, chain, socket } or { error }. */
 const handshake = (port, name, options = {}) => new Promise((done) => {
   const socket = connect({ host: '127.0.0.1', port, servername: name, ALPNProtocols: ['h2', 'http/1.1'], ...options });
-  socket.setTimeout(20_000, () => socket.destroy(new Error('no answer in 20 seconds')));
+  // the server lets a visitor wait for a new certificate for a minute (HttpsFront.cs): longer than that, something hangs
+  socket.setTimeout(75_000, () => socket.destroy(new Error('no answer in 75 seconds')));
   socket.once('error', (e) => done({ error: e.code ?? e.message }));
   socket.once('secureConnect', () => {
     const got = { protocol: socket.getProtocol(), alpn: socket.alpnProtocol, certificate: socket.getPeerX509Certificate(), type: socket.getPeerCertificate().asn1Curve ?? 'rsa' };

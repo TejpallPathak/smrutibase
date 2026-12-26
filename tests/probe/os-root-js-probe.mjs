@@ -41,13 +41,17 @@ function make() {
   link('to-dir', join(W, 'chain'), true);
   for (const f of [join(W, 'a.txt'), join(O, 'secret.txt')]) utimesSync(f, when, when);
 }
+/** Gives back the rights that a chmod took, from the outside in, so that everything can be removed. */
+const unlock = () => { for (const f of ['.', 'dir', 'dir/deep', 'empty', 'a.txt', 'dir/b.txt']) try { chmodSync(join(W, f), 0o755); } catch { /* gone */ } };
 /** What is on the disk below a folder: names, contents, link targets, and what else a method may change. */
 function look(dir, prefix = '') {
   const out = [];
   for (const name of readdirSync(dir).sort()) {
-    const path = join(dir, name), st = lstatSync(path), at = prefix + name;
+    const path = join(dir, name), at = prefix + name;
+    let st;
+    try { st = lstatSync(path); } catch (e) { if (e.code !== 'EACCES') throw e; out.push(`${at}: ${e.code}`); continue; } // a folder without the right to enter
     if (st.isSymbolicLink()) out.push(`${at}@${mask(readlinkSync(path))}`);
-    else if (st.isDirectory()) out.push(`${at}/`, ...look(path, at + '/'));
+    else if (st.isDirectory()) out.push(`${at}/${win || (st.mode & 0o777) === 0o755 ? '' : ` ${(st.mode & 0o777).toString(8)}`}`, ...look(path, at + '/'));
     else out.push(`${at}=${readFileSync(path, 'utf8')}${st.mtime.getTime() === when.getTime() || !['a.txt', 'secret.txt'].includes(name) ? '' : ' (new time)'}${st.nlink > 1 ? ' (linked)' : ''}${(st.mode & 0o200) ? '' : ' (read-only)'}`);
   }
   return out;
@@ -132,14 +136,14 @@ try {
       console.log(`${method} ${name(p)}: ${said}${changes.length ? ` | ${changes.join(', ')}` : ''}`);
       if (JSON.stringify(b) !== JSON.stringify(outside)) console.log(`  OUTSIDE CHANGED: ${b.join(', ')}`);
       if (changes.length || JSON.stringify(b) !== JSON.stringify(outside)) {
-        for (const f of ['a.txt', 'dir/b.txt', 'dir', 'empty']) try { chmodSync(join(W, f), 0o755); } catch { /* gone */ }
+        unlock();
         make();
       }
     }
   }
 } finally {
   await srv.stop();
-  for (const f of ['a.txt', 'dir/b.txt', 'dir', 'empty']) try { chmodSync(join(W, f), 0o755); } catch { /* gone */ }
+  unlock();
   rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   rmSync(hooksDir, { recursive: true, force: true });
 }

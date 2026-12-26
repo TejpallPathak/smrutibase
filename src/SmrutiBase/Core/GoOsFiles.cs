@@ -154,6 +154,17 @@ internal static partial class GoOs
     {
         if (name.Length == 0 || name.Contains('\0'))
             throw new GoPathError(op, name, GoErrno.Of(name.Length == 0 ? 2 : 22));
+        if (!follow && OperatingSystem.IsMacOS()) // a link has rights of its own there, which .NET doesn't show
+        {
+            try
+            {
+                return GoUnixAt.Lstatat(null, name, name);
+            }
+            catch (GoErrno e)
+            {
+                throw new GoPathError(op, name, e);
+            }
+        }
         FileSystemInfo info = new FileInfo(name);
         try
         {
@@ -218,7 +229,7 @@ internal static partial class GoOs
     };
 
     // the permission, setuid, setgid and sticky bits as Go's FileMode has them
-    static uint GoModeOf(UnixFileMode unix)
+    internal static uint GoModeOf(UnixFileMode unix)
     {
         var mode = (uint)unix;
         var m = mode & 0x1FF;

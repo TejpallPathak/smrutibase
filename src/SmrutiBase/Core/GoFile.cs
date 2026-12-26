@@ -55,14 +55,27 @@ internal sealed class GoFile : Stream
     /// <summary>A file for a handle an os.Root opened on Windows (Go's newFile with kindOpenFile).</summary>
     internal static GoFile FromWindowsHandle(SafeFileHandle handle, string name, bool appendMode) => new(name, handle, null, null, appendMode);
 
-    /// <summary>A file an os.Root opened elsewhere: the stream, or a folder by its path.</summary>
-    internal static GoFile FromUnix(string name, FileStream? stream, string? dirPath, bool appendMode) => new(name, null, stream, dirPath, appendMode);
+    /// <summary>A file or folder an os.Root opened elsewhere, which owns <paramref name="handle"/> from now on.</summary>
+    internal static GoFile FromUnixHandle(string name, SafeFileHandle handle, int flag)
+    {
+        try
+        {
+            if (GoUnixAt.Fstat(handle, name).IsDir()) return new GoFile(name, handle, null, GoUnixAt.PathOf(handle) ?? name, false);
+            var access = (flag & 3) switch { 1 => FileAccess.Write, 2 => FileAccess.ReadWrite, _ => FileAccess.Read };
+            return new GoFile(name, null, new FileStream(handle, access, 0), null, (flag & GoOs.OAppend) != 0);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
 
-    /// <summary>The folder's path, for a folder opened elsewhere than on Windows.</summary>
-    internal string? DirPath => _dirPath;
+    /// <summary>A folder on Linux and macOS that somebody else holds open, to read its names.</summary>
+    internal static GoFile UnixFolder(string name, string path) => new(name, null, null, path, false);
 
-    /// <summary>The stream, elsewhere than on Windows.</summary>
-    internal FileStream? UnixStream => _stream;
+    // Where an open folder is now: it may have another name than when it was opened.
+    string FolderPath => (_handle is not null ? GoUnixAt.PathOf(_handle) : null) ?? _dirPath!;
 
     // ---- opening -----------------------------------------------------------------------------------------------------
 
@@ -285,7 +298,7 @@ internal sealed class GoFile : Stream
         }
         try
         {
-            if (AppendMode && _stream!.CanSeek) _stream.Seek(0, SeekOrigin.End);
+            if (AppendMode && b.Length > 0 && _stream!.CanSeek) _stream.Seek(0, SeekOrigin.End); // writing nothing doesn't move
             _stream!.Write(b);
             return b.Length;
         }
@@ -339,11 +352,23 @@ internal sealed class GoFile : Stream
     public long GoSeek(long offset, long whence)
     {
         CheckOpen("seek");
-        // on Windows Go counts from the beginning for any other number; lseek's EINVAL elsewhere
+        // on Windows Go counts from the beginning for any other number; elsewhere the system decides (SEEK_DATA, SEEK_HOLE)
         if (whence is < 0 or > 2)
         {
-            if (!s_windows) throw Error("seek", GoErrno.Of(22));
-            whence = 0;
+            if (s_windows) whence = 0;
+            else
+            {
+                try
+                {
+                    offset = GoUnixAt.Lseek(Handle ?? throw GoErrno.Of(22), offset, (int)Math.Clamp(whence, -1, 1000));
+                    if (_dirPath is not null) return offset;
+                    whence = 0;
+                }
+                catch (GoErrno e)
+                {
+                    throw Error("seek", e);
+                }
+            }
         }
         if (_dirPath is null && !s_windows && _stream!.CanSeek)
         {
@@ -377,9 +402,10 @@ internal sealed class GoFile : Stream
         CheckOpen("stat");
         try
         {
-            // a file by its handle: it may have another name by now, or none. A folder has only its path here
-            return _dirPath is not null ? GoOs.UnixStatOf(new DirectoryInfo(_dirPath), GoFilepath.Base(Name), null)
-                : GoOs.UnixStatOf(Handle!, GoFilepath.Base(Name), _stream!.CanSeek);
+            // by the handle: it may have another name by now, or none. A folder opened by its path alone has none
+            return Handle is not { } h ? GoOs.UnixStatOf(new DirectoryInfo(_dirPath!), GoFilepath.Base(Name), null)
+                : _dirPath is not null ? GoUnixAt.Fstat(h, Name)
+                : GoOs.UnixStatOf(h, GoFilepath.Base(Name), _stream!.CanSeek);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -446,8 +472,8 @@ internal sealed class GoFile : Stream
         }
         try
         {
-            if (_dirPath is not null) File.SetUnixFileMode(_dirPath, UnixMode(mode));
-            else File.SetUnixFileMode(Handle!, UnixMode(mode));
+            if (Handle is { } h) File.SetUnixFileMode(h, UnixMode(mode));
+            else File.SetUnixFileMode(_dirPath!, UnixMode(mode));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -555,7 +581,7 @@ internal sealed class GoFile : Stream
         {
             try
             {
-                _unixNames = Directory.EnumerateFileSystemEntries(_dirPath).Select(Path.GetFileName).OfType<string>().ToList();
+                _unixNames = Directory.EnumerateFileSystemEntries(FolderPath).Select(Path.GetFileName).OfType<string>().ToList();
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -576,7 +602,7 @@ internal sealed class GoFile : Stream
             }
             try
             {
-                var st = GoOs.LstatInfo(Path.Combine(_dirPath, name));
+                var st = GoOs.LstatInfo(Path.Combine(FolderPath, name));
                 st.Name = name;
                 infos.Add(st);
             }

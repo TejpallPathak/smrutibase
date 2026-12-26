@@ -429,8 +429,8 @@ internal static class SmtpTransport
         else
         {
             try { addresses = await Dns.GetHostAddressesAsync(host.Length == 0 ? "localhost" : host); }
-            catch (SocketException) { throw new MailException($"dial tcp: lookup {host}: no such host"); }
-            if (addresses.Length == 0) throw new MailException($"dial tcp: lookup {host}: no such host");
+            catch (SocketException) { addresses = []; }
+            if (addresses.Length == 0) throw new MailException("dial tcp: " + GoHttp.GoDnsError.NotFound(host).Message);
         }
         MailException? first = null;
         foreach (var address in addresses)

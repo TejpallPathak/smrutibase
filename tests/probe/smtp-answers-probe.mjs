@@ -88,6 +88,7 @@ async function play(name, steps, send) {
   const r = await send();
   // both sides are done when no connection is open
   if (open) await Promise.race([new Promise((r2) => { idle = r2; }), new Promise((r2) => setTimeout(r2, 3000))]);
+  if (steps.hide) got = []; // a handshake's first message: random, and it may arrive after the answer
   const said = r.text ?? (r.status === 204 ? 'sent' : (r.json.message ?? JSON.stringify(r.json)));
   console.log(`${name}: ${r.status} ${JSON.stringify(quiet(said))}\n${got.map((l) => `    ${JSON.stringify(l)}`).join('\n')}`);
 }
@@ -147,7 +148,7 @@ try {
   await play('STARTTLS: accepted, then the end', { ...offered, STARTTLS: ['220 go ahead\r\n', FIN] }, test);
   await settings({ tls: true });
   for (const [kind, said] of [['a plain greeting', '220 mail.test ready\r\n'], ['a web server', 'HTTP/1.1 400 Bad Request\r\n\r\n'], ['the end', FIN], ['an old protocol', '\x80\x2e\x01\x00\x02\x00\x15'], ['two characters', ['22', FIN]]])
-    await play(`TLS from the start: ${kind}`, { GREETING: said }, async () => { const r = await test(); got = []; return r; });
+    await play(`TLS from the start: ${kind}`, { GREETING: said, hide: true }, test);
   await settings({ tls: false });
 
   // no mail server

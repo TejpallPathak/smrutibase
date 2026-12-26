@@ -89,12 +89,12 @@ const calls = [
   `T(() => root.writeFile("a.txt", "abc", 0o644)) + " " + T(() => info(f.stat())) + " " + ${read(5)} + " " + T(() => f.write("Z"))`,
 ];
 
-// Left out on Linux and macOS: a folder's position, which each file system numbers in its own way; a folder that gets
-// another name while it is open (SmrutiBase keeps it by its path there: RESULTS §8); and a copy that can't work, whose
+// Left out on Linux and macOS: a folder's position, which each file system numbers in its own way; the names in a folder
+// that was removed while it is open (each C library ends such a list in its own way); and a copy that can't work, whose
 // error names the system's call for copying.
 const folder = (how) => how.endsWith('a folder') || how.endsWith('closed folder');
 const compared = (how, code) => win || !(
-  (folder(how) && (/^T\(\(\) => (f\.seek|root\.(rename|removeAll)\("dir")/.test(code)))
+  (folder(how) && (/^T\(\(\) => (f\.seek|root\.removeAll\("dir")/.test(code)))
   || (/readFrom|writeTo/.test(code) && (folder(how) || how === 'closed' || (code.includes('readFrom') ? how === 'to read' : ['to write', 'to append'].includes(how)))));
 
 make();
