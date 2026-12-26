@@ -234,7 +234,7 @@ internal static class ExecBinds
     // *os.ProcessState's methods (also promoted to *exec.ExitError)
     static GoMethod[] StateMethods(Func<object, GoProcessState> of) =>
     [
-        new("exitCode", 0, (_, s, _) => JSValue.Int32(of(s).ExitCode())),
+        new("exitCode", 0, (_, s, _) => JSValue.Number(of(s).ExitCode())),
         new("exited", 0, (_, s, _) => JSValue.Bool(of(s).Exited())),
         new("pid", 0, (_, s, _) => JSValue.Int32(of(s).Pid)),
         new("string", 0, (vm, s, _) => vm.NewString(of(s).String())),
@@ -283,7 +283,7 @@ internal static class ExecBinds
     [
         new("continued", 0, (_, _, _) => JSValue.Bool(false)),
         new("coreDump", 0, (_, _, _) => JSValue.Bool(false)),
-        new("exitStatus", 0, (_, s, _) => JSValue.Number(unchecked((int)((GoWaitStatusWindows)s).ExitCode))),
+        new("exitStatus", 0, (_, s, _) => JSValue.Number(((GoWaitStatusWindows)s).ExitCode)),
         new("exited", 0, (_, _, _) => JSValue.Bool(true)),
         new("signal", 0, (vm, _, _) => vm.ToJs(new GoSignalValue(-1))),
         new("signaled", 0, (_, _, _) => JSValue.Bool(false)),

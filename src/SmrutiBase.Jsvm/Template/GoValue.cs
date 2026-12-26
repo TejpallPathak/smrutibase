@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Text;
 
@@ -177,6 +178,8 @@ internal sealed class GoValue
     public GoKind Kind => Type?.Kind ?? GoKind.Invalid;
 
     static readonly GoTType s_strings = GoTType.SliceOf(GoTType.String);
+    static readonly GoTType s_uint64 = new("uint64", GoKind.Uint64);
+    static readonly GoTType s_bigInt = new("*big.Int", GoKind.Pointer) { IsStringer = true, StringOf = v => ((System.Numerics.BigInteger)v.Data!).ToString(CultureInfo.InvariantCulture) };
 
     /// <summary>A pointer to <paramref name="inner"/> (invalid: a nil pointer), as a query's nullable column is one.</summary>
     public static GoValue PointerTo(string elem, GoValue inner) => new(new("*" + elem, GoKind.Pointer), inner.IsValid ? inner : null);
@@ -190,6 +193,10 @@ internal sealed class GoValue
         int i => new(GoTType.Int64, (long)i),
         double d => new(GoTType.Float64, d),
         string s => new(GoTType.String, s),
+        float f => new(GoTType.Float64, double.Parse(f.ToString("R", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture)), // printed as a float32
+        ulong u => new(s_uint64, u),
+        System.Numerics.BigInteger big => new(s_bigInt, big),
+        GoNamedSlice named => new(new GoTType(named.GoType, GoKind.Slice) { Elem = GoTType.EmptyInterface }, new ExportedSlice(named, hosts)),
         List<object?> list => new(GoTType.SliceAny, new ExportedSlice(list, hosts)),
         List<string> texts => new(s_strings, new ExportedSlice([.. texts], hosts)), // a select, file or relation field
         Dictionary<string, object?> map => new(GoTType.MapStringAny, new ExportedMap(map, hosts)),

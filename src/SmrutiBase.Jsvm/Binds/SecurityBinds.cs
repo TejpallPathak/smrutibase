@@ -195,15 +195,13 @@ internal static class SecurityBinds
     // an int parameter
     static long Int(JsVm vm, ReadOnlySpan<JSValue> args, int index) => GoInt64(vm, JsVm.Arg(args, index));
 
-    // goja's toInt64: nullish is 0, otherwise the number truncated; NaN and the infinities are 0, and a number out of
-    // int64's range gives the minimum (Go's float conversion on amd64)
+    // goja's toInt64: nullish is 0, otherwise the number truncated; NaN and the infinities are 0
     internal static long GoInt64(JsVm vm, JSValue v)
     {
         if (v.IsNullish) return 0;
         if (v.Kind == JSValue.TagInt) return v.AsInt32;
         var d = vm.ToNumber(v);
-        if (!double.IsFinite(d)) return 0;
-        return d is >= -9.2233720368547758E18 and < 9.2233720368547758E18 ? (long)d : long.MinValue;
+        return double.IsFinite(d) ? GoCast.Truncate(d) : 0;
     }
 
     // a []byte parameter
@@ -234,6 +232,34 @@ internal static class SecurityBinds
         {
             vm.Free(items);
         }
+    }
+
+    /// <summary>
+    /// A Go method that reads into its []byte parameter (the first one). What it read is in the script's buffer
+    /// afterwards, also when it fails half-way (a readAt that meets the end).
+    /// </summary>
+    internal static T ReadInto<T>(JsVm vm, ReadOnlySpan<JSValue> args, Func<byte[], T> read)
+    {
+        var target = JsVm.Arg(args, 0);
+        var buffer = Bytes(vm, args, 0);
+        try
+        {
+            return read(buffer);
+        }
+        finally
+        {
+            vm.WriteBytes(target, buffer);
+        }
+    }
+
+    /// <summary>Go's Read(p []byte) (int, error) as a method.</summary>
+    internal static JSValue Read(JsVm vm, ReadOnlySpan<JSValue> args, Func<byte[], int> read) => JSValue.Number(ReadInto(vm, args, read));
+
+    /// <summary>Go's ReadAt(p []byte, off int64) (int, error) as a method.</summary>
+    internal static JSValue ReadAt(JsVm vm, ReadOnlySpan<JSValue> args, Func<byte[], long, int> read)
+    {
+        var offset = GoInt64(vm, JsVm.Arg(args, 1));
+        return JSValue.Number(ReadInto(vm, args, b => read(b, offset)));
     }
 
     // each element as goja's toUint8: the number truncated to int64, then its low 8 bits

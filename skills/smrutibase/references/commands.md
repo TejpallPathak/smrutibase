@@ -7,6 +7,7 @@
 | Command | What it does |
 |---|---|
 | `./smrutibase serve` | Applies new migrations, then starts the server, by default on `127.0.0.1:8090` |
+| `./smrutibase serve example.com` | The same at `https://example.com`, on ports 80 and 443, with a certificate that renews itself ([deploy.md](deploy.md)) |
 | `./smrutibase superuser create EMAIL PASSWORD` | Adds a superuser |
 | `./smrutibase superuser upsert EMAIL PASSWORD` | Adds it, or changes the password when it exists: good for scripts |
 | `./smrutibase superuser update EMAIL PASSWORD` | Changes a password |
@@ -23,9 +24,9 @@
 
 | Flag | Meaning |
 |---|---|
-| `--http=127.0.0.1:8090` | The address to listen on. `0.0.0.0:8090` opens it to the network |
+| `--http=127.0.0.1:8090` | The address to listen on. `0.0.0.0:8090` opens it to the network. With a domain: where visitors are sent to https, default `0.0.0.0:80` |
 | `--origins=https://app.example.com` | The frontends that may call it from another address (CORS). Default: all |
-| `--https=...` | Refused: put nginx or Caddy in front ([deploy.md](deploy.md)) |
+| `--https=0.0.0.0:443` | With a domain: the address for https. That is its default |
 
 ## Flags of every command
 

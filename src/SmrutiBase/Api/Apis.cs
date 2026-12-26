@@ -12,6 +12,8 @@ namespace SmrutiBase;
 /// </summary>
 public static partial class Apis
 {
+    public const string DefaultWWWRedirectMiddlewareId = "pbWWWRedirect";
+    public const int DefaultWWWRedirectMiddlewarePriority = -99999;
     public const int DefaultRateLimitMiddlewarePriority = -1000;
     public const string DefaultCorsMiddlewareId = "pbCors";
     public const int DefaultCorsMiddlewarePriority = DefaultActivityLoggerMiddlewarePriority - 1;

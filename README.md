@@ -36,6 +36,8 @@ Every number below comes from a script in this repo, and you can reproduce it ([
 | Which operating systems? | Linux, macOS and Windows, each on x64 and ARM64: all six give **487 of 487** identical SDK answers (2026-12-24). A Linux build with SQLite linked in runs on Ubuntu 20.04–24.04, Debian 11–13, RHEL 8–10 family, Fedora, Amazon Linux 2023, openSUSE 15.6, and on Alpine (musl build) | [Public GitHub Actions run](https://github.com/TejpallPathak/smrutibase/actions/runs/51486879868) and minimal container images ([RESULTS §7](docs/RESULTS.md)) |
 | Is SQLite the right database? | Yes. More than 20 embedded engines were reviewed and 5 benchmarked; SQLite's single writer handles about 20,000 commits/s, and queued writes share a commit, so the HTTP API stores 16,000 to 23,000 new records a second, depending on the run | `tests/dbbench` |
 
+**All the numbers side by side:** [the full comparison with PocketBase](docs/RESULTS.md#3-performance-http-median-of-5-interleaved-rounds), 23 rows of speed, memory and disk, also those where PocketBase is better.
+
 Shared CI runners (2–4 vCPUs) show direction only. The speed numbers that matter come from one machine, comparing both servers in the same run.
 
 ## Requirements
@@ -43,9 +45,9 @@ Shared CI runners (2–4 vCPUs) show direction only. The speed numbers that matt
 | To run SmrutiBase | |
 |---|---|
 | CPU | x64 with **x86-64-v2** (Intel from 2008, AMD from 2011), or ARM64: armv8.0 on Linux (a Raspberry Pi 3 or 4 with a 64-bit OS is enough), armv8.0 with LSE atomics on Windows, any Apple silicon Mac |
-| Linux | glibc 2.28+ on x64 and ARM64 (built in AlmaLinux 8 with SQLite linked in), or musl (Alpine) on x64. No OpenSSL needed |
+| Linux | glibc 2.28+ on x64 and ARM64 (built in AlmaLinux 8 with SQLite linked in), or musl (Alpine) on x64. No OpenSSL needed, but for built-in HTTPS and for calls to other servers over TLS |
 | macOS, Windows | Tested on macOS 26 (Apple silicon), macOS 15 (Intel), Windows Server 2025 (x64) and Windows 11 (ARM64). On Windows `smrutibase.exe` is one file, with SQLite 3.53 linked in (faster there than 3.54 and later) |
-| HTTPS | Put a reverse proxy (nginx, Caddy) in front; SmrutiBase serves plain HTTP |
+| HTTPS | Built in for a server that runs only this app: `serve example.com` gets a free certificate from Let's Encrypt and renews it. On Linux it needs the system's OpenSSL 3. With several apps on one server, put a reverse proxy (nginx, Caddy) in front |
 
 | To build it | |
 |---|---|
@@ -66,6 +68,8 @@ Ready-made programs for Linux (x64, ARM64, and Alpine x64), Windows (x64, ARM64)
 Then open the admin UI at `http://127.0.0.1:8090/_/`, and point the PocketBase JS SDK at `http://127.0.0.1:8090`. The data goes into `sb_data` beside the program; `--dir=<folder>` chooses another place. The `README.txt` in each archive has the first-run step for macOS and Windows, because the programs aren't signed.
 
 JavaScript hooks go into `sb_hooks/*.pb.js`, and migrations into `sb_migrations`. To use a PocketBase project's folders as they are, pass `--hooksDir=pb_hooks --migrationsDir=pb_migrations`. A PocketBase data folder (`pb_data`) can't be opened.
+
+On a server with a domain of its own, `./smrutibase serve example.com` serves the app at `https://example.com`, with a certificate from Let's Encrypt that renews itself. The ports 80 and 443 must be free and reachable. How to run it as a service is in [the skill's page about servers](skills/smrutibase/references/deploy.md).
 
 To keep the stored settings encrypted (they hold the SMTP password and S3 secrets), put a random key of 32 characters in an environment variable and name it: `serve --encryptionEnv=SB_ENCRYPTION_KEY`. Keep the key: without it the server can't read its settings, and neither can a restored backup.
 
@@ -118,6 +122,7 @@ SmrutiBase is also a .NET library, the `SmrutiBase` NuGet package. Build a serve
 | JavaScript hooks: the same `pb_hooks` files on both servers | `node tests/jshooks/jshooks.mjs` |
 | The skill for app builders and their agents: its examples run | `node tests/skill/skill.mjs` |
 | Migrations and the `migrate` command vs PocketBase's `pb_migrations` | `node tests/migrations/migrations.mjs` |
+| Automatic HTTPS, against Let's Encrypt's own test server and against PocketBase | `node tests/https/https.mjs` |
 | A server of your own from the NuGet package | `node tests/sample/sample.mjs` |
 | Five frontend frameworks | `cd tests/frontends && npm ci && node build.mjs && node run.mjs` |
 | Admin UI | `node tests/admin/admin.mjs` |
@@ -130,7 +135,6 @@ Every test starts its own throwaway servers on free local ports with temporary d
 
 Compared with PocketBase 0.43:
 - a few rare methods of PocketBase's JavaScript API for hooks. The `smrutibase` program loads `sb_hooks/*.pb.js` files and JavaScript migrations: routes, middlewares, the hook functions, cron jobs, `require`, the watcher, `$app`, records, collections, settings, the request and its answers, `$security`, `$app.db()`, `$dbx`, `$mails`, `$http`, `$filesystem`, `$os` (with `$os.cmd`), `$filepath`, `$template`, the forms, `Buffer` and console commands work as in PocketBase. `--automigrate`, `migrate collections` and the `types.d.ts` file for editors work too. In C#, hooks, routes, migrations and cron jobs work through the library ([docs/EXTENDING.md](docs/EXTENDING.md))
-- automatic HTTPS (`serve domain.com`): put nginx or Caddy in front
 - the `update` command
 - in the admin UI: UI extensions, and the search for addresses in the map picker
 

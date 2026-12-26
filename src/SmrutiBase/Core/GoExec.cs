@@ -457,7 +457,8 @@ internal sealed class GoProcessState
 
     public bool Exited() => Signal == 0;
 
-    public int ExitCode() => OperatingSystem.IsWindows() ? (int)ExitCodeRaw : Signal != 0 ? -1 : (int)ExitCodeRaw;
+    /// <summary>Windows gives 32 bits without a sign: 4294967295 for a program that ended with -1.</summary>
+    public long ExitCode() => OperatingSystem.IsWindows() ? ExitCodeRaw : Signal != 0 ? -1 : (int)ExitCodeRaw;
 
     public bool Success() => ExitCode() == 0;
 
@@ -471,7 +472,7 @@ internal sealed class GoProcessState
         if (Exited())
         {
             var code = ExitCode();
-            if (OperatingSystem.IsWindows() && (uint)code >= 1 << 16) return "exit status 0x" + ((uint)code).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+            if (OperatingSystem.IsWindows() && code >= 1 << 16) return "exit status 0x" + code.ToString("x", System.Globalization.CultureInfo.InvariantCulture);
             return "exit status " + code.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         return "signal: " + Posix.SignalName(Signal);
@@ -504,8 +505,9 @@ internal sealed class GoProcess
     {
         switch (Volatile.Read(ref _status))
         {
-            case StatusDone: throw ErrProcessDone();
-            case StatusReleased: throw OperatingSystem.IsWindows() ? GoOs.EInval() : ErrProcessDone();
+            // elsewhere what the system says of a program that was waited for already
+            case StatusDone: throw OperatingSystem.IsWindows() ? ErrProcessDone() : new GoSyscallError("wait", GoOs.ErrnoText(10)); // ECHILD
+            case StatusReleased: throw GoOs.EInval();
         }
         if (OperatingSystem.IsWindows())
         {
@@ -538,7 +540,7 @@ internal sealed class GoProcess
         switch (Volatile.Read(ref _status))
         {
             case StatusDone: throw ErrProcessDone();
-            case StatusReleased: throw OperatingSystem.IsWindows() ? GoOs.EInval() : ErrProcessDone();
+            case StatusReleased: throw OperatingSystem.IsWindows() ? GoOs.EInval() : ErrProcessReleased();
         }
         if (OperatingSystem.IsWindows())
         {
@@ -549,15 +551,16 @@ internal sealed class GoProcess
         if (!_process.SafeHandle.Signal(PosixSignal.SIGKILL)) throw ErrProcessDone();
     }
 
-    /// <summary>Process.Signal with a signal other than Kill: not supported on Windows.</summary>
+    /// <summary>Process.Signal with a signal other than Kill, which a script can only give as null.</summary>
     public void SignalOther()
     {
+        if (!OperatingSystem.IsWindows()) throw new GoNetError("os: unsupported signal type"); // asked before anything else
         switch (Volatile.Read(ref _status))
         {
             case StatusDone: throw ErrProcessDone();
-            case StatusReleased: throw OperatingSystem.IsWindows() ? GoOs.EInval() : ErrProcessDone();
+            case StatusReleased: throw GoOs.EInval();
         }
-        throw GoErrno.Of(OperatingSystem.IsWindows() ? GoOs.WinEWINDOWS : 22);
+        throw GoErrno.Of(GoOs.WinEWINDOWS);
     }
 
     /// <summary>Process.Release.</summary>
@@ -797,6 +800,13 @@ internal sealed class GoCmd
             var stderr = Stderr is not null && ReferenceEquals(Stderr, Stdout) ? stdout : WriterDescriptor(Stderr);
             var files = new List<GoFile> { stdin, stdout, stderr };
             foreach (var f in ExtraFiles) if (f is not null) files.Add(f);
+            // Go hands on a closed file as no file, and the program runs
+            for (var i = 0; i < files.Count; i++)
+            {
+                if (!files[i].IsClosed) continue;
+                files[i] = GoOs.OpenFile(GoExec.DevNull, i == 0 ? GoOs.ORdonly : GoOs.OWronly, 0);
+                _childIOFiles.Add(files[i]);
+            }
             var env = Environ(out var envErr);
             if (envErr is not null) throw envErr;
             Process = GoProcess.Start(lp, Argv(), Dir, files, env);
@@ -1278,7 +1288,8 @@ internal static unsafe class Posix
     static readonly nint s_sigDel = Export("sigdelset");
     static readonly nint s_access = Export("access");
 
-    static nint Export(string name)
+    /// <summary>A function of the C library, 0 when there is none (and on Windows).</summary>
+    internal static nint Export(string name)
     {
         if (OperatingSystem.IsWindows()) return 0;
         return NativeLibrary.TryGetExport(NativeLibrary.GetMainProgramHandle(), name, out var p) ? p : 0;
@@ -1333,6 +1344,7 @@ internal static unsafe class Posix
             PosixSignal.SIGHUP => 1,
             PosixSignal.SIGINT => 2,
             PosixSignal.SIGQUIT => 3,
+            PosixSignal.SIGKILL => 9,
             PosixSignal.SIGTERM => 15,
             PosixSignal.SIGCHLD => mac ? 20 : 17,
             PosixSignal.SIGCONT => mac ? 19 : 18,
@@ -1394,6 +1406,8 @@ internal static unsafe class Posix
                 }
                 return System.Diagnostics.Process.Start(psi)!;
             }
+            // .NET looks for this program before it calls us, and from the wrong folder: posix_spawn below finds the right one
+            psi.FileName = Environment.ProcessPath ?? argv0;
             var extra = new List<nint>();
             for (var i = 3; i < files.Count; i++) extra.Add(files[i].Handle!.DangerousGetHandle());
             var startError = 0;
@@ -1427,7 +1441,10 @@ internal static unsafe class Posix
                             Check(((delegate* unmanaged<void*, void*, int>)s_attrMask)(attr, mask), ref startError);
                             Check(((delegate* unmanaged<void*, void*, int>)s_attrDef)(attr, def), ref startError);
                             int pid;
-                            var path = Utf8(argv0, owned);
+                            // macOS starts a program named relative to that folder, but says that there is no such file
+                            var program = dir != "" && OperatingSystem.IsMacOS() && !argv0.StartsWith('/')
+                                ? (dir.StartsWith('/') ? dir : GoOs.Getwd() + "/" + dir) + "/" + argv0 : argv0;
+                            var path = Utf8(program, owned);
                             var av = Vector(argv, owned);
                             var ev = Vector(env, owned);
                             Check(((delegate* unmanaged<int*, byte*, void*, void*, byte**, byte**, int>)s_spawn)(&pid, path, fa, attr, av, ev), ref startError);

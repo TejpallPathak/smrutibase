@@ -10,7 +10,8 @@ namespace SmrutiBase;
 /// </summary>
 internal static unsafe class GoUnixStat
 {
-    private static readonly long s_statx = RuntimeInformation.ProcessArchitecture switch
+    /// <summary>The number of Linux's statx call on this CPU, 0 when it isn't known.</summary>
+    internal static readonly long Statx = RuntimeInformation.ProcessArchitecture switch
     {
         Architecture.X64 => 332,
         Architecture.Arm64 or Architecture.RiscV64 or Architecture.LoongArch64 => 291,
@@ -22,7 +23,7 @@ internal static unsafe class GoUnixStat
     private static nint Find()
     {
         // Intel Macs keep the function with 32-bit inode numbers under the plain name
-        var name = OperatingSystem.IsLinux() && s_statx != 0 ? "syscall"
+        var name = OperatingSystem.IsLinux() && Statx != 0 ? "syscall"
             : !OperatingSystem.IsMacOS() ? null
             : RuntimeInformation.ProcessArchitecture == Architecture.X64 ? "stat$INODE64" : "stat";
         return name is not null && NativeLibrary.TryGetExport(NativeLibrary.GetMainProgramHandle(), name, out var f) ? f : 0;
@@ -49,7 +50,7 @@ internal static unsafe class GoUnixStat
             }
             const long atCurrentFolder = -100, inodeAndSize = 0x100 | 0x200;
             var statx = (delegate* unmanaged<long, long, byte*, long, long, byte*, long>)s_function;
-            if (statx(s_statx, atCurrentFolder, (byte*)name, 0, inodeAndSize, buffer) != 0) return false;
+            if (statx(Statx, atCurrentFolder, (byte*)name, 0, inodeAndSize, buffer) != 0) return false;
             file = (((ulong)*(uint*)(buffer + 136) << 32) | *(uint*)(buffer + 140), *(ulong*)(buffer + 32));
             size = *(long*)(buffer + 40);
             return true;

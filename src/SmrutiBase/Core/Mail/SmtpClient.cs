@@ -17,6 +17,7 @@ internal sealed class SmtpConnection : IAsyncDisposable
     private Stream _stream;
     private LineReader _reader;
     private readonly string _serverName;
+    private readonly string _route;
     private bool _tls;
     private Dictionary<string, string>? _ext;
     private string[] _auth = [];
@@ -25,18 +26,19 @@ internal sealed class SmtpConnection : IAsyncDisposable
     private MailException? _helloError;
     private bool _closed;
 
-    private SmtpConnection(Stream stream, string serverName, bool tls)
+    private SmtpConnection(SmtpSocket socket, string serverName, bool tls)
     {
-        _stream = stream;
-        _reader = new LineReader(stream);
+        _stream = socket.Stream;
+        _route = socket.Route;
+        _reader = new LineReader(_stream);
         _serverName = serverName;
         _tls = tls;
     }
 
     /// <summary>smtp.NewClient: reads the server's 220 greeting.</summary>
-    public static async Task<SmtpConnection> OpenAsync(Stream stream, string serverName, bool tls)
+    public static async Task<SmtpConnection> OpenAsync(SmtpSocket socket, string serverName, bool tls)
     {
-        var c = new SmtpConnection(stream, serverName, tls);
+        var c = new SmtpConnection(socket, serverName, tls);
         try { await c.ReadResponseAsync(220); }
         catch
         {
@@ -97,6 +99,7 @@ internal sealed class SmtpConnection : IAsyncDisposable
         {
             foreach (var line in list.AsSpan(1))
             {
+                // in any letter case (RFC 5321, 2.4). Go knows only capitals, and then sends without STARTTLS.
                 var space = line.IndexOf(' ');
                 var k = space < 0 ? line : line[..space];
                 ext[k.ToUpperInvariant()] = space < 0 ? "" : line[(space + 1)..];
@@ -119,9 +122,9 @@ internal sealed class SmtpConnection : IAsyncDisposable
     {
         await HelloAsync();
         await CmdAsync(220, "STARTTLS");
-        var ssl = await SmtpTransport.HandshakeAsync(_stream, _serverName);
-        _stream = ssl;
-        _reader = new LineReader(ssl);
+        var ssl = await SmtpTransport.HandshakeAsync(new(_stream, _route), _serverName);
+        _stream = ssl.Stream;
+        _reader = new LineReader(_stream);
         _tls = true;
         await EhloAsync();
     }
@@ -146,8 +149,8 @@ internal sealed class SmtpConnection : IAsyncDisposable
             switch (code)
             {
                 case 334:
-                    try { msg = Convert.FromBase64String(msg64); }
-                    catch (FormatException) { err = new MailException(Base64Error(msg64)); }
+                    try { msg = GoBase64.Std.Decode(msg64); }
+                    catch (GoBase64Exception ex) { err = new MailException(ex.Message); }
                     break;
                 case 235:
                     msg = Encoding.UTF8.GetBytes(msg64);
@@ -270,7 +273,7 @@ internal sealed class SmtpConnection : IAsyncDisposable
         }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or AuthenticationException)
         {
-            throw new MailException(SmtpTransport.GoIoError(ex, "write"));
+            throw new MailException(SmtpTransport.GoIoError(ex, "write", _route, _tls));
         }
     }
 
@@ -319,21 +322,13 @@ internal sealed class SmtpConnection : IAsyncDisposable
     /// <summary>textproto.Error.Error(): fmt.Sprintf("%03d %q", code, msg).</summary>
     private static string ProtocolText(int code, string msg) => $"{code:000} {GoMime.Quote(msg)}";
 
-    /// <summary>The text of Go's base64.CorruptInputError for the first bad byte (approximated by a strict decode).</summary>
-    private static string Base64Error(string s)
-    {
-        var bad = 0;
-        while (bad < s.Length && (char.IsAsciiLetterOrDigit(s[bad]) || s[bad] is '+' or '/')) bad++;
-        return $"illegal base64 data at input byte {bad}";
-    }
-
     private async Task<string> ReadLineAsync()
     {
         try { return await _reader.ReadLineAsync(); }
         catch (EndOfStreamException) { throw new MailException("EOF"); }
         catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException or AuthenticationException)
         {
-            throw new MailException(SmtpTransport.GoIoError(ex, "read"));
+            throw new MailException(SmtpTransport.GoIoError(ex, "read", _route, _tls));
         }
     }
 
@@ -415,6 +410,9 @@ internal sealed class LoginAuth(string username, string password) : SmtpAuth
     }
 }
 
+/// <summary>A connection to a mail server and its two addresses, which Go names in an error ("127.0.0.1:1->127.0.0.1:2").</summary>
+internal sealed record SmtpSocket(Stream Stream, string Route);
+
 /// <summary>Opening the connection (net.Dial or tls.Dial) and the TLS handshake, with Go's error texts for the common failures.</summary>
 internal static class SmtpTransport
 {
@@ -422,7 +420,7 @@ internal static class SmtpTransport
     public static string JoinHostPort(string host, long port) => (host.Contains(':') ? "[" + host + "]" : host) + ":" + port;
 
     /// <summary>net.Dial("tcp", host:port): the first address that answers; Go's text for the first failure.</summary>
-    public static async Task<Stream> DialAsync(string host, long port)
+    public static async Task<SmtpSocket> DialAsync(string host, long port)
     {
         var hostPort = JoinHostPort(host, port);
         if (port is < 0 or > 65535) throw new MailException($"dial tcp: address {port}: invalid port");
@@ -431,8 +429,8 @@ internal static class SmtpTransport
         else
         {
             try { addresses = await Dns.GetHostAddressesAsync(host.Length == 0 ? "localhost" : host); }
-            catch (SocketException) { throw new MailException($"dial tcp: lookup {host}: no such host"); }
-            if (addresses.Length == 0) throw new MailException($"dial tcp: lookup {host}: no such host");
+            catch (SocketException) { addresses = []; }
+            if (addresses.Length == 0) throw new MailException("dial tcp: " + GoHttp.GoDnsError.NotFound(host).Message);
         }
         MailException? first = null;
         foreach (var address in addresses)
@@ -441,7 +439,7 @@ internal static class SmtpTransport
             try
             {
                 await socket.ConnectAsync(address, (int)port);
-                return new NetworkStream(socket, ownsSocket: true);
+                return new(new NetworkStream(socket, ownsSocket: true), $"{Address(socket.LocalEndPoint)}->{Address(socket.RemoteEndPoint)}");
             }
             catch (SocketException ex)
             {
@@ -451,6 +449,8 @@ internal static class SmtpTransport
         }
         throw first ?? new MailException($"dial tcp {hostPort}: connection failed");
     }
+
+    private static string Address(EndPoint? point) => GoHttp.GoTcpAddr.From((IPEndPoint)point!).ToString();
 
     private static string ConnectError(SocketException ex) => ex.SocketErrorCode switch
     {
@@ -473,16 +473,16 @@ internal static class SmtpTransport
     /// The client side of a TLS handshake for <paramref name="serverName"/>, checking the certificate as Go's
     /// crypto/tls does by default. On Linux this needs OpenSSL 3; without it the send fails with a clear error (D9).
     /// </summary>
-    public static async Task<Stream> HandshakeAsync(Stream inner, string serverName)
+    public static async Task<SmtpSocket> HandshakeAsync(SmtpSocket socket, string serverName)
     {
         if (S3.S3Client.TlsProblem.Value is { } problem) throw new MailException(problem);
         var errors = SslPolicyErrors.None;
-        var head = new RecordHeaderStream(inner);
+        var head = new RecordHeaderStream(socket.Stream);
         var ssl = new SslStream(head, leaveInnerStreamOpen: false, (_, _, _, e) => (errors = e) == SslPolicyErrors.None);
         try
         {
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = serverName });
-            return ssl;
+            return socket with { Stream = ssl };
         }
         catch (Exception ex) when (ex is AuthenticationException or IOException)
         {
@@ -492,6 +492,10 @@ internal static class SmtpTransport
                 throw new MailException($"tls: failed to verify certificate: x509: certificate is not valid for {serverName}");
             if (errors != SslPolicyErrors.None)
                 throw new MailException("tls: failed to verify certificate: x509: certificate signed by unknown authority");
+            for (var e = (Exception?)ex; e is not null; e = e.InnerException)
+                if (e is SocketException) throw new MailException(GoIoError(e, "read", socket.Route, tls: true));
+            // the server went away before its first record was whole
+            if (head.Kept < 5) throw new MailException(head.Kept == 0 ? "EOF" : "unexpected EOF");
             throw new MailException("tls: " + ex.Message);
         }
     }
@@ -504,6 +508,9 @@ internal static class SmtpTransport
     {
         private readonly byte[] _head = new byte[5];
         private int _length;
+
+        /// <summary>How many of the five there are.</summary>
+        public int Kept => _length;
 
         /// <summary>The first five bytes are "HTTP/" (net/http's check for a plain HTTP server behind an https URL).</summary>
         public bool StartsWithHttp() => _length == _head.Length && _head.AsSpan().SequenceEqual("HTTP/"u8);
@@ -555,32 +562,20 @@ internal static class SmtpTransport
     }
 
     /// <summary>tls.Dial: the connection, then the handshake.</summary>
-    public static async Task<Stream> DialTlsAsync(string host, long port)
-    {
-        var stream = await DialAsync(host, port);
-        return await HandshakeAsync(stream, host);
-    }
+    public static async Task<SmtpSocket> DialTlsAsync(string host, long port) => await HandshakeAsync(await DialAsync(host, port), host);
 
-    /// <summary>A failed read or write in Go's words where they are known (a reset connection, EOF).</summary>
-    public static string GoIoError(Exception ex, string op)
+    /// <summary>A failed read or write as Go's net.OpError ("read tcp a->b: wsarecv: ...").</summary>
+    public static string GoIoError(Exception ex, string op, string route, bool tls)
     {
         for (var e = ex; e is not null; e = e.InnerException)
         {
             if (e is SocketException se)
             {
-                return se.SocketErrorCode switch
-                {
-                    SocketError.ConnectionReset => OperatingSystem.IsWindows()
-                        ? $"{op} tcp: wsa{(op == "read" ? "recv" : "send")}: An existing connection was forcibly closed by the remote host."
-                        : $"{op} tcp: connection reset by peer",
-                    SocketError.ConnectionAborted or SocketError.Shutdown => OperatingSystem.IsWindows()
-                        ? $"{op} tcp: wsa{(op == "read" ? "recv" : "send")}: An established connection was aborted by the software in your host machine."
-                        : $"{op} tcp: broken pipe",
-                    _ => $"{op} tcp: {se.Message}",
-                };
+                var call = OperatingSystem.IsWindows() ? (op == "read" ? "wsarecv" : "wsasend") : op;
+                return $"{op} tcp {route}: {call}: {GoHttp.GoConn.ErrnoText(se)}";
             }
-            if (e is ObjectDisposedException) return "use of closed network connection";
+            if (e is ObjectDisposedException) return $"{op} tcp {route}: use of closed network connection";
         }
-        return ex.Message;
+        return tls && ex is IOException ? "EOF" : ex.Message;
     }
 }

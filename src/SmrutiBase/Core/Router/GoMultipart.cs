@@ -233,7 +233,7 @@ internal sealed class GoMultipartPart : Stream
 {
     private readonly GoMultipartReader _owner;
     private long _total;
-    private bool _ended;
+    private bool _ended, _endSeen;
     private GoQuotedPrintable? _decoder;
     private string? _disposition;
     private string _name = "", _fileName = "";
@@ -294,8 +294,10 @@ internal sealed class GoMultipartPart : Stream
             var (n, end) = _owner.Scan(_total, reader.SawEof);
             if (n > 0)
             {
+                var held = n;
                 n = await reader.ReadAsync(buffer[..Math.Min(n, buffer.Length)], ct);
                 _total += n;
+                _endSeen = end && n == held;
                 return n;
             }
             if (end)
@@ -324,6 +326,18 @@ internal sealed class GoMultipartPart : Stream
 
     public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
         _decoder is { } d ? d.ReadAsync(buffer, cancellationToken) : ReadRawAsync(buffer, cancellationToken);
+
+    /// <summary>
+    /// Part.Read with what Go returns beside the count: the last bytes come with io.EOF when the boundary after them has
+    /// been read already, and a decoder's error with the bytes before it.
+    /// </summary>
+    public async Task<(int Count, bool Eof)> GoReadAsync(Memory<byte> buffer, CancellationToken ct)
+    {
+        _endSeen = false;
+        var n = await ReadAsync(buffer, ct);
+        if (_decoder is null) return (n, _endSeen || (n == 0 && buffer.Length > 0));
+        return (n, n < buffer.Length && await ReadAsync(buffer[n..], ct) == 0);
+    }
 
     /// <summary>Part.Close: reads the rest of the part, decoded: after an error of the decoder the rest stays, as in Go.</summary>
     public async Task SkipAsync(CancellationToken ct)

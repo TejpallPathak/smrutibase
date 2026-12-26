@@ -145,8 +145,8 @@ internal static class FilesystemBinds
         methods.AddRange(
         [
             new("len", 0, (vm, s, _) => vm.ToJs(of(s).GoLen())),
-            new("read", 1, (vm, s, a) => JSValue.Number(of(s).GoRead(SecurityBinds.Bytes(vm, a, 0)))),
-            new("readAt", 2, (vm, s, a) => JSValue.Number(of(s).GoReadAt(SecurityBinds.Bytes(vm, a, 0), SecurityBinds.GoInt64(vm, JsVm.Arg(a, 1))))),
+            new("read", 1, (vm, s, a) => SecurityBinds.Read(vm, a, b => of(s).GoRead(b))),
+            new("readAt", 2, (vm, s, a) => SecurityBinds.ReadAt(vm, a, (b, off) => of(s).GoReadAt(b, off))),
             new("readByte", 0, (vm, s, _) => JSValue.Int32(of(s).GoReadByte())),
             new("readRune", 0, (vm, s, _) =>
             {
@@ -193,8 +193,8 @@ internal static class FilesystemBinds
         methods.AddRange(
         [
             Later("io.SectionReader", "outer", 0),
-            new("read", 1, (vm, s, a) => JSValue.Number(of(s).GoRead(SecurityBinds.Bytes(vm, a, 0)))),
-            new("readAt", 2, (vm, s, a) => JSValue.Number(of(s).GoReadAt(SecurityBinds.Bytes(vm, a, 0), SecurityBinds.GoInt64(vm, JsVm.Arg(a, 1))))),
+            new("read", 1, (vm, s, a) => SecurityBinds.Read(vm, a, b => of(s).GoRead(b))),
+            new("readAt", 2, (vm, s, a) => SecurityBinds.ReadAt(vm, a, (b, off) => of(s).GoReadAt(b, off))),
             new("seek", 2, (vm, s, a) => vm.ToJs(of(s).GoSeek(SecurityBinds.GoInt64(vm, JsVm.Arg(a, 0)), SecurityBinds.GoInt64(vm, JsVm.Arg(a, 1))))),
             new("size", 0, (vm, s, _) => vm.ToJs(of(s).GoSize())),
         ]);
@@ -225,13 +225,11 @@ internal static class FilesystemBinds
         }),
         new("contentType", 0, (vm, s, _) => vm.NewString(((BlobReader)s).ContentType)),
         new("modTime", 0, (vm, s, _) => vm.ToJs(TimeOf(((BlobReader)s).ModTime, ((BlobReader)s).LocalTimes))),
-        new("read", 1, (vm, s, a) =>
+        new("read", 1, (vm, s, a) => SecurityBinds.Read(vm, a, buf =>
         {
-            var buf = SecurityBinds.Bytes(vm, a, 0);
             var n = CoreBinds.WaitFor(((BlobReader)s).ReadAsync(buf.AsMemory()).AsTask());
-            if (n == 0 && buf.Length > 0) throw new GoEofError();
-            return JSValue.Number(n);
-        }),
+            return n == 0 && buf.Length > 0 ? throw new GoEofError() : n;
+        })),
         new("seek", 2, (vm, s, a) =>
         {
             var r = (BlobReader)s;

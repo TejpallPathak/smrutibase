@@ -4,7 +4,7 @@
 //
 // It builds the server, the C# test hosts and the unit tests without Native AOT, has Microsoft's dotnet-coverage count the
 // lines of SmrutiBase.Core and SmrutiBase.Jsvm that run, and runs the suites on those builds: the probes (without those that
-// measure time or memory), compat, the hooks suites, migrations, the skill, the admin UI and the unit tests. Then it lists
+// measure time or memory), compat, the hooks suites, migrations, HTTPS, the skill, the admin UI and the unit tests. Then it lists
 // the files with the most lines that nothing reached, and the methods. --only runs some of the suites (their names are below),
 // --report only reads the last run again, --file=<text> lists every method with unreached lines in the files whose path has
 // that text, --min leaves out methods with fewer such lines (6).
@@ -178,7 +178,7 @@ async function measure(only) {
       node('probes', 'tests/probe/run.mjs', '--alone=no'),
       node('compat', 'tests/compat/compat.mjs').then(() => node('admin', 'tests/admin/admin.mjs', '--runs=1')),
       node('jshooks', 'tests/jshooks/jshooks.mjs').then(() => node('migrations', 'tests/migrations/migrations.mjs')),
-      node('hooks', 'tests/hooks/hooks.mjs').then(() => node('skill', 'tests/skill/skill.mjs')),
+      node('hooks', 'tests/hooks/hooks.mjs').then(() => node('skill', 'tests/skill/skill.mjs')).then(() => node('https', 'tests/https/https.mjs')),
       step('unit', join(runs, 'unit', 'SmrutiBase.Tests.exe')),
     ]);
   } finally {

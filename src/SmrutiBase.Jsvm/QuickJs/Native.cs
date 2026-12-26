@@ -209,6 +209,10 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial int JS_GetTypedArrayType(JSValue obj);
     public const int TypedArrayUint8 = 2;
     [LibraryImport(Lib)] public static partial byte* JS_GetUint8Array(nint ctx, nuint* size, JSValue obj);
+    /// <summary>The ArrayBuffer (owned) of a typed array of any kind, and which part of it the array shows, in bytes.</summary>
+    [LibraryImport(Lib)] public static partial JSValue JS_GetTypedArrayBuffer(nint ctx, JSValue obj, nuint* byteOffset, nuint* byteLength, nuint* bytesPerElement);
+    [LibraryImport(Lib)] public static partial byte JS_IsDataView(JSValue value);
+    [LibraryImport(Lib)] public static partial byte JS_IsMap(JSValue value);
     [LibraryImport(Lib)] public static partial byte* JS_GetArrayBuffer(nint ctx, nuint* size, JSValue obj);
     [LibraryImport(Lib)] public static partial JSValue JS_NewUint8ArrayCopy(nint ctx, byte* buf, nuint len);
 
@@ -216,6 +220,8 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial JSValue sb_js_throw(nint ctx, int kind, byte* message);
     // tools/quickjs/engine.c: the helpers that need the engine's internals.
     [LibraryImport(Lib)] public static partial int sb_js_caller_throws(nint ctx);
+    /// <summary>What goja's Export makes of an object that isn't a plain one (owned), and of which kind it is (engine.c).</summary>
+    [LibraryImport(Lib)] public static partial JSValue sb_js_export(nint ctx, JSValue value, int* kind);
     [LibraryImport(Lib)] public static partial void sb_js_set_host_equal(delegate* unmanaged[Cdecl]<nint, JSValue, void> finalizer, delegate* unmanaged[Cdecl]<nint, nint, int> equal);
     [LibraryImport(Lib)] public static partial void* sb_js_go_struct_exotic();
     [LibraryImport(Lib)] public static partial void* sb_js_go_object_exotic();

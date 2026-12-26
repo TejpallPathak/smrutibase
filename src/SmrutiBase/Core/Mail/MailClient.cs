@@ -184,8 +184,8 @@ internal static class MailSender
 
         var mime = await BuildMimeAsync(m);
         var localName = Trim(smtp.LocalName);
-        var stream = smtp.Tls ? await SmtpTransport.DialTlsAsync(smtp.Host, smtp.Port) : await SmtpTransport.DialAsync(smtp.Host, smtp.Port);
-        await using var c = await SmtpConnection.OpenAsync(stream, smtp.Host, smtp.Tls);
+        var socket = smtp.Tls ? await SmtpTransport.DialTlsAsync(smtp.Host, smtp.Port) : await SmtpTransport.DialAsync(smtp.Host, smtp.Port);
+        await using var c = await SmtpConnection.OpenAsync(socket, smtp.Host, smtp.Tls);
         try
         {
             if (localName.Length > 0) await c.HelloAsync(localName);

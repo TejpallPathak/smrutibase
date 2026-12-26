@@ -4,7 +4,9 @@ SmrutiBase is not production ready yet. For a demo, a test or a small tool whose
 
 ## The plan
 
-1. The program listens on `127.0.0.1` only, behind nginx or Caddy, which has the HTTPS certificate. SmrutiBase has no HTTPS of its own.
+1. HTTPS, in one of two ways:
+   - **More than one app or site on the server, now or later:** the program listens on `127.0.0.1` only, behind nginx or Caddy, which has the certificate. This is the usual way.
+   - **Only this app:** the program does it itself, see [HTTPS without a proxy](#https-without-a-proxy).
 2. It runs as a service, as a user of its own that owns only its folder.
 3. Migrations and hooks come from the repository. Nothing is changed by hand in the admin UI there.
 4. Backups are made every day and copied to another machine, and restoring one has been tried.
@@ -79,6 +81,32 @@ server {
 ```
 
 To keep the admin UI off the internet, refuse `/_/` in the proxy and open it through an SSH tunnel: `ssh -L 8090:127.0.0.1:8090 user@server`.
+
+## HTTPS without a proxy
+
+`./smrutibase serve notes.example.com` serves the app at `https://notes.example.com`. The certificate comes from Let's Encrypt when the server starts, and it renews itself. Whoever comes with `http://` is sent to `https://`, and `www.notes.example.com` to the name without `www.`.
+
+It needs:
+- a DNS entry that leads the domain to this server, before the start;
+- ports 80 and 443, open in the firewall and used by nothing else. nginx, Apache or Caddy on the same server have them already: then use the proxy;
+- on Linux, the system's OpenSSL 3 (`libssl.so.3`; Ubuntu 22.04, Debian 12, RHEL 9 or newer) and the right to use ports under 1024.
+
+In the service above, change the start line and add the right:
+
+```ini
+ExecStart=/opt/notes/smrutibase serve notes.example.com --automigrate=false --hooksWatch=false
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+```
+
+Leave `trustedProxy` out of the settings below: there is no proxy, and visitors could write that header themselves.
+
+When it doesn't work, the program's output says what the certificate authority saw and when the next try comes: after 1, 5, 30, then every 60 minutes. The app runs meanwhile, but browsers can't open it. Correct the DNS entry or the firewall and restart it.
+
+- **Try it out first** when you are not sure: Let's Encrypt limits how often it checks a name, and has a practice server without these limits. Start with `SB_ACME_DIRECTORY=https://acme-staging-v02.api.letsencrypt.org/directory` in the environment. Browsers don't trust its certificates. Take the variable away again, and a real certificate is made.
+- `SB_ACME_DIRECTORY` also takes another certificate authority that speaks ACME, such as a company's own.
+- Certificates of your own, wildcards (`*.example.com`) and DNS checks need a proxy.
+- The keys and certificates are in `sb_data/.autocert_cache`. Backups leave them out: a restored server simply gets new ones.
 
 ## The settings, as a migration
 

@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -1229,7 +1230,7 @@ internal sealed unsafe class JsVm : IDisposable
             {
                 double d;
                 if (Native.JS_ToFloat64(_ctx, &d, e) < 0) ThrowPending();
-                r[i] = unchecked((byte)(double.IsFinite(d) && Math.Abs(d) < 9.2233720368547758E18 ? (long)d : 0));
+                r[i] = double.IsFinite(d) ? unchecked((byte)GoCast.Truncate(d)) : (byte)0;
             }
             finally
             {
@@ -1587,7 +1588,10 @@ internal sealed unsafe class JsVm : IDisposable
             case decimal m: result = JSValue.Number((double)m); return true;
             case short or byte or sbyte or ushort or uint: result = JSValue.Number(Convert.ToInt64(value, CultureInfo.InvariantCulture)); return true;
             case ulong u: result = u <= long.MaxValue ? JSValue.Number((long)u) : JSValue.Float64(u); return true;
-            case byte[] bytes: result = NewBytes(bytes); return true;
+            case byte[] bytes: result = NewByteSlice(bytes); return true;
+            case BigInteger big: result = NewBigInt(big); return true;
+            // a script's own date that Go kept (in the store, in a record): a time.Time by now
+            case DateTime { Kind: DateTimeKind.Local } local when HostWrapper is { } times && times(this, GoTime.From(local), out result): return true;
             case DateTime dt: result = NewDate(dt); return true;
             case DateTimeOffset dto: result = NewDate(dto.UtcDateTime); return true;
             case JsValueBox box: result = Dup(box.Value); return true;
@@ -1613,9 +1617,10 @@ internal sealed unsafe class JsVm : IDisposable
 
     /// <summary>
     /// A JavaScript value as a .NET value: undefined and null as null, booleans, whole numbers up to 2^53 as long
-    /// and other numbers as double, strings, BigInt as long, Date as DateTime (UTC), Uint8Array and ArrayBuffer as
-    /// byte[], arrays as List, host objects as the object they carry, functions and symbols as null, and other
-    /// objects as a Dictionary of their own enumerable properties in JavaScript's order. Getters run. As goja's
+    /// and other numbers as double, strings, BigInt as BigInteger, Date as DateTime (UTC), Uint8Array and ArrayBuffer as
+    /// byte[], arrays, sets, maps (lists of pairs), other typed arrays and a function's arguments as List, a boxed value
+    /// as what is inside, a symbol as its description, host objects as the object they carry, functions as null, and
+    /// other objects as a Dictionary of their own enumerable properties in JavaScript's order. Getters run. As goja's
     /// Export, an array or object reached twice gives the same List or Dictionary, so a cyclic value gives cyclic
     /// .NET data; code that walks the result must stop at a depth or detect cycles.
     /// </summary>
@@ -1641,24 +1646,86 @@ internal sealed unsafe class JsVm : IDisposable
         }
     }
 
-    /// <summary>The bytes of a Uint8Array or an ArrayBuffer (a copy), or null for any other value.</summary>
+    /// <summary>
+    /// The bytes (a copy) of an ArrayBuffer, a DataView or a typed array of any kind, as goja hands them to Go for a
+    /// []byte: the memory itself, so a Uint16Array gives two bytes for each number. Null for any other value.
+    /// </summary>
     public byte[]? BytesOf(JSValue value)
     {
         if (!value.IsObject) return null;
         Enter();
         try
         {
-            nuint size;
-            byte* p;
-            if (Native.JS_GetTypedArrayType(value) == Native.TypedArrayUint8) p = Native.JS_GetUint8Array(_ctx, &size, value);
-            else if (Native.JS_IsArrayBuffer(value) != 0) p = Native.JS_GetArrayBuffer(_ctx, &size, value);
-            else return null;
-            if (p == null) ThrowPending(); // a detached or out-of-bounds buffer
-            return new ReadOnlySpan<byte>(p, checked((int)size)).ToArray();
+            return TryGetMemory(value, out var memory) ? memory.ToArray() : null;
         }
         finally
         {
             Exit();
+        }
+    }
+
+    /// <summary>
+    /// What Go wrote into a []byte that a script gave it: goja shares the memory of an ArrayBuffer, a view of one and a
+    /// Go byte slice with Go, so the script sees it there (<c>file.read(new Uint8Array(1024))</c>). An ordinary array is
+    /// copied on its way to Go and stays as it is.
+    /// </summary>
+    public void WriteBytes(JSValue value, ReadOnlySpan<byte> bytes)
+    {
+        if (!value.IsObject || bytes.IsEmpty) return;
+        Enter();
+        try
+        {
+            if (TryGetMemory(value, out var memory)) bytes[..Math.Min(bytes.Length, memory.Length)].CopyTo(memory);
+            else if (IsArray(value) && GetGoValue(value) is GoByteSliceMark)
+                for (var i = 0; i < bytes.Length; i++) SetIndex(value, (uint)i, JSValue.Int32(bytes[i]));
+        }
+        finally
+        {
+            Exit();
+        }
+    }
+
+    // The memory behind an ArrayBuffer or a view of one, valid until the script runs again. A DataView's part of its
+    // buffer is read from its properties, which a script can cover with others: never past the buffer.
+    bool TryGetMemory(JSValue value, out Span<byte> memory)
+    {
+        memory = default;
+        nuint offset = 0, length = nuint.MaxValue, perElement, size;
+        JSValue buffer;
+        if (Native.JS_IsArrayBuffer(value) != 0) buffer = Dup(value);
+        else if (Native.JS_GetTypedArrayType(value) >= 0) buffer = Native.JS_GetTypedArrayBuffer(_ctx, value, &offset, &length, &perElement);
+        else if (Native.JS_IsDataView(value) != 0)
+        {
+            offset = Part("byteOffset");
+            length = Part("byteLength");
+            buffer = Get(value, "buffer");
+        }
+        else return false;
+        if (buffer.IsException) ThrowPending();
+        try
+        {
+            var p = Native.JS_GetArrayBuffer(_ctx, &size, buffer);
+            if (p == null) ThrowPending(); // a detached buffer
+            offset = Math.Min(offset, size);
+            memory = new Span<byte>(p + offset, checked((int)Math.Min(length, size - offset)));
+            return true;
+        }
+        finally
+        {
+            Free(buffer); // the value itself keeps it alive
+        }
+
+        nuint Part(string name)
+        {
+            var v = Get(value, name);
+            try
+            {
+                return (nuint)Math.Clamp(ToNumber(v), 0, int.MaxValue);
+            }
+            finally
+            {
+                Free(v);
+            }
         }
     }
 
@@ -1772,12 +1839,8 @@ internal sealed unsafe class JsVm : IDisposable
             case JSValue.TagString:
             case JSValue.TagStringRope: return ToNetString(v);
             case JSValue.TagBigInt:
-            case JSValue.TagShortBigInt:
-            {
-                long b;
-                if (Native.JS_ToBigInt64(_ctx, &b, v) < 0) ThrowPending();
-                return b;
-            }
+            case JSValue.TagShortBigInt: return BigInteger.Parse(ToNetString(v), CultureInfo.InvariantCulture); // *big.Int
+            case JSValue.TagSymbol: return SymbolText(v);
             case JSValue.TagObject: break;
             default: return null;
         }
@@ -1791,20 +1854,8 @@ internal sealed unsafe class JsVm : IDisposable
             var utc = DateTime.UnixEpoch.AddMilliseconds(ms);
             return (flags & 2) != 0 ? utc.ToLocalTime() : utc;
         }
-        if (Native.JS_GetTypedArrayType(v) == Native.TypedArrayUint8)
-        {
-            nuint size;
-            var p = Native.JS_GetUint8Array(_ctx, &size, v);
-            if (p == null) ThrowPending();
-            return new ReadOnlySpan<byte>(p, checked((int)size)).ToArray();
-        }
-        if (Native.JS_IsArrayBuffer(v) != 0)
-        {
-            nuint size;
-            var p = Native.JS_GetArrayBuffer(_ctx, &size, v);
-            if (p == null) ThrowPending();
-            return new ReadOnlySpan<byte>(p, checked((int)size)).ToArray();
-        }
+        if (Native.JS_GetTypedArrayType(v) is >= 0 and var elements) return TypedArrayToNet(v, elements);
+        if (Native.JS_IsArrayBuffer(v) != 0) return BytesOf(v);
         // a Proxy that stands for a .NET value (a Go slice or map the bindings show through one)
         if (Native.JS_IsProxy(v) != 0 && ProxyGoValue(v) is { } viewed) return viewed is Runtime.IGoValueView view ? view.GoValue : viewed;
         var isArray = Native.JS_IsArray(v) != 0;
@@ -1820,14 +1871,106 @@ internal sealed unsafe class JsVm : IDisposable
             open.Add(new OpenValue { Source = v, List = list, Count = (uint)n });
             return list;
         }
+        int kind;
+        var inside = Native.sb_js_export(_ctx, v, &kind);
+        if (inside.IsException) ThrowPending();
+        switch (kind)
+        {
+            case 1: // a boxed number, boolean, symbol or BigInt
+                try
+                {
+                    return ToNetOne(inside, open, seen, kept, flags);
+                }
+                finally
+                {
+                    Free(inside);
+                }
+            case 2: // a Set's values, a Map's pairs
+            {
+                kept.Add(inside);
+                var isMap = Native.JS_IsMap(v) != 0;
+                return OpenList(isMap ? new GoNamedSlice("[][2]interface {}", "array") : [], inside);
+            }
+            case 4: return OpenList([], v); // the arguments of a function
+        }
         JSPropertyEnum* tab;
         uint len;
         if (Native.JS_GetOwnPropertyNames(_ctx, &tab, &len, v, Native.GpnStringMask | Native.GpnEnumOnly) < 0) ThrowPending();
         var map = new Dictionary<string, object?>((int)len);
         seen[v.U] = map;
         kept.Add(Dup(v));
-        open.Add(new OpenValue { Source = v, Map = map, Names = tab, Count = len });
+        // a boxed string gives only what else is on it: its letters come first among its names
+        open.Add(new OpenValue { Source = v, Map = map, Names = tab, Count = len, Index = kind == 3 ? Math.Min(len, (uint)Length(v)) : 0 });
         return map;
+
+        List<object?> OpenList(List<object?> list, JSValue source)
+        {
+            long n;
+            if (Native.JS_GetLength(_ctx, source, &n) < 0) ThrowPending();
+            seen[v.U] = list;
+            kept.Add(Dup(v));
+            open.Add(new OpenValue { Source = source, List = list, Count = (uint)n });
+            return list;
+        }
+    }
+
+    // A typed array as goja exports it: a Go slice of its element type, which is a []byte for the two kinds of uint8.
+    object TypedArrayToNet(JSValue v, int elements)
+    {
+        TryGetMemory(v, out var memory);
+        switch (elements)
+        {
+            case 0 or 2: return memory.ToArray();
+            case 1: return Slice(memory, "int8", (sbyte x) => (long)x);
+            case 3: return Slice(memory, "int16", (short x) => (long)x);
+            case 4: return Slice(memory, "uint16", (ushort x) => (long)x);
+            case 5: return Slice(memory, "int32", (int x) => (long)x);
+            case 6: return Slice(memory, "uint32", (uint x) => (long)x);
+            case 7: return Slice(memory, "int64", (long x) => x);
+            case 8: return Slice(memory, "uint64", (ulong x) => x);
+            case 9: return Slice(memory, "float32", (Half x) => (float)x); // goja has no Float16Array
+            case 10: return Slice(memory, "float32", (float x) => x);
+            default: return Slice(memory, "float64", (double x) => x);
+        }
+
+        static GoNamedSlice Slice<T>(ReadOnlySpan<byte> memory, string type, Func<T, object> element) where T : unmanaged
+        {
+            var items = MemoryMarshal.Cast<byte, T>(memory);
+            var list = new GoNamedSlice("[]" + type, type) { Capacity = items.Length };
+            foreach (var x in items) list.Add(element(x));
+            return list;
+        }
+    }
+
+    // goja exports a symbol as its description
+    string SymbolText(JSValue symbol)
+    {
+        var text = Get(symbol, "description");
+        try
+        {
+            return text.IsString ? ToNetString(text) : "";
+        }
+        finally
+        {
+            Free(text);
+        }
+    }
+
+    /// <summary>A BigInt (owned).</summary>
+    public JSValue NewBigInt(BigInteger value)
+    {
+        if (value >= long.MinValue && value <= long.MaxValue) return Native.JS_NewBigInt64(_ctx, (long)value);
+        var make = Get(_global, "BigInt");
+        var text = NewString(value.ToString(CultureInfo.InvariantCulture));
+        try
+        {
+            return Call(make, JSValue.Undefined, text);
+        }
+        finally
+        {
+            Free(text);
+            Free(make);
+        }
     }
 
     // QuickJS-ng writes unpaired surrogates as their 3-byte encodings (ED A0..BF xx); each becomes one U+FFFD.

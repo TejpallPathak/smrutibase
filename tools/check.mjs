@@ -59,6 +59,7 @@ const steps = [
   ['routes', 'Custom routes, middlewares and request hooks (both servers)', () => npmCi('tests') || run('node', ['tests/hooks/hooks.mjs']).code],
   ['jshooks', 'JavaScript hooks: the same pb_hooks files on both servers', () => npmCi('tests') || run('node', ['tests/jshooks/jshooks.mjs']).code],
   ['migrations', 'The migrate command and pending migrations at serve (both servers)', () => npmCi('tests') || run('node', ['tests/migrations/migrations.mjs']).code],
+  ['https', 'Automatic HTTPS against a real certificate authority (Pebble), and against PocketBase', () => npmCi('tests') || run('node', ['tests/https/https.mjs']).code],
   ['skill', 'The skill for people who use SmrutiBase: its examples, commands and flags', () => npmCi('tests') || run('node', ['tests/skill/skill.mjs']).code],
   ['probes', 'Every feature, line by line against PocketBase; memory, speed and concurrency checks', () => npmCi('tests') || run('node', ['tests/probe/run.mjs']).code],
   ['sample', 'The sample server: the library packed, the sample published from the package, then checked', () =>
@@ -90,7 +91,7 @@ if ('pr' in args) {
     p.on('error', (err) => (out += err.message));
     p.on('close', (code) => {
       writeFileSync(join(logs, `${name}.log`), out);
-      const summary = out.split(/\r?\n/).filter((l) => /^(Identical: |Sample: |Probes: |Skill: |Steady: every |Steady: nothing |test-guard: |.*all checks passed|All |  total: )/.test(l)).join('; ');
+      const summary = out.split(/\r?\n/).filter((l) => /^(Identical: |Sample: |Probes: |Skill: |Steady: every |Steady: nothing |test-guard: |HTTPS: |.*all checks passed|All |  total: )/.test(l)).join('; ');
       results.push({ name, ok: code === 0, s: ((performance.now() - t) / 1000).toFixed(0), summary });
       console.log(`${code === 0 ? 'pass' : 'FAIL'}  ${name} (${results.at(-1).s} s) ${summary}`);
       if (code !== 0) console.log(out.split(/\r?\n/).slice(-25).join('\n'));
@@ -124,7 +125,8 @@ if ('pr' in args) {
     const suites = async () => {
       await step('unit', 'dotnet', ['test', '--project', 'tests/unit', '-c', 'Release', '--no-build']);
       await Promise.all([node('compat', 'tests/compat/compat.mjs'), node('routes', 'tests/hooks/hooks.mjs'), node('jshooks', 'tests/jshooks/jshooks.mjs'), node('skill', 'tests/skill/skill.mjs'), node('tools', '--test', 'tests/tools/*.test.mjs')]);
-      await node('migrations', 'tests/migrations/migrations.mjs'); // after the hooks suite, whose build touches the same library
+      // after the hooks suite, whose build touches the same library
+      await Promise.all([node('migrations', 'tests/migrations/migrations.mjs'), node('https', 'tests/https/https.mjs')]);
       await Promise.all([
         node('jsvm', 'tests/jsvm/jsvm.mjs').then(() => node('sample', 'tests/sample/sample.mjs', ...(win ? ['--static-sqlite=tools/bin/sqlite'] : []))),
         node('admin', 'tests/admin/admin.mjs', '--runs=1'),

@@ -150,12 +150,11 @@ internal static class RequestBinds
             ((GoRequestBody)s).Close();
             return JSValue.Undefined;
         }),
-        // goja gives Go a copy of the array, so a script gets the count only
-        new("read", 1, (vm, s, a) =>
+        new("read", 1, (vm, s, a) => SecurityBinds.Read(vm, a, b =>
         {
-            var (n, eof) = CoreBinds.WaitFor(((GoRequestBody)s).GoReadAsync(SecurityBinds.Bytes(vm, a, 0)).AsTask());
-            return eof ? throw new GoEofError() : JSValue.Number(n);
-        }),
+            var (n, eof) = CoreBinds.WaitFor(((GoRequestBody)s).GoReadAsync(b).AsTask());
+            return eof ? throw new GoEofError() : n;
+        })),
         new("reread", 0, (_, s, _) =>
         {
             ((GoRequestBody)s).Reread();
@@ -207,12 +206,11 @@ internal static class RequestBinds
         }),
         new("fileName", 0, (vm, s, _) => vm.NewString(((GoMultipartPart)s).FileName())),
         new("formName", 0, (vm, s, _) => vm.NewString(((GoMultipartPart)s).FormName())),
-        new("read", 1, (vm, s, a) =>
+        new("read", 1, (vm, s, a) => SecurityBinds.Read(vm, a, buffer =>
         {
-            var buffer = SecurityBinds.Bytes(vm, a, 0);
-            var n = CoreBinds.WaitFor(((GoMultipartPart)s).ReadAsync(buffer, CancellationToken.None).AsTask());
-            return n == 0 && buffer.Length > 0 ? throw new GoEofError() : JSValue.Number(n);
-        }),
+            var (n, eof) = CoreBinds.WaitFor(((GoMultipartPart)s).GoReadAsync(buffer, CancellationToken.None));
+            return eof ? throw new GoEofError() : n;
+        })),
     ]);
 
     static readonly JsClass<GoMultipartPart> PartClass = Struct<GoMultipartPart>(PartType);
@@ -225,7 +223,7 @@ internal static class RequestBinds
     {
         var write = FilesystemBinds.Writer(c.Vm, c.Args, 0);
         var length = r.Request.ContentLength;
-        var chunked = length is null && r.Request.Headers.TransferEncoding.Count > 0;
+        var chunked = HttpBinds.UnknownLength(r.Request);
         var headers = GoHeaderOf(r.Headers ?? new HttpBinds.HeaderView(r.Request.Headers, request: true));
         var request = new GoHttpRequest { Method = r.Request.Method, Url = HttpBinds.UrlOf(r), Host = GoStr.FromText(r.Request.Host.Value ?? ""), Header = headers };
         write(GoHttpClient.WriteRequestHead(request, proxy, null, chunked ? -1 : length ?? 0));

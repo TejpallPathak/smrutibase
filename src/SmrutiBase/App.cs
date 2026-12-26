@@ -1,4 +1,6 @@
 
+using SmrutiBase.Acme;
+
 namespace SmrutiBase;
 
 internal sealed class AppState
@@ -54,9 +56,18 @@ internal sealed class AppState
 /// <summary>
 /// What the serve command starts: <paramref name="Http"/> is the listen address as <c>serve --http</c> takes it (Go's
 /// net.Listen forms, such as "127.0.0.1:8090", ":8090" or "localhost:8090"), <paramref name="Origins"/> the CORS origins
-/// (<c>--origins</c>; null or empty for every origin).
+/// (<c>--origins</c>; null or empty for every origin). With <paramref name="Https"/> the app is served there, for
+/// <paramref name="Domains"/> (<paramref name="FirstDomain"/> as it was typed), and <paramref name="Http"/> only redirects to it.
 /// </summary>
-internal sealed record ServeOptions(string Http, string DataDir, string PublicDir, bool IndexFallback = true, IReadOnlyList<string>? Origins = null);
+internal sealed record ServeOptions(string Http, string DataDir, string PublicDir, bool IndexFallback = true, IReadOnlyList<string>? Origins = null,
+    string Https = "", IReadOnlyList<string>? Domains = null, string FirstDomain = "")
+{
+    /// <summary>The address the app itself listens on (PocketBase's mainAddr).</summary>
+    public string Main => Https.Length > 0 ? Https : Http;
+
+    /// <summary>What the start banner and the installer's link begin with.</summary>
+    public string BaseUrl => Https.Length > 0 ? "https://" + FirstDomain : SmrutiApp.ServeBaseUrl(Http);
+}
 
 internal static class AppHost
 {
@@ -64,19 +75,27 @@ internal static class AppHost
     /// PocketBase's apis.Serve: builds the router with the default middlewares and the API routes, fires
     /// <see cref="SmrutiApp.OnServe"/>, and in its last step maps the routes and starts listening.
     /// </summary>
-    public static async Task<WebApplication> StartAsync(ServeOptions o, AppState s)
+    public static async Task<(WebApplication App, HttpsFront? Https)> StartAsync(ServeOptions o, AppState s)
     {
-        var listen = GoNet.ResolveListen(o.Http);
+        var listen = GoNet.ResolveListen(o.Main);
+        // PocketBase adds "www." to each host name and leads it to the name without it, unless it was typed too. An address
+        // such as 127.0.0.1 is left out: nobody comes to www.127.0.0.1, and every request would pay for the question.
+        var typed = o.Domains ?? [GoNet.SplitHostPort(o.Main).Host];
+        var www = typed.Where(d => d.Length > 0 && !d.StartsWith("www.", StringComparison.Ordinal) && !System.Net.IPAddress.TryParse(d, out _))
+            .Select(d => "www." + d).Except(typed).ToArray();
+        var https = o.Https.Length > 0 ? new HttpsFront(s.App, o.Http, typed, typed.Concat(www)) : null;
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
+        if (https is not null) builder.WebHost.UseKestrelHttpsConfiguration();
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
             // The pbBodyLimit middleware sets each request's limit (32 MB by default, more for record files, none for
             // backup uploads), so a route that unbinds it has none, as in PocketBase.
             k.Limits.MaxRequestBodySize = null;
-            if (listen.Any) k.ListenAnyIP(listen.Port);
-            else k.Listen(listen.Ip!, listen.Port);
+            var use = https is null ? (Action<Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions>)(_ => { }) : https.Use;
+            if (listen.Any) k.ListenAnyIP(listen.Port, use);
+            else k.Listen(listen.Ip!, listen.Port, use);
         });
         // The process's signals belong to SmrutiApp (PocketBase's Execute): OnTerminate stops the server, not the host.
         builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostLifetime, AppLifetime>();
@@ -84,6 +103,7 @@ internal static class AppHost
         var app = builder.Build();
 
         var router = NewRouter(s, o.Origins);
+        if (www.Length > 0) router.Bind(HttpsFront.WwwRedirect(www));
 
         // PocketBase's serve command: the public files route, bound as late as possible so a handler can replace it.
         s.App.OnServe().Bind(new HookHandler<ServeEvent>
@@ -110,6 +130,7 @@ internal static class AppHost
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                 try { await app.StopAsync(cts.Token); }
                 catch (OperationCanceledException) { /* the requests still running were aborted */ }
+                if (https is not null) await https.StopAsync(cts.Token);
                 await te.Next();
             },
         });
@@ -119,14 +140,14 @@ internal static class AppHost
         {
             e.Router.Build(app, s.App);
             try { await app.StartAsync(); }
-            catch (IOException ex) { throw new SmrutiApp.CommandException(GoNet.BindError(listen, ex)); }
+            catch (IOException ex) { throw new SmrutiApp.CommandException(GoNet.BindError(listen, ex) + (https is null ? "" : HttpsFront.PortHint(listen.Port))); }
             listening = true;
             s.App.StartBanner = e.StartBannerFunc;
             // PocketBase's loadInstaller, in the background: the first superuser through the browser when there is none.
             if (e.InstallerFunc is { } installerFunc)
             {
                 var installerApp = e.App;
-                var baseUrl = SmrutiApp.ServeBaseUrl(o.Http);
+                var baseUrl = o.BaseUrl;
                 Routine.FireAndForget(async () =>
                 {
                     try { await Apis.LoadInstallerAsync(installerApp, baseUrl, installerFunc); }
@@ -138,10 +159,10 @@ internal static class AppHost
             }
         });
         if (!listening) throw new InvalidOperationException("The OnServe listener was not initialized. Did you forget to call the ServeEvent.Next() method?");
-        return app;
+        return (app, https);
     }
 
-    private sealed class AppLifetime : Microsoft.Extensions.Hosting.IHostLifetime
+    internal sealed class AppLifetime : Microsoft.Extensions.Hosting.IHostLifetime
     {
         public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 

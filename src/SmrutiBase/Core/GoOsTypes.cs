@@ -99,6 +99,8 @@ internal sealed class GoFileStat
     public long UnixSize;
     public uint UnixMode;
     public GoInstant UnixModTime;
+    /// <summary>The device and inode numbers os.SameFile compares; both 0 when they weren't asked for.</summary>
+    public (ulong Device, ulong Inode) UnixFile;
 
     const uint FileAttributeReadonly = 0x1, FileAttributeDirectory = 0x10, FileAttributeReparsePoint = 0x400;
     const uint FileTypeChar = 2, FileTypePipe = 3;

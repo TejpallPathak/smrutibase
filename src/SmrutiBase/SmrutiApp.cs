@@ -10,8 +10,8 @@ namespace SmrutiBase;
 /// <remarks>
 /// The command line is PocketBase's (cobra and pflag, ported in <c>Core/GoCli.cs</c> and <c>Core/GoFlags.cs</c>): flags
 /// as "--name=value" or "--name value", anywhere among the arguments; <c>smrutibase --help</c> lists the commands and
-/// flags. Without the JavaScript plugin its flags are accepted and have no effect; <c>serve --https</c> and domain
-/// arguments to <c>serve</c> are refused with an error.
+/// flags. Without the JavaScript plugin its flags are accepted and have no effect. <c>serve example.com</c> turns on
+/// automatic HTTPS.
 /// </remarks>
 public sealed partial class SmrutiApp
 {
@@ -265,15 +265,15 @@ public sealed partial class SmrutiApp
 
         var serve = new GoCommand
         {
-            Use = "serve",
-            Short = "Starts the web server (default to 127.0.0.1:8090)",
+            Use = "serve [domain(s)]",
+            Short = "Starts the web server (default to 127.0.0.1:8090 if no domain is specified)",
             SilenceUsage = true,
             RunE = (cmd, a) => ServeAsync(cmd.Flags(), a),
         };
         var flags = serve.PersistentFlags();
         flags.Define(GoFlagKind.StringSlice, "origins", new List<object?> { "*" }, "CORS allowed domain origins list");
-        flags.Define(GoFlagKind.String, "http", "", "TCP address to listen for the HTTP server (default to 127.0.0.1:8090)");
-        flags.Define(GoFlagKind.String, "https", "", "not supported: SmrutiBase has no built-in TLS; end TLS at a reverse proxy (nginx, Caddy) \nthat forwards to the --http address");
+        flags.Define(GoFlagKind.String, "http", "", "TCP address to listen for the HTTP server\n(if domain args are specified - default to 0.0.0.0:80, otherwise - default to 127.0.0.1:8090)");
+        flags.Define(GoFlagKind.String, "https", "", "TCP address to listen for the HTTPS server\n(if domain args are specified - default to 0.0.0.0:443, otherwise - default to empty string, aka. no TLS)\nThe incoming HTTP traffic also will be auto redirected to the HTTPS version");
 
         rootCmd.Add(migrate, superuser, serve);
         // PocketBase's SetHelpCommand(&cobra.Command{Hidden: true}): "help" is no command, and shell completion lists
@@ -286,15 +286,27 @@ public sealed partial class SmrutiApp
         "http://" + (http.Length == 0 || http.EndsWith(":http", StringComparison.Ordinal) || http.EndsWith(":https", StringComparison.Ordinal) ? "127.0.0.1" : http);
 
     // PocketBase's serve command: apis.Serve with the --http address and the --origins list. Domain arguments and
-    // --https ask for its automatic TLS certificates, which SmrutiBase leaves to a reverse proxy.
-    private async Task ServeAsync(GoFlagSet flags, IReadOnlyList<string> domains)
+    // --https turn on automatic HTTPS (Core/Acme/HttpsFront.cs, D31).
+    private async Task ServeAsync(GoFlagSet flags, IReadOnlyList<string> args)
     {
-        if (domains.Count > 0 || flags.GetString("https").Length > 0)
-            throw new CommandException("serve with domain arguments or --https needs built-in TLS, which SmrutiBase doesn't have: " +
-                "run it behind a reverse proxy (nginx, Caddy) that ends TLS and forwards to the --http address");
-        var http = flags.GetString("http") is { Length: > 0 } h ? h : "127.0.0.1:8090";
+        string http = flags.GetString("http"), https = flags.GetString("https");
+        if (http.Length == 0) http = args.Count > 0 ? "0.0.0.0:80" : "127.0.0.1:8090";
+        if (https.Length == 0 && args.Count > 0) https = "0.0.0.0:443";
+        IReadOnlyList<string> typed = args.Count > 0 || https.Length == 0 ? args : [GoNet.SplitHostPort(https).Host];
+        string[]? domains = null;
+        if (https.Length > 0)
+        {
+            domains = [.. typed.Select(Acme.HttpsFront.Domain).Distinct()];
+            // On Linux .NET's TLS needs the system's OpenSSL, and ends the whole program when it isn't there (D9).
+            if (S3.S3Client.TlsProblem.Value is not null)
+                throw new CommandException("HTTPS needs OpenSSL 3 (libssl.so.3), which was not found on this system: install it, " +
+                    "or run without a domain behind a reverse proxy (nginx, Caddy) that ends TLS and forwards to the --http address");
+        }
         var options = new ServeOptions(
             Http: http,
+            Https: https,
+            Domains: domains,
+            FirstDomain: typed.FirstOrDefault() ?? "",
             DataDir: DataDir,
             PublicDir: flags.GetString("publicDir"),
             IndexFallback: flags.GetBool("indexFallback"),
@@ -302,8 +314,9 @@ public sealed partial class SmrutiApp
         var state = State;
         // PocketBase's apis.Serve: the pending migrations first; a failed one stops the command with its error
         await RunAllMigrationsAsync();
-        var app = await AppHost.StartAsync(options, state);
-        StartBanner?.Invoke(ServeBaseUrl(http));
+        var (app, front) = await AppHost.StartAsync(options, state);
+        StartBanner?.Invoke(options.BaseUrl);
+        if (front is not null) await front.StartAsync();
         // The server runs until OnTerminate's pbGracefulShutdown handler stops it.
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Lifetime.ApplicationStopped.Register(() => stopped.TrySetResult());

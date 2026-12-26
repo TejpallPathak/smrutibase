@@ -195,6 +195,9 @@ internal static partial class GoOs
         [24] = "too many open files", [26] = "text file busy", [27] = "file too large", [28] = "no space left on device",
         [30] = "read-only file system", [31] = "too many links", [36] = "file name too long", [39] = "directory not empty",
         [40] = "too many levels of symbolic links", [122] = "disk quota exceeded",
+        [10] = "no child processes", [11] = "resource temporarily unavailable", [12] = "cannot allocate memory",
+        [38] = "function not implemented", [95] = "operation not supported", [6] = "no such device or address",
+        [29] = "illegal seek", [32] = "broken pipe",
     };
 
     private static readonly Dictionary<int, string> DarwinTexts = new()
@@ -205,6 +208,9 @@ internal static partial class GoOs
         [24] = "too many open files", [26] = "text file busy", [27] = "file too large", [28] = "no space left on device",
         [30] = "read-only file system", [31] = "too many links", [62] = "too many levels of symbolic links",
         [63] = "file name too long", [66] = "directory not empty", [69] = "disc quota exceeded",
+        [10] = "no child processes", [12] = "cannot allocate memory", [35] = "resource temporarily unavailable",
+        [45] = "operation not supported", [78] = "function not implemented", [6] = "device not configured",
+        [29] = "illegal seek", [32] = "broken pipe",
     };
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> WinTexts = new();

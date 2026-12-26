@@ -6,8 +6,8 @@ namespace SmrutiBase;
 /// <summary>
 /// Go's <c>*os.Root</c> (Go 1.27.5): file operations that can't leave a folder. Each name is split into its parts,
 /// "..", and symbolic links are followed inside the root by Go's <c>doInRoot</c> walk, so a name or a link that
-/// leads out of it fails with "path escapes from parent". On Windows every step runs relative to a folder handle
-/// (<see cref="GoWinAt"/>), as Go's does; elsewhere relative to the folder's path, with the walk checking each part.
+/// leads out of it fails with "path escapes from parent". Every step runs relative to an open folder, as Go's does
+/// (<see cref="GoWinAt"/> on Windows, <see cref="GoUnixAt"/> elsewhere).
 /// </summary>
 internal sealed class GoRoot
 {
@@ -16,14 +16,12 @@ internal sealed class GoRoot
     const int NoHandleTerminalSlash = 1, CreatingDirectory = 2, AlwaysResolveTerminalSlash = 4;
     const int RootMaxSymlinks = 8;
 
-    /// <summary>A folder an operation starts from: a handle on Windows, a path elsewhere.</summary>
-    internal sealed class Dir(SafeFileHandle? handle, string path) : IDisposable
+    /// <summary>An open folder an operation starts from.</summary>
+    internal sealed class Dir(SafeFileHandle handle) : IDisposable
     {
-        public SafeFileHandle? Handle { get; } = handle;
+        public SafeFileHandle Handle { get; } = handle;
 
-        public string Path { get; } = path;
-
-        public void Dispose() => Handle?.Dispose();
+        public void Dispose() => Handle.Dispose();
     }
 
     /// <summary>Go's errSymlink: a link to follow, never shown to a script.</summary>
@@ -50,9 +48,9 @@ internal sealed class GoRoot
 
     public static GoNetError ErrPathEscapes() => new("path escapes from parent");
 
-    static GoErrno ELoop() => GoErrno.Of(s_windows ? GoOs.WinELOOP : 40);
+    static GoErrno ELoop() => GoErrno.Of(s_windows ? GoOs.WinELOOP : OperatingSystem.IsMacOS() ? 62 : 40);
 
-    static GoErrno ENameTooLong() => GoErrno.Of(s_windows ? GoOs.WinENAMETOOLONG : 36);
+    static GoErrno ENameTooLong() => GoErrno.Of(s_windows ? GoOs.WinENAMETOOLONG : OperatingSystem.IsMacOS() ? 63 : 36);
 
     static GoErrno EExist() => GoErrno.Of(s_windows ? GoOs.WinEEXIST : 17);
 
@@ -67,13 +65,16 @@ internal sealed class GoRoot
         {
             if (name.Length == 0) throw new GoPathError("open", name, GoErrno.Of(GoOs.WinFileNotFound));
             var h = GoFile.OpenWindowsHandle(name, GoOs.ORdonly, 0);
-            return NewRoot(new Dir(h, name), name);
+            return NewRoot(new Dir(h), name);
         }
-        using (var f = GoFile.OpenUnix(name, GoOs.ORdonly, 0))
+        try
         {
-            if (f.DirPath is null) throw new GoPathError("open", name, new GoNetError("not a directory"));
+            return NewRoot(new Dir(GoUnixAt.Openat(null, name, GoOs.ORdonly, 0)), name);
         }
-        return new GoRoot(new Dir(null, Path.GetFullPath(name)), name);
+        catch (GoErrno e)
+        {
+            throw new GoPathError("open", name, e);
+        }
     }
 
     /// <summary>os.OpenInRoot.</summary>
@@ -92,14 +93,12 @@ internal sealed class GoRoot
 
     static unsafe GoRoot NewRoot(Dir fd, string name)
     {
-        if (fd.Handle is not null)
+        GoWin.ByHandleFileInformation fi;
+        if (s_windows ? GoWin.GetFileInformationByHandle(fd.Handle, &fi) && (fi.FileAttributes & GoWin.FileAttributeDirectory) == 0
+            : !GoUnixAt.Fstat(fd.Handle, name).IsDir())
         {
-            GoWin.ByHandleFileInformation fi;
-            if (GoWin.GetFileInformationByHandle(fd.Handle, &fi) && (fi.FileAttributes & GoWin.FileAttributeDirectory) == 0)
-            {
-                fd.Dispose();
-                throw new GoPathError("open", name, new GoNetError("not a directory"));
-            }
+            fd.Dispose();
+            throw new GoPathError("open", name, new GoNetError("not a directory"));
         }
         return new GoRoot(fd, name);
     }
@@ -345,26 +344,39 @@ internal sealed class GoRoot
 
     // ---- the "at" primitives -----------------------------------------------------------------------------------------
 
-    static string UnixPath(Dir parent, string name) => name == "." ? parent.Path : parent.Path == "/" ? "/" + name : parent.Path + "/" + name;
+    // isNoFollowErr: what opening a link with O_NOFOLLOW gives
+    static bool IsNoFollowError(GoErrno e) => e.Code == ELoop().Code || e.Code == 31; // EMLINK
 
-    static GoNetError UnixError(Exception e, string path) => e switch
-    {
-        GoPathError pe => pe.Err,
-        GoLinkError le => le.Err,
-        GoNetError ge => ge,
-        _ => GoOs.UnixErrno(e, path),
-    };
-
-    static string? UnixLinkTarget(string path)
+    // os.openRootInRoot (flags 0) and os.rootOpenDir (O_DIRECTORY) on Linux and macOS
+    static Dir UnixOpenDir(Dir parent, string name, int flags)
     {
         try
         {
-            return new FileInfo(path).LinkTarget;
+            return new Dir(GoUnixAt.Openat(parent.Handle, name, flags | GoUnixAt.ONofollow, 0));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (GoErrno e) when (IsNoFollowError(e) || (flags != 0 && e.Code == 20))
         {
-            return null;
+            throw CheckSymlink(parent, name, e);
         }
+        catch (GoErrno e) when (flags != 0 && (OperatingSystem.IsMacOS() ? e.Code is 45 or 102 : e.Code == 95))
+        {
+            throw ENotDirErr(); // ENOTSUP, EOPNOTSUPP: a part of the path that isn't a folder
+        }
+    }
+
+    // os.afterResolvingSymlink: a link is followed by the walk
+    static void FollowLink(Dir parent, string name)
+    {
+        string link;
+        try
+        {
+            link = GoUnixAt.Readlinkat(parent.Handle, name);
+        }
+        catch (GoErrno)
+        {
+            return;
+        }
+        throw new SymlinkError(link);
     }
 
     // os.openat (Windows) and unix.Openat with O_NOFOLLOW (elsewhere): a link in the last part is followed by the walk
@@ -372,22 +384,17 @@ internal sealed class GoRoot
     {
         var appendMode = (flag & GoOs.OAppend) != 0;
         if (s_windows) return GoFile.FromWindowsHandle(OpenatHandle(parent, name, flag | GoWinAt.OCloexec | GoWinAt.ONofollowAny, perm), fileName, appendMode);
-        var full = UnixPath(parent, name);
         var createExcl = (flag & (GoOs.OCreate | GoOs.OExcl)) == (GoOs.OCreate | GoOs.OExcl);
-        if (UnixLinkTarget(full) is { } link)
-        {
-            if (createExcl) throw EExist();
-            throw new SymlinkError(link);
-        }
+        SafeFileHandle file;
         try
         {
-            var f = GoFile.OpenUnix(full, (int)flag, perm);
-            return GoFile.FromUnix(fileName, f.UnixStream, f.DirPath, appendMode);
+            file = GoUnixAt.Openat(parent.Handle, name, (int)flag | GoUnixAt.ONofollow, perm);
         }
-        catch (GoNetError e)
+        catch (GoErrno e) when (!createExcl && (IsNoFollowError(e) || e.Code == 20))
         {
-            throw UnixError(e, full);
+            throw CheckSymlink(parent, name, e);
         }
+        return GoFile.FromUnixHandle(fileName, file, (int)flag);
     }
 
     // os.openat on Windows: windows.Openat, and the link's target when the name is a link
@@ -420,17 +427,14 @@ internal sealed class GoRoot
             try
             {
                 var h = OpenatHandle(parent, name, GoWinAt.ORdonly | GoWinAt.OCloexec | GoWinAt.ODirectory | GoWinAt.ONofollowAny, 0);
-                return new Dir(h, name);
+                return new Dir(h);
             }
             catch (GoErrno e) when (e.Code == GoOs.WinFileNotFound)
             {
                 throw GoErrno.Of(GoOs.WinPathNotFound);
             }
         }
-        var full = UnixPath(parent, name);
-        if (UnixLinkTarget(full) is { } link) throw new SymlinkError(link);
-        if (Directory.Exists(full)) return new Dir(null, full);
-        throw GoErrno.Of(File.Exists(full) ? 20 : 2);
+        return UnixOpenDir(parent, name, GoOs.ODirectory);
     }
 
     // os.lstatat
@@ -441,17 +445,7 @@ internal sealed class GoRoot
             using var fd = OpenatHandle(parent, name, GoWinAt.OCloexec | GoWinAt.ONofollowAny | GoWinAt.OFileFlagOpenReparsePoint, 0);
             return GoOs.StatHandle(name, fd);
         }
-        var full = UnixPath(parent, name);
-        try
-        {
-            var st = GoOs.LstatInfo(full);
-            st.Name = GoFilepath.Base(name);
-            return st;
-        }
-        catch (GoNetError e)
-        {
-            throw UnixError(e, full);
-        }
+        return GoUnixAt.Lstatat(parent.Handle, name, name);
     }
 
     // os.readlinkat
@@ -462,9 +456,7 @@ internal sealed class GoRoot
             using var fd = OpenatHandle(parent, name, GoWinAt.OCloexec | GoWinAt.ONofollowAny | GoWinAt.OFileFlagOpenReparsePoint, 0);
             return GoWinAt.ReadLinkHandle(fd);
         }
-        var full = UnixPath(parent, name);
-        if (UnixLinkTarget(full) is { } link) return link;
-        throw GoErrno.Of(File.Exists(full) || Directory.Exists(full) ? 22 : 2);
+        return GoUnixAt.Readlinkat(parent.Handle, name);
     }
 
     static void Mkdirat(Dir parent, string name, uint perm)
@@ -474,16 +466,7 @@ internal sealed class GoRoot
             GoWinAt.Mkdirat(parent.Handle, name);
             return;
         }
-        var full = UnixPath(parent, name);
-        if (File.Exists(full) || Directory.Exists(full) || UnixLinkTarget(full) is not null) throw EExist();
-        try
-        {
-            Directory.CreateDirectory(full, GoFile.UnixMode(perm));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw GoOs.UnixErrno(e, full);
-        }
+        GoUnixAt.Mkdirat(parent.Handle, name, (uint)GoFile.UnixMode(perm));
     }
 
     // windows.Deleteat with its options (0, FILE_NON_DIRECTORY_FILE, FILE_DIRECTORY_FILE); unlinkat elsewhere
@@ -494,26 +477,27 @@ internal sealed class GoRoot
             GoWinAt.Deleteat(parent.Handle, name, options);
             return;
         }
-        if (name == ".") throw GoErrno.Of(22);
-        var full = UnixPath(parent, name);
+        const uint fileOnly = 0x40, folderOnly = 0x1;
+        if (options is fileOnly or folderOnly)
+        {
+            GoUnixAt.Unlinkat(parent.Handle, name, options == folderOnly);
+            return;
+        }
+        // os.removeat: the call wants to know which of the two it is, so both are tried
         try
         {
-            var isLink = UnixLinkTarget(full) is not null;
-            if (!isLink && Directory.Exists(full))
-            {
-                if (options == 0x40) throw GoErrno.Of(21);
-                Directory.Delete(full, false);
-            }
-            else if (isLink || File.Exists(full))
-            {
-                if (options == 0x1) throw GoErrno.Of(20);
-                File.Delete(full);
-            }
-            else throw GoErrno.Of(2);
+            GoUnixAt.Unlinkat(parent.Handle, name, false);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (GoErrno asFile)
         {
-            throw Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).Any() ? GoErrno.Of(GoOs.ENotEmpty) : GoOs.UnixErrno(e, full);
+            try
+            {
+                GoUnixAt.Unlinkat(parent.Handle, name, true);
+            }
+            catch (GoErrno asFolder)
+            {
+                throw asFolder.Code != 20 ? asFolder : asFile;
+            }
         }
     }
 
@@ -524,16 +508,7 @@ internal sealed class GoRoot
             GoWinAt.Renameat(oldparent.Handle, oldname, newparent.Handle, newname);
             return;
         }
-        var from = UnixPath(oldparent, oldname);
-        var to = UnixPath(newparent, newname);
-        try
-        {
-            GoOs.RenamePath(from, to);
-        }
-        catch (GoNetError e)
-        {
-            throw UnixError(e, from);
-        }
+        GoUnixAt.Renameat(oldparent.Handle, oldname, newparent.Handle, newname);
     }
 
     static void Linkat(Dir oldparent, string oldname, Dir newparent, string newname)
@@ -543,10 +518,7 @@ internal sealed class GoRoot
             GoWinAt.Linkat(oldparent.Handle, oldname, newparent.Handle, newname);
             return;
         }
-        // .NET has no hard links: link(2) is refused as a file system without them would refuse it
-        var from = UnixPath(oldparent, oldname);
-        if (!File.Exists(from) && !Directory.Exists(from)) throw GoErrno.Of(2);
-        throw GoErrno.Of(1);
+        GoUnixAt.Linkat(oldparent.Handle, oldname, newparent.Handle, newname);
     }
 
     static unsafe void Chmodat(Dir parent, string name, uint mode)
@@ -563,16 +535,8 @@ internal sealed class GoRoot
                 throw GoErrno.Of(GoWin.LastError);
             return;
         }
-        var full = UnixPath(parent, name);
-        if (UnixLinkTarget(full) is { } link) throw new SymlinkError(link);
-        try
-        {
-            File.SetUnixFileMode(full, GoFile.UnixMode(mode));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw GoOs.UnixErrno(e, full);
-        }
+        FollowLink(parent, name);
+        GoUnixAt.Fchmodat(parent.Handle, name, (uint)GoFile.UnixMode(mode));
     }
 
     static void Chtimesat(Dir parent, string name, GoTime atime, GoTime mtime)
@@ -600,17 +564,8 @@ internal sealed class GoRoot
             using (h) GoWinAt.SetTimes(h, atime.IsZero ? 0 : NsecToFiletime(atime.UnixNano), mtime.IsZero ? 0 : NsecToFiletime(mtime.UnixNano));
             return;
         }
-        var full = UnixPath(parent, name);
-        if (UnixLinkTarget(full) is { } target) throw new SymlinkError(target);
-        try
-        {
-            if (!atime.IsZero) File.SetLastAccessTimeUtc(full, DateTime.UnixEpoch.AddTicks(atime.UnixNano / 100));
-            if (!mtime.IsZero) File.SetLastWriteTimeUtc(full, DateTime.UnixEpoch.AddTicks(mtime.UnixNano / 100));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw GoOs.UnixErrno(e, full);
-        }
+        FollowLink(parent, name);
+        GoUnixAt.Utimensat(parent.Handle, name, atime, mtime);
     }
 
     // syscall.NsecToFiletime
@@ -624,10 +579,10 @@ internal sealed class GoRoot
         if ((perm & 0x1FF) != perm) throw new GoPathError("openat", name, new GoNetError("unsupported file mode"));
         try
         {
-            return DoInRoot(name, s_windows || OperatingSystem.IsLinux() ? NoHandleTerminalSlash : 0, null, (parent, n, endsInSlash) =>
+            return DoInRoot(name, s_windows ? NoHandleTerminalSlash : 0, null, (parent, n, endsInSlash) =>
             {
                 var fl = (long)flag;
-                if (endsInSlash) fl |= (uint)GoOs.ODirectory;
+                if (s_windows && endsInSlash) fl |= (uint)GoOs.ODirectory;
                 return OpenatFile(parent, n, fl, perm, JoinPath(Name, name));
             });
         }
@@ -649,14 +604,13 @@ internal sealed class GoRoot
         Dir fd;
         try
         {
-            fd = DoInRoot(name, 0, null, (parent, n, _) => RootOpenDir(parent, n));
+            fd = DoInRoot(name, 0, null, (parent, n, _) => s_windows ? RootOpenDir(parent, n) : UnixOpenDir(parent, n, 0));
         }
         catch (GoNetError e)
         {
             throw new GoPathError("openat", name, e);
         }
-        var rootName = JoinPath(Name, name);
-        return s_windows ? NewRoot(fd, rootName) : new GoRoot(new Dir(null, fd.Path), rootName);
+        return NewRoot(fd, JoinPath(Name, name));
     }
 
     /// <summary>Root.Chmod.</summary>
@@ -666,12 +620,12 @@ internal sealed class GoRoot
         return 0;
     }));
 
-    /// <summary>Root.Chown and Root.Lchown: not supported by Windows; elsewhere refused unless both ids are -1.</summary>
+    /// <summary>Root.Chown and Root.Lchown: not supported by Windows.</summary>
     public void Chown(string name, int uid, int gid, bool lchown) => Wrap(lchown ? "lchownat" : "chownat", name, () => DoInRoot(name, 0, null, (p, n, _) =>
     {
         if (s_windows) throw GoErrno.Of(GoOs.WinEWINDOWS);
-        Lstatat(p, n);
-        if (uid != -1 || gid != -1) throw GoErrno.Of(1);
+        if (!lchown) FollowLink(p, n);
+        GoUnixAt.Fchownat(p.Handle, n, uid, gid);
         return 0;
     }));
 
@@ -864,7 +818,7 @@ internal sealed class GoRoot
             }
             using (dir)
             {
-                var file = s_windows ? GoFile.FromWindowsHandle(dir.Handle!, baseName, false) : GoFile.FromUnix(baseName, null, dir.Path, false);
+                var file = s_windows ? GoFile.FromWindowsHandle(dir.Handle, baseName, false) : GoFile.UnixFolder(baseName, GoUnixAt.PathOf(dir.Handle) ?? baseName);
                 while (true)
                 {
                     var numErr = 0;
@@ -989,10 +943,10 @@ internal sealed class GoRoot
         }
     }
 
-    // os.SameFile: the same volume and file index on Windows (read through the handles), the same path elsewhere
+    // os.SameFile: the same volume and file index on Windows (read through the handles), device and inode elsewhere
     static unsafe bool SameFile(GoFileStat a, GoFileStat b, Dir pa, string na, Dir pb, string nb)
     {
-        if (!s_windows) return Path.GetFullPath(UnixPath(pa, na)) == Path.GetFullPath(UnixPath(pb, nb));
+        if (!s_windows) return a.UnixFile == b.UnixFile && a.UnixFile != default;
         try
         {
             using var ha = OpenatHandle(pa, na, GoWinAt.OCloexec | GoWinAt.ONofollowAny | GoWinAt.OFileFlagOpenReparsePoint, 0);
@@ -1033,16 +987,7 @@ internal sealed class GoRoot
             {
                 DoInRoot(newname, 0, null, (parent, n, _) =>
                 {
-                    var full = UnixPath(parent, n);
-                    if (File.Exists(full) || Directory.Exists(full) || UnixLinkTarget(full) is not null) throw EExist();
-                    try
-                    {
-                        File.CreateSymbolicLink(full, oldname);
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                    {
-                        throw GoOs.UnixErrno(e, full);
-                    }
+                    GoUnixAt.Symlinkat(oldname, parent.Handle, n);
                     return 0;
                 });
             }

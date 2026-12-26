@@ -160,4 +160,4 @@ If SmrutiBase answers differently from PocketBase 0.43, that is a bug: report it
 | [references/hooks.md](references/hooks.md) | Server code in JavaScript: hooks, routes, scheduled jobs, what is missing |
 | [references/csharp.md](references/csharp.md) | A server of your own in C# |
 | [references/commands.md](references/commands.md) | Every command and flag |
-| [references/deploy.md](references/deploy.md) | A server on the internet: reverse proxy, service, settings, backups, updates, moving from PocketBase |
+| [references/deploy.md](references/deploy.md) | A server on the internet: HTTPS, service, reverse proxy, settings, backups, updates, moving from PocketBase |

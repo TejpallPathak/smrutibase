@@ -19,7 +19,8 @@ Only the latest release gets security fixes. The project is at version 0.x and h
 
 ## Running it safely
 
-- SmrutiBase serves plain HTTP. Put a reverse proxy with HTTPS (nginx, Caddy) in front of it, and let the server listen on `127.0.0.1` only.
+- Never put plain HTTP on the internet. Let the server listen on `127.0.0.1` only, behind a reverse proxy with HTTPS (nginx, Caddy), or start it with its domain (`serve example.com`), which turns on its own HTTPS.
+- With its own HTTPS, `.autocert_cache` in the data folder holds the private keys. On Linux and macOS only the program's user can read them, and backups leave them out. Don't copy that folder anywhere else.
 - Behind a proxy, set the trusted proxy header in the settings, so that rate limits and logs see the real client address.
 - Superusers can read and change everything, and run SQL. Use a strong password, limit their IP addresses in the settings, or block `/_/` in the proxy.
 - `serve --encryptionEnv=<variable>` keeps the stored settings encrypted (they hold the SMTP password and S3 secrets).
