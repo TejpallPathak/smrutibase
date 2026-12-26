@@ -48,7 +48,7 @@ internal static class GoStructs
         c.Same = (a, b) => number((T)a) == number((T)b);
         c.Method("valueOf", 0, (call, self) => JSValue.Number(number(self)));
         c.Method("toJSON", 1, (call, self) => JSValue.Number(number(self)));
-        c.Method("toString", 0, (call, self) => call.Vm.NewString(stringer is null ? GoFloatText(number(self)) : stringer(self)));
+        c.Method("toString", 0, (call, self) => call.Vm.NewString(stringer is null ? call.Vm.ToNetString(JSValue.Number(number(self))) : stringer(self)));
         return c;
     }
 
@@ -63,11 +63,6 @@ internal static class GoStructs
         c.Method("toString", 0, (call, self) => call.Vm.NewString(text(self)));
         return c;
     }
-
-    // a number's JavaScript string form (a Go integer type without a String method)
-    static string GoFloatText(double d) => d == Math.Floor(d) && Math.Abs(d) < 1e21
-        ? ((long)d).ToString(System.Globalization.CultureInfo.InvariantCulture)
-        : d.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 
     // The fields as own enumerable accessors (shared per VM), then the methods bound to the value.
     static void Decorate(JsRuntime rt, JSValue obj, object value, GoType type)

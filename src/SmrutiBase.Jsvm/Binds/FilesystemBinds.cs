@@ -267,16 +267,8 @@ internal static class FilesystemBinds
             else if (StringMapOf(vm, v) is { } map) ((GoAttributesView)s).Metadata = map;
             else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]string");
         }),
-        new("createTime", (vm, s) => vm.ToJs(((GoAttributesView)s).CreateTime), (vm, s, v) =>
-        {
-            if (vm.GetHost(v) is GoTime t) ((GoAttributesView)s).CreateTime = t;
-            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to time.Time");
-        }),
-        new("modTime", (vm, s) => vm.ToJs(((GoAttributesView)s).ModTime), (vm, s, v) =>
-        {
-            if (vm.GetHost(v) is GoTime t) ((GoAttributesView)s).ModTime = t;
-            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to time.Time");
-        }),
+        new("createTime", (vm, s) => vm.ToJs(((GoAttributesView)s).CreateTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoAttributesView)s).CreateTime, t => ((GoAttributesView)s).CreateTime = t)),
+        new("modTime", (vm, s) => vm.ToJs(((GoAttributesView)s).ModTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoAttributesView)s).ModTime, t => ((GoAttributesView)s).ModTime = t)),
         new("size", (vm, s) => vm.ToJs(((GoAttributesView)s).Size), (vm, s, v) => ((GoAttributesView)s).Size = SecurityBinds.GoInt64(vm, v)),
         new("md5", (vm, s) => ((GoAttributesView)s).Md5 is { } m ? ByteArray(vm, m) : JSValue.Null, (vm, s, v) =>
         {
@@ -290,11 +282,7 @@ internal static class FilesystemBinds
     static readonly GoType ListObjectType = new("blob.ListObject",
     [
         new("key", (vm, s) => vm.NewString(((GoListObjectView)s).Key), (vm, s, v) => ((GoListObjectView)s).Key = Str(vm, v)),
-        new("modTime", (vm, s) => vm.ToJs(((GoListObjectView)s).ModTime), (vm, s, v) =>
-        {
-            if (vm.GetHost(v) is GoTime t) ((GoListObjectView)s).ModTime = t;
-            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to time.Time");
-        }),
+        new("modTime", (vm, s) => vm.ToJs(((GoListObjectView)s).ModTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoListObjectView)s).ModTime, t => ((GoListObjectView)s).ModTime = t)),
         new("size", (vm, s) => vm.ToJs(((GoListObjectView)s).Size), (vm, s, v) => ((GoListObjectView)s).Size = SecurityBinds.GoInt64(vm, v)),
         new("md5", (vm, s) => ((GoListObjectView)s).Md5 is { } m ? ByteArray(vm, m) : JSValue.Null, (vm, s, v) =>
         {
@@ -405,11 +393,11 @@ internal static class FilesystemBinds
     // the hooks' events; the file key may be changed, and the options are the ones the writer is made with
     static readonly JsClass<FilesystemDeleteEvent> DeleteEventClass = new JsClass<FilesystemDeleteEvent>("DeleteEvent", CoreBinds.EventClass)
         .Value("filesystem", e => e.Filesystem)
-        .Value("fileKey", e => e.FileKey, (e, v) => e.FileKey = GoCast.ToString(v));
+        .Text("fileKey", e => e.FileKey, (e, v) => e.FileKey = v);
 
     static readonly JsClass<FilesystemNewWriterEvent> NewWriterEventClass = new JsClass<FilesystemNewWriterEvent>("NewWriterEvent", CoreBinds.EventClass)
         .Value("filesystem", e => e.Filesystem)
-        .Value("fileKey", e => e.FileKey, (e, v) => e.FileKey = GoCast.ToString(v))
+        .Text("fileKey", e => e.FileKey, (e, v) => e.FileKey = v)
         .Property("options", (vm, e) => vm.ToJs(e.Options), (vm, e, v) => e.Options = vm.GetHost(v) as BlobWriterOptions ?? WriterOptions(vm, [v], 0))
         .Value("writer", e => e.Writer, (e, v) => e.Writer = v as BlobWriter);
 
@@ -780,9 +768,9 @@ internal static class FilesystemBinds
     // a map[string]string from an object
     static Dictionary<string, string>? StringMapOf(JsVm vm, JSValue v)
     {
-        if (JsConvert.Export(vm, v) is not Dictionary<string, object?> map) return null;
+        if (!v.IsObject) return null;
         var r = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (k, item) in map) r[k] = GoCast.ToString(item);
+        vm.ForEachEntry(v, (key, value) => r[SecurityBinds.GoString(vm, key)] = value.IsNullish ? "" : SecurityBinds.GoString(vm, value));
         return r;
     }
 

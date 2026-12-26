@@ -405,7 +405,8 @@ internal sealed class GoFlagSet(string name)
                 1 => (outShorts, StripUnknownFlagValue(outArgs), null),
                 2 when withValue => ("", outArgs, shorthands),
                 2 => (outShorts, outArgs, shorthands[..1]),
-                _ => throw new GoFlagException($"unknown shorthand flag: {Go.QuoteRune(c)} in -{shorthands}"),
+                // Go reads a byte here, not a letter
+                _ => throw new GoFlagException($"unknown shorthand flag: {Go.QuoteRune(c < 0x80 ? c : (char)Encoding.UTF8.GetBytes(shorthands)[0])} in -{shorthands}"),
             };
         }
         string value;

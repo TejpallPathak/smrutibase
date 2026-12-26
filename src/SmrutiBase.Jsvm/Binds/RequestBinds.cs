@@ -602,6 +602,34 @@ internal static class RequestBinds
         return -1;
     }
 
+    /// <summary>
+    /// json.Unmarshal into what <c>arrayOf</c> gives: the slice's elements replaced, with those before a mistake kept and
+    /// Go's error.
+    /// </summary>
+    internal static void DecodeSlice(GoSlice slice, JsonElement json)
+    {
+        var shape = ShapeOf(slice.Elem);
+        if (json.ValueKind != JsonValueKind.Array)
+            throw new GoError("json: cannot unmarshal JSON " + GoShape.KindName(json.ValueKind) + " into Go " + GoJsonText.TypeName("[]" + slice.Elem.Name));
+        slice.Items.Clear();
+        foreach (var item in json.EnumerateArray())
+        {
+            var at = "/" + slice.Items.Count.ToString(CultureInfo.InvariantCulture);
+            var error = shape.CheckAt(item, at, exactNames: true);
+            slice.Items.Add(error is null ? Convert(slice.Elem, item, null, at, exact: true)
+                : slice.Elem is { Kind: GoKind.Ptr, Elem: { Kind: GoKind.Struct, Shape: { } made } } ? DbxStruct.Zero(made)
+                : slice.Elem.Zero());
+            if (error is not null) throw new GoError(error);
+        }
+    }
+
+    /// <summary>json.Unmarshal into what a null helper such as <c>nullString()</c> gives.</summary>
+    internal static void DecodePointer(GoPtr pointer, JsonElement json)
+    {
+        if (ShapeOf(pointer.Elem).Check(json, exactNames: true) is { } error) throw new GoError(error);
+        pointer.Value = Convert(pointer.Elem, json, pointer.Value, "", exact: true);
+    }
+
     // The Go type's decoding checks (Go's error texts)
     static GoShape ShapeOf(DbxType t) => t.Kind switch
     {

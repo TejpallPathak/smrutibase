@@ -108,8 +108,8 @@ internal sealed class RequestInfoView : IGoJsonMarshaler
         .Property("headers", (vm, i) => View(vm, i.Headers), (vm, i, v) => i.Headers = TextMap(JsConvert.Export(vm, v)))
         .Property("body", (vm, i) => View(vm, i.Body), (vm, i, v) => i.Body = AnyMap(JsConvert.Export(vm, v)))
         .Property("auth", (vm, i) => vm.ToJs(i.Auth), (vm, i, v) => i.Auth = RecordOf(JsConvert.Export(vm, v)))
-        .Value("method", i => i.Method, (i, v) => i.Method = GoCast.ToString(v))
-        .Value("context", i => i.Context, (i, v) => i.Context = GoCast.ToString(v))
+        .Text("method", i => i.Method, (i, v) => i.Method = v)
+        .Text("context", i => i.Context, (i, v) => i.Context = v)
         .Method("hasSuperuserAuth", 0, (c, i) => JSValue.Bool(i.HasSuperuserAuth))
         .Method("clone", 0, (c, i) => c.Return(i.Clone()))
         // goja stringifies the Go struct: its fields in order

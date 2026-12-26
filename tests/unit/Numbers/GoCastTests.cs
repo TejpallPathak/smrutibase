@@ -22,4 +22,22 @@ public class GoCastTests
         Assert.Equal(x64, GoCast.Truncate(value, nearest: false));
         Assert.Equal(arm64, GoCast.Truncate(value, nearest: true));
     }
+
+    // PocketBase's own answers for record.getStringSlice of a text field
+    [Theory]
+    [InlineData("a", "a")]
+    [InlineData("""["a", "b", null, "", "a"]""", "a|b")]
+    [InlineData("""["a", 5, "b"]""", """a|["a", 5, "b"]""")]
+    [InlineData("""["a" """, """a|["a" """)]
+    [InlineData("""["a"] x""", """a|["a"] x""")]
+    [InlineData("""{"a": ["b"]}""", """{"a": ["b"]}""")]
+    public void A_text_that_is_no_list_of_texts_gives_what_came_before_the_mistake_and_itself(string value, string expected) =>
+        Assert.Equal(expected, string.Join('|', GoCast.ToUniqueStringSlice(value)));
+
+    [Theory]
+    [InlineData("""["a", 5, "b"]""", "a")]
+    [InlineData("""["a", null, "b"]""", "a|b")]
+    [InlineData("5", "")]
+    public void A_JSON_value_gives_what_came_before_the_mistake(string json, string expected) =>
+        Assert.Equal(expected, string.Join('|', GoCast.ToUniqueStringSlice(new GoJsonRaw(json))));
 }

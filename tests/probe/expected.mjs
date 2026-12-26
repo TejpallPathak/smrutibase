@@ -89,6 +89,9 @@ export const expected = {
   mail: { seconds: 23, lines: 2466 },
   memory: { check: true, seconds: 40, lines: 8, alone: true, args: ['sb', '--seconds=6', '--rounds=4'] },
   'mails-js': { seconds: 24, lines: 2766, why: [strictDelete] },
+  'flags-js': { seconds: 5, lines: 7000 },
+  'models-js': { seconds: 10, lines: 8000 },
+  'http-answers-js': { seconds: 10, lines: 2200 },
   'smtp-answers': { seconds: 20, lines: 1400, why: ["a mail server's extensions count in any letter case, as RFC 5321 wants; Go knows only capitals and then sends without STARTTLS"] },
   oauth2: { seconds: 31, lines: 897 },
   'buffers-js': { seconds: 4, lines: 400, why: ["toString and toBytes of a value that Go can't write as JSON (NaN) give nothing; PocketBase gives the part before it", 'toBytes(null) is an empty list, not null'] },
@@ -144,5 +147,5 @@ export const expected = {
   'vm-memory': { check: true, seconds: 30, args: ['sb', '4000', '--most=30'] },
   'webp-thumbs': { seconds: 28, lines: 540, ignore: [/^(pb|sb): first requests/] },
   'write-group': { check: true, seconds: 15, lines: 9 },
-  'zones-js': { seconds: 7, lines: 2297 },
+  'zones-js': { seconds: 7, lines: 2345 },
 };

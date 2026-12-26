@@ -144,7 +144,7 @@ internal static class ModelBinds
         })
         .Action("load", 1, (c, r) =>
         {
-            if (Arg(c, 0) is Dictionary<string, object?> data) r.Load(data);
+            if (!c[0].IsNullish) r.Load(CollectionBinds.AnyMapParam(c, 0));
         })
         .Method("getString", 1, (c, r) => c.Vm.NewString(r.GetString(c.String(0))))
         .Method("getInt", 1, (c, r) => JSValue.Number(r.GetInt64(c.String(0)))) // Go's int has 64 bits
@@ -216,7 +216,11 @@ internal static class ModelBinds
         .Action("setRaw", 2, (c, r) => r.SetRaw(c.String(0), Arg(c, 1)))
         .Method("fieldsData", 0, (c, r) => LiveViews.ToJs(c.Vm, r.Collection.Fields.ToDictionary(f => f.Name, f => r.GoGet(f.Name), StringComparer.Ordinal)))
         // json.Unmarshal of the field's text into the value (a DynamicModel or a model; a plain object is only Go's copy)
-        .Action("unmarshalJSONField", 2, (c, r) => UtilBinds.UnmarshalText(r.GetString(c.String(0)), Arg(c, 1)))
+        .Method("unmarshalJSONField", 2, (c, r) =>
+        {
+            var (vm, text) = (c.Vm, r.GetString(c.String(0)));
+            return DbxBinds.Fill(c, 1, dst => UtilBinds.UnmarshalText(vm, text, dst));
+        })
         .Method("replaceModifiers", 1, (c, r) => Arg(c, 0) is Dictionary<string, object?> data ? c.Return(r.ReplaceModifiers(data)) : JSValue.Null)
         .Method("findFileFieldByFile", 1, (c, r) =>
         {

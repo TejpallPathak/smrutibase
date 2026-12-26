@@ -217,6 +217,7 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial JSValue JS_NewUint8ArrayCopy(nint ctx, byte* buf, nuint len);
 
     [LibraryImport(Lib)] public static partial nuint sb_js_stack_low();
+    [LibraryImport(Lib)] public static partial int sb_js_zone_offset(long ms, int thisYear, ReadOnlySpan<int> zone); // for tests/jsvm
     [LibraryImport(Lib)] public static partial JSValue sb_js_throw(nint ctx, int kind, byte* message);
     // tools/quickjs/engine.c: the helpers that need the engine's internals.
     [LibraryImport(Lib)] public static partial int sb_js_caller_throws(nint ctx);

@@ -108,7 +108,7 @@ internal static partial class SettingsApi
         ("enabled", GoShape.Bool), ("bucket", GoShape.String), ("region", GoShape.String), ("endpoint", GoShape.String),
         ("accessKey", GoShape.String), ("secret", GoShape.String), ("forcePathStyle", GoShape.Bool));
 
-    private static readonly GoShape SettingsForm = GoShape.Struct("core.Settings",
+    internal static readonly GoShape SettingsForm = GoShape.Struct("core.Settings",
         ("superuserIPs", GoShape.Slice(GoShape.String)),
         ("smtp", GoShape.Struct("core.SMTPConfig",
             ("enabled", GoShape.Bool), ("port", GoShape.Int), ("host", GoShape.String), ("username", GoShape.String),

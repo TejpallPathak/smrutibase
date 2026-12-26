@@ -13,18 +13,18 @@ internal static class UtilBinds
 {
     public static void Bind(JsRuntime rt)
     {
-        // unmarshal(data, dst): Go's json.Marshal(data), then json.Unmarshal into &dst. A model (record, collection,
-        // settings, field, fields list) is decoded in place; anything else (a plain JS object) only changes Go's local
-        // copy, so the JS value stays as it was.
-        rt.SetFunction("unmarshal", 2, (vm, _, args) =>
+        // unmarshal(data, dst): Go's json.Marshal(data), then json.Unmarshal into &dst. A model (a record, a DynamicModel,
+        // an arrayOf, a collection, a field, the settings, a part of one) is decoded in place; anything else (a plain JS
+        // object) only changes Go's local copy, so the JS value stays as it was.
+        rt.SetFunction("unmarshal", 2, (vm, self, args) =>
         {
-            Unmarshal(JsConvert.Export(vm, JsVm.Arg(args, 0)), JsConvert.Export(vm, JsVm.Arg(args, 1)));
-            return JSValue.Undefined;
+            var data = JsConvert.ExportMarkingFunctions(vm, JsVm.Arg(args, 0));
+            return DbxBinds.Fill(new JsCall(vm, self, args), 1, dst => Unmarshal(vm, data, dst));
         });
     }
 
     /// <summary>Go's json.Unmarshal of a JSON text into a value from JavaScript, as <c>record.unmarshalJSONField</c> uses it.</summary>
-    internal static void UnmarshalText(string text, object? dst)
+    internal static void UnmarshalText(JsVm vm, string text, object? dst)
     {
         if (dst is IJsProxy proxy) dst = proxy.Target;
         var data = System.Text.Encoding.UTF8.GetBytes(text);
@@ -34,49 +34,97 @@ internal static class UtilBinds
             && error.StartsWith("jsontext:", StringComparison.Ordinal))
             throw new GoError(error);
         var json = Json.Parse(data).RootElement;
-        if (dst is DbxStruct) RequestBinds.DecodeJson(dst, json, exact: true);
-        else UnmarshalJson(json, dst);
+        UnmarshalJson(vm, json, dst);
     }
 
-    internal static void Unmarshal(object? data, object? dst)
+    static void Unmarshal(JsVm vm, object? data, object? dst)
     {
         if (dst is IJsProxy proxy) dst = proxy.Target;
-        UnmarshalJson(GoValueJson(data, out var error) ?? throw new GoError(error!), dst);
+        UnmarshalJson(vm, GoValueJson(data, out var error) ?? throw new GoError(error!), dst);
     }
 
-    static void UnmarshalJson(JsonElement json, object? dst)
+    // The Go structs inside the settings and a collection
+    static GoShape? PartForm(object? part) => part switch
+    {
+        SmtpSettings => SettingsApi.SettingsForm["smtp"],
+        S3Settings => SettingsApi.SettingsForm["s3"],
+        BackupsSettings => SettingsApi.SettingsForm["backups"],
+        MetaSettings => SettingsApi.SettingsForm["meta"],
+        RateLimitsSettings => SettingsApi.SettingsForm["rateLimits"],
+        RateLimitRule => SettingsApi.SettingsForm["rateLimits"]["rules"].Element,
+        TrustedProxySettings => SettingsApi.SettingsForm["trustedProxy"],
+        BatchSettings => SettingsApi.SettingsForm["batch"],
+        LogsSettings => SettingsApi.SettingsForm["logs"],
+        CollectionBinds.PasswordAuthView => CollectionJson.CollectionForm["passwordAuth"],
+        CollectionBinds.OAuth2View => CollectionJson.OAuth2Form,
+        CollectionBinds.MappedFieldsView => CollectionJson.OAuth2Form["mappedFields"],
+        OAuth2Provider => CollectionJson.OAuth2Form["providers"].Element,
+        CollectionBinds.MfaView => CollectionJson.CollectionForm["mfa"],
+        CollectionBinds.OtpView => CollectionJson.CollectionForm["otp"],
+        CollectionBinds.AuthAlertView => CollectionJson.CollectionForm["authAlert"],
+        TokenConfig => CollectionJson.CollectionForm["authToken"],
+        EmailTemplate => CollectionJson.CollectionForm["verificationTemplate"],
+        _ => null,
+    };
+
+    static void UnmarshalJson(JsVm vm, JsonElement json, object? dst)
     {
         if (json.ValueKind == JsonValueKind.Null) return; // null leaves a pointer's target as it is
+        void Check(GoShape shape)
+        {
+            if (shape.Check(json, exactNames: true) is { } error) throw new GoError(error);
+        }
         switch (dst)
         {
             case Collection c:
                 CollectionBinds.Unmarshal(c, json);
                 break;
             case Rec r: // Record's UnmarshalJSON: the data loaded as Load does
-                if (GoCast.Plain(json) is not Dictionary<string, object?> map)
-                    throw new GoError("json: cannot unmarshal " + JsonKind(json) + " into Go value of type map[string]interface {}");
-                r.Load(map);
+                Check(GoShape.MapAny);
+                r.Load((Dictionary<string, object?>)GoCast.Plain(json)!);
                 break;
             case AppSettings s:
-                try
-                {
-                    SettingsJson.Merge(s, json);
-                }
-                catch (SettingsJson.LoadException)
-                {
-                    throw new GoError("json: cannot unmarshal " + JsonKind(json) + " into Go value of type core.Settings");
-                }
+                Check(SettingsApi.SettingsForm);
+                SettingsJson.Merge(s, json);
                 break;
             case Field f:
+                Check(CollectionJson.FieldForm(f.Type));
                 MergeField(f, json);
                 break;
             case List<Field> list:
-                if (json.ValueKind != JsonValueKind.Array)
-                    throw new GoError("json: cannot unmarshal " + JsonKind(json) + " into Go value of type []core.fieldWithType");
-                var fields = CollectionBinds.FieldsFromJson(json);
-                list.Clear();
-                foreach (var field in fields) CollectionBinds.Add(list, -1, field);
+                CollectionBinds.SetFields(list, json);
                 break;
+            case DbxStruct model:
+                RequestBinds.DecodeJson(model, json, exact: true);
+                break;
+            case GoSlice slice:
+                RequestBinds.DecodeSlice(slice, json);
+                break;
+            case GoPtr pointer:
+                RequestBinds.DecodePointer(pointer, json);
+                break;
+            case Mail.MailMessage message:
+                MailBinds.Unmarshal(message, json);
+                break;
+            case not null when PartForm(dst) is { } form:
+                Check(form);
+                var value = vm.ParseJson(json.GetRawText());
+                try
+                {
+                    GoParts.Assign(vm, dst, value);
+                }
+                finally
+                {
+                    vm.Free(value);
+                }
+                break;
+            // Go's any holds a copy of a plain value, which takes only data of its type; the value itself stays
+            case Dictionary<string, object?>: Check(GoShape.MapAny); break;
+            case List<object?>: Check(GoShape.Slice(GoShape.Any)); break;
+            case string or GoInstant: Check(GoShape.String); break;
+            case bool: Check(GoShape.Bool); break;
+            case long: Check(GoShape.Int64); break;
+            case double: Check(GoShape.Float64); break;
         }
     }
 
@@ -102,20 +150,9 @@ internal static class UtilBinds
         _ => v,
     };
 
-    static string JsonKind(JsonElement e) => e.ValueKind switch
-    {
-        JsonValueKind.Object => "object",
-        JsonValueKind.Array => "array",
-        JsonValueKind.String => "string",
-        JsonValueKind.Number => "number",
-        _ => "bool",
-    };
-
     // json.Unmarshal into a field's struct: the keys given replace their values, the rest stay.
     static void MergeField(Field f, JsonElement data)
     {
-        if (data.ValueKind != JsonValueKind.Object)
-            throw new GoError("json: cannot unmarshal " + JsonKind(data) + " into Go value of type core.Field");
         var merged = JsonNode.Parse(CollectionBinds.FieldJson(f), documentOptions: Json.DeepOptions)!.AsObject();
         foreach (var p in data.EnumerateObject())
             if (p.Name != "type") merged[p.Name] = JsonNode.Parse(p.Value.GetRawText(), documentOptions: Json.DeepOptions);

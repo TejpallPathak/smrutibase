@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SmrutiBase.Jsvm.QuickJs;
 using SmrutiBase.Jsvm.Runtime;
 using SmrutiBase.Mail;
@@ -119,6 +120,39 @@ internal static class MailBinds
             throw;
         }
         rt.SetGlobal("$mails", mails);
+    }
+
+    // net/mail.Address has no JSON names of its own
+    static readonly GoShape AddressForm = GoShape.Struct("mail.Address", ("Name", GoShape.String), ("Address", GoShape.String));
+
+    static readonly GoShape ReadersForm = GoShape.Map(GoShape.Custom("io.Reader", _ => "cannot derive concrete type for nil interface with finite type set"), "map[string]io.Reader");
+
+    static readonly GoShape MessageForm = GoShape.Struct("mailer.Message",
+        ("from", AddressForm), ("to", GoShape.Slice(AddressForm)), ("bcc", GoShape.Slice(AddressForm)), ("cc", GoShape.Slice(AddressForm)),
+        ("subject", GoShape.String), ("html", GoShape.String), ("text", GoShape.String), ("headers", GoShape.Map(GoShape.String)),
+        ("attachments", ReadersForm), ("inlineAttachments", ReadersForm));
+
+    /// <summary>Go's json.Unmarshal into a mailer.Message: the members that are there replace their fields.</summary>
+    internal static void Unmarshal(MailMessage m, JsonElement json)
+    {
+        if (MessageForm.Check(json, exactNames: true) is { } error) throw new GoError(error);
+        static MailAddress Address(JsonElement e) => new(Field.Str(e, "Address"), Field.Str(e, "Name"));
+        static List<MailAddress> List(JsonElement e) => e.ValueKind == JsonValueKind.Null ? [] : [.. e.EnumerateArray().Select(Address)];
+        foreach (var p in json.EnumerateObject())
+            switch (p.Name)
+            {
+                case "from": m.From = Address(p.Value); break;
+                case "to": m.To = List(p.Value); break;
+                case "cc": m.Cc = List(p.Value); break;
+                case "bcc": m.Bcc = List(p.Value); break;
+                case "subject": m.Subject = p.Value.GetString() ?? ""; break;
+                case "html": m.Html = p.Value.GetString() ?? ""; break;
+                case "text": m.Text = p.Value.GetString() ?? ""; break;
+                case "headers":
+                    if (p.Value.ValueKind == JsonValueKind.Null) m.Headers.Clear();
+                    else foreach (var h in p.Value.EnumerateObject()) m.Headers[h.Name] = h.Value.GetString() ?? "";
+                    break;
+            }
     }
 
     delegate void JsAction(JsCall call);

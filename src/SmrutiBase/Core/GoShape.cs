@@ -30,6 +30,12 @@ internal sealed partial class GoShape
         _custom = custom;
     }
 
+    /// <summary>A struct's member.</summary>
+    public GoShape this[string field] => Array.Find(_fields, f => f.Name == field).Type ?? throw new ArgumentException(Name + " has no " + field, nameof(field));
+
+    /// <summary>A list's element.</summary>
+    public GoShape? Element => _element;
+
     /// <summary>The type's name in Go's error texts.</summary>
     public string Name { get; }
 
@@ -86,7 +92,7 @@ internal sealed partial class GoShape
 
     private string? Check(JsonElement e, string pointer, bool exact, int open)
     {
-        if (e.ValueKind == JsonValueKind.Null) return null; // the zero value
+        if (e.ValueKind == JsonValueKind.Null && _kind != Kinds.Custom) return null; // the zero value; an UnmarshalJSON gets the null itself
         // Go reads a value whole before it looks at its kind, but for the types it decodes token by token
         if (open > 0 && _kind is not (Kinds.Any or Kinds.Map or Kinds.Slice or Kinds.Struct)) return null;
         switch (_kind)

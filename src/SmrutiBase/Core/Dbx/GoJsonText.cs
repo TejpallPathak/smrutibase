@@ -73,8 +73,13 @@ internal static class GoJsonText
         return new Broken(error, prefix.ToArray(), stack.Count);
     }
 
-    /// <summary>The type's name in an error: Go shortens a struct type of more than 100 characters to "struct".</summary>
-    internal static string TypeName(string goType) => goType.Length > 100 && goType.StartsWith("struct {", StringComparison.Ordinal) ? "struct" : goType;
+    /// <summary>The type's name in an error: Go names only the kind of a type whose name has more than 100 characters.</summary>
+    internal static string TypeName(string goType) => goType.Length <= 100 ? goType
+        : goType[0] == '[' ? "slice"
+        : goType[0] == '*' ? "ptr"
+        : goType.StartsWith("map[", StringComparison.Ordinal) ? "map"
+        : goType.StartsWith("struct {", StringComparison.Ordinal) ? "struct"
+        : goType;
 
     /// <summary>" within "/a/b"", with a long pointer shortened in the middle; nothing for the root.</summary>
     internal static string Within(string pointer) =>

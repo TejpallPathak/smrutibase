@@ -7,7 +7,6 @@
 - http.Request: again true, itself true =body cancel transferEncoding url ~form header postForm trailer two objects =body cancel url
 - http.Header answers 500
 - url.Values answers 500
-- http.Cookie: again false, itself true =expires sameSite unparsed two objects =sameSite
 - core.Log: again false, itself true =baseModel created ~data
 - core.LogsStatsItem: again false, itself true =date
 - core.TableInfoRow: again false, itself true =defaultValue
@@ -55,7 +54,6 @@
 + http.Request: again true, itself true =body url /cancel transferEncoding ~form header postForm trailer two objects =body url
 + http.Header: again false, itself true
 + url.Values: again false, itself true
-+ http.Cookie: again false, itself true =expires unparsed
 + core.Log: again false, itself true /baseModel created ~data
 + core.LogsStatsItem: again false, itself true /date
 + core.TableInfoRow: again false, itself true /defaultValue

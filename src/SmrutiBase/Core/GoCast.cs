@@ -257,9 +257,10 @@ internal static class GoCast
             case string[] array: result = [.. array]; break;
             case string s:
                 if (s.Length == 0) { result = null; break; }
-                result = s.Contains('[') ? JsonStrings(s) ?? [s] : [s];
+                result = [];
+                if (!s.Contains('[') || !JsonStrings(s, result)) result.Add(s);
                 break;
-            case GoJsonRaw j: result = JsonStrings(j.ToString()); break;
+            case GoJsonRaw j: JsonStrings(j.ToString(), result = []); break;
             // the types with a MarshalJSON of their own: its text isn't a list of strings
             case GoInstant or GoTime or DateTime or DateTimeOffset or System.Numerics.BigInteger: result = null; break;
             default: result = ToStringSlice(v); break;
@@ -277,26 +278,25 @@ internal static class GoCast
         return result;
     }
 
-    // json.Unmarshal into a []string: null items are "", anything else that isn't a string is an error.
-    private static List<string>? JsonStrings(string text)
+    // json.Unmarshal into a []string: null items are "", anything else that isn't a string is an error, which keeps the
+    // items before it.
+    private static bool JsonStrings(string text, List<string> result)
     {
         try
         {
-            using var doc = Json.Parse(text);
-            if (doc.RootElement.ValueKind == JsonValueKind.Null) return [];
-            if (doc.RootElement.ValueKind != JsonValueKind.Array) return null;
-            var result = new List<string>();
-            foreach (var item in doc.RootElement.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.String) result.Add(item.GetString()!);
-                else if (item.ValueKind == JsonValueKind.Null) result.Add("");
-                else return null;
-            }
-            return result;
+            var r = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(text), new JsonReaderOptions { MaxDepth = Json.MaxDepth });
+            r.Read();
+            if (r.TokenType == JsonTokenType.Null) return !r.Read();
+            if (r.TokenType != JsonTokenType.StartArray) return false;
+            while (r.Read() && r.TokenType != JsonTokenType.EndArray)
+                if (r.TokenType == JsonTokenType.String) result.Add(r.GetString()!);
+                else if (r.TokenType == JsonTokenType.Null) result.Add("");
+                else return false;
+            return !r.Read();
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the latter: half of a surrogate pair
         {
-            return null;
+            return false;
         }
     }
 

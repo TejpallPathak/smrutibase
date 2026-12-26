@@ -108,7 +108,7 @@ internal static class GoHttpClient
                 }
                 catch (GoNetError e)
                 {
-                    await resp.Body.CloseAsync();
+                    resp.Body.Close();
                     throw Uerr(new GoNetError("failed to parse Location header " + GoStr.Quote(loc) + ": " + e.GoText));
                 }
                 var ireq = reqs[0];
@@ -130,7 +130,7 @@ internal static class GoHttpClient
                 // the previous body: a small one is read so its connection can be used again
                 const int maxBodySlurpSize = 2 << 10;
                 if (resp.ContentLength == -1 || resp.ContentLength <= maxBodySlurpSize) await resp.Body.SlurpAsync(maxBodySlurpSize, ct);
-                await resp.Body.CloseAsync();
+                resp.Body.Close();
                 if (reqs.Count >= 10)
                 {
                     var ue = Uerr(new GoNetError("stopped after 10 redirects"));
@@ -331,6 +331,7 @@ internal static class GoHttpClient
     internal static string IdnaAscii(string host)
     {
         if (GoStr.IsAscii(host)) return host;
+        if (host[0] == '.') return "." + IdnaAscii(host[1..]); // NO_PROXY's ".name"; .NET refuses the empty label
         try
         {
             return new IdnMapping().GetAscii(GoStr.ToText(host));
@@ -582,13 +583,14 @@ internal static class GoHttpClient
             var timeout = remaining / (addrs.Count - i);
             var saneMinimum = TimeSpan.FromSeconds(2);
             if (timeout < saneMinimum) timeout = remaining < saneMinimum ? remaining : saneMinimum;
-            var socket = new Socket(addrs[i].AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            var target = GoTcpAddr.DialTarget(endpoint);
+            var socket = new Socket(target.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(timeout);
             try
             {
                 socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
-                await socket.ConnectAsync(endpoint, cts.Token);
+                await socket.ConnectAsync(target, cts.Token);
                 return (socket, addr);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -855,31 +857,9 @@ internal static class GoHttpClient
         if (values is not { Count: > 0 }) return -1;
         var cl = GoStr.TrimString(values[0]);
         if (cl.Length == 0) throw new GoNetError("invalid empty Content-Length " + GoStr.Quote(cl));
-        if (cl.Length > 19 || cl.Any(c => c is < '0' or > '9') ||
-            !long.TryParse(cl, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
+        if (cl.Any(c => c is < '0' or > '9') || !long.TryParse(cl, NumberStyles.None, CultureInfo.InvariantCulture, out var n))
             throw new GoNetError("bad Content-Length " + GoStr.Quote(cl));
         return n;
-    }
-
-    // ---- gzip ----------------------------------------------------------------------------------------------------------
-
-    /// <summary>The gzip reader the transport puts on a body it asked to be compressed: what decodes before an error.</summary>
-    internal static byte[] Gunzip(byte[] raw, out bool failed)
-    {
-        failed = false;
-        var output = new MemoryStream();
-        try
-        {
-            using var gz = new GZipStream(new MemoryStream(raw), CompressionMode.Decompress);
-            var buf = new byte[16384];
-            int n;
-            while ((n = gz.Read(buf)) > 0) output.Write(buf, 0, n);
-        }
-        catch (Exception e) when (e is InvalidDataException or IOException)
-        {
-            failed = true;
-        }
-        return output.ToArray();
     }
 }
 
@@ -1018,13 +998,11 @@ internal sealed class GoConn
     {
         if (S3.S3Client.TlsProblem.Value is { } problem) throw new GoNetError(problem);
         if (serverName.StartsWith('[') && serverName.EndsWith(']')) serverName = serverName[1..^1];
-        var errors = SslPolicyErrors.None;
-        X509Certificate2? certificate = null;
+        string? refused = null;
         var head = new Mail.SmtpTransport.RecordHeaderStream(Stream);
-        var ssl = new SslStream(head, leaveInnerStreamOpen: false, (_, cert, _, e) =>
+        var ssl = new SslStream(head, leaveInnerStreamOpen: false, (_, cert, chain, e) =>
         {
-            certificate = cert as X509Certificate2 ?? (cert is null ? null : X509CertificateLoader.LoadCertificate(cert.GetRawCertData()));
-            errors = e;
+            if (e != SslPolicyErrors.None) refused = GoTls.CertificateError(cert, chain, e, GoStr.ToText(serverName));
             return e == SslPolicyErrors.None;
         });
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -1049,10 +1027,8 @@ internal sealed class GoConn
             if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
             if (head.GoHeaderError() is { } headerError)
                 throw new GoTlsHeaderError("tls: " + headerError, head.StartsWithHttp());
-            if (errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch) && certificate is not null)
-                throw new GoNetError("tls: failed to verify certificate: " + HostnameError(certificate, serverName));
-            if (errors != SslPolicyErrors.None)
-                throw new GoNetError("tls: failed to verify certificate: x509: certificate signed by unknown authority");
+            if (refused is not null) throw new GoNetError("tls: failed to verify certificate: " + GoStr.FromText(refused));
+            if (head.AlertError() is { } alert) throw new GoOpError("remote error", "", null, null, new GoNetError(alert));
             for (var x = ex.InnerException; x is not null; x = x.InnerException)
                 if (x is SocketException) throw MapIoError(x, "read");
             throw GoNetError.Eof();
@@ -1060,30 +1036,6 @@ internal sealed class GoConn
         Stream = ssl;
         Reader = new GoBufReader(ssl, MapReadError);
         _tls = true;
-    }
-
-    /// <summary>x509.HostnameError's text.</summary>
-    static string HostnameError(X509Certificate2 cert, string host)
-    {
-        var dns = new List<string>();
-        var ips = new List<string>();
-        foreach (var ext in cert.Extensions)
-        {
-            if (ext is X509SubjectAlternativeNameExtension san)
-            {
-                dns.AddRange(san.EnumerateDnsNames());
-                ips.AddRange(san.EnumerateIPAddresses().Select(a => a.ToString()));
-            }
-        }
-        string valid;
-        if (NetIp.TryParse(host, out _))
-        {
-            if (ips.Count == 0) return "x509: cannot validate certificate for " + host + " because it doesn't contain any IP SANs";
-            valid = string.Join(", ", ips);
-        }
-        else valid = string.Join(", ", dns);
-        if (valid.Length == 0) return "x509: certificate is not valid for any names, but wanted to match " + host;
-        return "x509: certificate is valid for " + valid + ", not " + host;
     }
 
     /// <summary>persistConn.roundTrip: the request written while the response is read.</summary>
@@ -1110,8 +1062,10 @@ internal sealed class GoConn
         }
 
         using var reg = ct.Register(Close);
-        var write = WriteAsync(bytes, ct);
+        // Listen first, as Go's readLoop does: when a server answers and resets the connection, Windows keeps only what
+        // somebody was waiting for.
         var peek = Reader.PeekByteAsync(ct).AsTask();
+        var write = WriteAsync(bytes, ct);
         var first = await Task.WhenAny(write, peek);
         if (first == write && write.IsFaulted && !ct.IsCancellationRequested)
         {
@@ -1148,9 +1102,9 @@ internal sealed class GoConn
         }
 
         GoHttpResponse resp;
+        Reader.Limit = GoBufReader.MaxHeaderBytes; // for the answers before the answer (1xx) too
         while (true)
         {
-            Reader.Limit = GoBufReader.MaxHeaderBytes;
             try
             {
                 resp = await GoHttpClient.ReadResponseAsync(Reader, this, req, ct);
@@ -1161,8 +1115,8 @@ internal sealed class GoConn
                 Close();
                 await Task.WhenAny(write);
                 ct.ThrowIfCancellationRequested();
-                if (exceeded) throw new GoTransportError(new GoNetError("net/http: server response headers exceeded " + GoBufReader.MaxHeaderBytes + " bytes; aborted"), false, false);
-                throw new GoTransportError(new GoNetError("net/http: HTTP/1.x transport connection broken: " + e.GoText), false, false);
+                var text = exceeded ? "net/http: server response headers exceeded " + GoBufReader.MaxHeaderBytes + " bytes; aborted" : e.GoText;
+                throw new GoTransportError(new GoNetError("net/http: HTTP/1.x transport connection broken: " + text), false, false);
             }
             catch (Exception) when (ct.IsCancellationRequested)
             {
@@ -1176,7 +1130,9 @@ internal sealed class GoConn
 
         var hasBody = req.Method != "HEAD" && resp.ContentLength != 0;
         var alive = !(resp.Close || resp.StatusCode <= 199);
-        if (resp.StatusCode == 101) resp.Body = new GoBody(this, Reader, GoBody.Framing.UntilClose, -1);
+        // Response.isProtocolSwitch: only then does the connection belong to the caller
+        if (resp.StatusCode == 101 && resp.Header.Get("Upgrade").Length > 0 && GoHeader.ValuesContainToken(resp.Header.Values("Connection"), "Upgrade"))
+            resp.Body = new GoBody(this, Reader, GoBody.Framing.UntilClose, -1);
         if (hasBody && requestedGzip && string.Equals(resp.Header.Get("Content-Encoding"), "gzip", StringComparison.OrdinalIgnoreCase))
         {
             resp.Header.Del("Content-Encoding");
@@ -1212,7 +1168,7 @@ internal sealed class GoBody(GoConn conn, GoBufReader br, GoBody.Framing framing
         await ReadRawAsync(output, long.MaxValue, ct);
         var raw = output.ToArray();
         if (!Gzip) return raw;
-        return GoHttpClient.Gunzip(raw, out _);
+        return GoGzip.Decode(raw);
     }
 
     /// <summary>Reads up to <paramref name="max"/> bytes (io.CopyN before a redirect).</summary>
@@ -1227,12 +1183,40 @@ internal sealed class GoBody(GoConn conn, GoBufReader br, GoBody.Framing framing
         }
     }
 
-    public async Task CloseAsync()
+    /// <summary>
+    /// Body.Close before the end: what is left is read in the background, up to 256 KB and for 50 ms, so that the
+    /// connection can be used again (maybeDrainBody); otherwise the connection is closed.
+    /// </summary>
+    public void Close()
+    {
+        if (_finished || _closed) return;
+        _closed = true;
+        if (_alive && _drainable) _ = DrainAsync(MaxPostCloseReadBytes + 1);
+        else Abandon();
+    }
+
+    const int MaxPostCloseReadBytes = 256 << 10;
+    readonly bool _drainable = length <= MaxPostCloseReadBytes;
+    bool _closed;
+
+    async Task DrainAsync(int max)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        try
+        {
+            if (!await ReadRawAsync(Stream.Null, max, timeout.Token)) Abandon();
+        }
+        catch (OperationCanceledException)
+        {
+            Abandon();
+        }
+    }
+
+    void Abandon()
     {
         if (_finished) return;
         _finished = true;
         conn.Close();
-        await Task.CompletedTask;
     }
 
     long _remaining = length;

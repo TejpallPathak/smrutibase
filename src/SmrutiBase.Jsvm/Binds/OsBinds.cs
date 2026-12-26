@@ -36,7 +36,7 @@ internal static class OsBinds
     static GoFileStat Fs(object s) => (GoFileStat)s;
 
     // a uint32 field of a Go struct: goja's toUint32 of the value
-    static uint U32(JsVm vm, JSValue v) => unchecked((uint)SecurityBinds.GoInt64(vm, v));
+    static uint U32(JsVm vm, JSValue v) => JsConvert.UInt32(vm, v);
 
     // syscall.Filetime
     static readonly GoType FiletimeType = new("syscall.Filetime",

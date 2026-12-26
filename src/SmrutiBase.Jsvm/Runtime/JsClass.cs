@@ -285,6 +285,61 @@ internal sealed class JsClass<T> : JsClass
     public JsClass<T> Value(string name, Func<T, object?> get, Action<T, object?> set) =>
         Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) => set(self, JsConvert.Export(vm, v)));
 
+    // The fields of a Go struct by their Go type: goja converts what a script puts there by JavaScript's own rules
+    // (Boolean(value), String(value)), which spf13/cast's differ from ("false" is a true bool).
+
+    /// <summary>A string field: String(value), "" for null and undefined.</summary>
+    public JsClass<T> Text(string name, Func<T, object?> get, Action<T, string> set) =>
+        Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) => set(self, Text(vm, v)));
+
+    /// <summary>A bool field: Boolean(value).</summary>
+    public JsClass<T> Flag(string name, Func<T, object?> get, Action<T, bool> set) =>
+        Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) => set(self, vm.ToBoolean(v)));
+
+    /// <summary>An int field: Number(value) without its fraction.</summary>
+    public JsClass<T> Whole(string name, Func<T, object?> get, Action<T, long> set) =>
+        Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) => set(self, JsConvert.Int(vm, v)));
+
+    /// <summary>A *string field, as the rules are: null for null and undefined.</summary>
+    public JsClass<T> Rule(string name, Func<T, object?> get, Action<T, string?> set) =>
+        Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) => set(self, v.IsNullish ? null : Text(vm, v)));
+
+    /// <summary>A []string field that a script can also change in place; <paramref name="goType"/> is its Go name.</summary>
+    public JsClass<T> Words(string name, Func<T, object> get, Action<T, List<string>> set, string goType = "[]string") =>
+        Property(name, (vm, self) => Binds.LiveViews.NewList(vm, new Binds.SliceField((System.Collections.IList)get(self)), Binds.SliceKind.Strings), SetWords(set, goType));
+
+    /// <summary>The setter of such a field: what is no list is refused in strict code and changes nothing in any.</summary>
+    public static Action<JsVm, T, JSValue> SetWords(Action<T, List<string>> set, string goType) => (vm, self, v) =>
+    {
+        var words = Binds.CommandBinds.Strings(vm, v, out var error, goType);
+        if (error is null) set(self, words ?? []);
+        else Binds.FilesystemBinds.Fail(vm, error);
+    };
+
+    /// <summary>A types.DateTime field: only a DateTime goes in, any other object changes nothing.</summary>
+    public JsClass<T> When(string name, Func<T, object?> get, Action<T, GoInstant> set) => Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) =>
+    {
+        if (v.IsNullish) set(self, GoInstant.Zero);
+        else if (vm.GetHost(v) is GoInstant t) set(self, t);
+        else if (!v.IsObject) Binds.FilesystemBinds.Fail(vm, "could not convert " + Binds.SecurityBinds.GoString(vm, v) + " to types.DateTime");
+    });
+
+    /// <summary>A field that is a struct itself (see <see cref="Binds.GoParts"/>).</summary>
+    public JsClass<T> Part(string name, string goType, Func<T, object> get) => Property(name, (vm, self) => vm.ToJs(get(self)), (vm, self, v) =>
+    {
+        if (!Binds.GoParts.Assign(vm, get(self), v)) Binds.FilesystemBinds.Fail(vm, "could not convert " + Binds.SecurityBinds.GoString(vm, v) + " to " + goType);
+    });
+
+    /// <summary>A field that is a list of structs.</summary>
+    public JsClass<T> Parts<TItem>(string name, string goType, Func<T, List<TItem>> get, Action<T, List<TItem>> set) where TItem : class, new() =>
+        Property(name, (vm, self) => Binds.LiveViews.NewList(vm, new Binds.SliceField(get(self)), Binds.GoParts.Elements<TItem>(goType)), (vm, self, v) =>
+        {
+            if (Binds.GoParts.ListOf<TItem>(vm, v, goType, out var error) is { } list) set(self, list);
+            else Binds.FilesystemBinds.Fail(vm, error!);
+        });
+
+    static string Text(JsVm vm, JSValue v) => v.IsNullish ? "" : Binds.SecurityBinds.GoString(vm, v);
+
     /// <summary>
     /// A field of an immutable .NET value: setting it gives the object a new value, which <paramref name="with"/> makes from
     /// the old one.
@@ -354,10 +409,19 @@ internal static class JsConvert
         if (v.IsNullish) return 0;
         if (v.Kind == JSValue.TagInt) return v.AsInt32;
         var d = vm.ToNumber(v);
-        if (double.IsNaN(d)) return 0;
-        if (d >= 9.2233720368547758E18) return long.MaxValue;
-        if (d <= -9.2233720368547758E18) return long.MinValue;
-        return (long)d;
+        return double.IsFinite(d) ? GoCast.Truncate(d) : 0;
+    }
+
+    /// <summary>
+    /// A Go uint16, int32 or uint32: JavaScript's ToUint32, which counts past 64 bits on every CPU. An int8, int16 or uint8
+    /// is the end of <see cref="Int"/> instead, and that depends on the CPU for a number past 64 bits.
+    /// </summary>
+    public static uint UInt32(JsVm vm, JSValue v)
+    {
+        if (v.IsNullish) return 0;
+        if (v.Kind == JSValue.TagInt) return unchecked((uint)v.AsInt32);
+        var d = vm.ToNumber(v);
+        return double.IsFinite(d) ? unchecked((uint)(long)(Math.Truncate(d) % 4294967296d)) : 0;
     }
 
     /// <summary>

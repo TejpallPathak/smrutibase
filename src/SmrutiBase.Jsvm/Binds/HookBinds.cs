@@ -233,7 +233,7 @@ internal static class HookBinds
 
     // router.RouterGroup; a function that adds to it gives the group back, one that adds a route the route
     static readonly JsClass<RouterGroup> GroupClass = Routes(new JsClass<RouterGroup>("RouterGroup"))
-        .Value("prefix", g => g.Prefix, (g, v) => g.Prefix = GoCast.ToString(v))
+        .Text("prefix", g => g.Prefix, (g, v) => g.Prefix = v)
         .Value("middlewares", g => g.Middlewares.ConvertAll(m => (object?)m))
         .Method("group", 1, (c, g) => c.Return(g.Group(c.String(0))))
         .Method("route", 3, (c, g) => c.Return(g.Route(c.String(0), c.String(1), Handler(c, 2))))
@@ -270,8 +270,8 @@ internal static class HookBinds
         .Json(_ => "{}");
 
     static readonly JsClass<Route> RouteClass = new JsClass<Route>("Route")
-        .Value("method", r => r.Method, (r, v) => r.Method = GoCast.ToString(v))
-        .Value("path", r => r.Path, (r, v) => r.Path = GoCast.ToString(v))
+        .Text("method", r => r.Method, (r, v) => r.Method = v)
+        .Text("path", r => r.Path, (r, v) => r.Path = v)
         .Property("action", (vm, r) => vm.ToJs(new NativeHandler(r.Action)), (vm, r, v) => r.Action = Handler(new JsCall(vm, default, [v]), 0))
         .Value("middlewares", r => r.Middlewares.ConvertAll(m => (object?)m))
         .Method("bind", 0, (c, r) =>

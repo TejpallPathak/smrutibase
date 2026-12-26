@@ -13,6 +13,7 @@ internal sealed class GoBufReader(Stream stream, Func<Exception, GoNetError> map
     readonly byte[] _buf = new byte[size];
     int _r, _w;
     bool _eof;
+    GoNetError? _failed;
 
     /// <summary>The bytes the reader may still take from the stream (persistConn.readLimit), or -1 for no limit.</summary>
     public long Limit = -1;
@@ -25,6 +26,11 @@ internal sealed class GoBufReader(Stream stream, Func<Exception, GoNetError> map
     async ValueTask<bool> FillAsync(CancellationToken ct)
     {
         if (_eof) return false;
+        if (_failed is { } earlier)
+        {
+            _failed = null;
+            throw earlier;
+        }
         if (_r > 0)
         {
             Buffer.BlockCopy(_buf, _r, _buf, 0, _w - _r);
@@ -64,6 +70,23 @@ internal sealed class GoBufReader(Stream stream, Func<Exception, GoNetError> map
         return true;
     }
 
+    // bufio keeps an error until the next read when there is something to give out first
+    async ValueTask<bool> TryFillAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await FillAsync(ct);
+        }
+        catch (GoNetError e)
+        {
+            _failed = e;
+            return false;
+        }
+    }
+
+    /// <summary>The next byte without taking it; -1 at the end of the stream, and on an error, which the next read gives.</summary>
+    public async ValueTask<int> PeekByteQuietlyAsync(CancellationToken ct) => _r == _w && !await TryFillAsync(ct) ? -1 : _buf[_r];
+
     /// <summary>The next byte without taking it, or -1 at the end of the stream.</summary>
     public async ValueTask<int> PeekByteAsync(CancellationToken ct)
     {
@@ -98,7 +121,7 @@ internal sealed class GoBufReader(Stream stream, Func<Exception, GoNetError> map
         var any = false;
         while (true)
         {
-            if (_r == _w && !await FillAsync(ct))
+            if (_r == _w && !(any ? await TryFillAsync(ct) : await FillAsync(ct)))
             {
                 if (!any) return null;
                 return sb.ToString();

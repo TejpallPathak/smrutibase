@@ -24,9 +24,30 @@ internal sealed class GoFlagVar(GoFlagKind kind, GoFlagVar? shared = null)
         get => shared is null ? _value : shared.Value;
         set
         {
-            if (shared is null) _value = value;
-            else shared.Value = value;
+            if (shared is not null)
+            {
+                shared.Value = value;
+                return;
+            }
+            _value = value;
+            if (_watched is not null) Fill(_watched, value);
         }
+    }
+
+    private List<object?>? _watched;
+
+    /// <summary>The bytes of a bytes flag as a list that follows the variable: what a script holds as the pointer.</summary>
+    public List<object?> WatchBytes()
+    {
+        if (shared is not null) return shared.WatchBytes();
+        if (_watched is null) Fill(_watched = [], _value);
+        return _watched;
+    }
+
+    private static void Fill(List<object?> list, object? value)
+    {
+        list.Clear();
+        foreach (var b in (byte[])value!) list.Add((long)b);
     }
 
     /// <summary>Gives the variable a new value (Go's <c>*p = value</c>); a list, map or time that is held elsewhere changes in place.</summary>
@@ -269,6 +290,7 @@ internal sealed class GoFlagKind
     /// </summary>
     public object? Read(object? value)
     {
+        if ((this == StringSlice || this == StringArray) && value is List<object?> { Count: 1 } one && one[0] is "") return new List<object?>(); // "[]" either way
         if (this == Float32Slice || this == Float64Slice) return ((List<object?>)value!).ConvertAll(x => Item!.Parse(Item.Print(x)));
         return value switch
         {
@@ -338,6 +360,8 @@ internal sealed class GoFlagValue(GoFlagVar variable)
 
     /// <summary>The layouts a time flag reads.</summary>
     public string[] Formats { get; init; } = [];
+    /// <summary>The list or map is Go's nil: a string list's getSlice and a string map's getter say so (null).</summary>
+    public bool IsNil { get => field && (Kind == GoFlagKind.StringSlice || Kind == GoFlagKind.StringToString); set; }
     /// <summary>What a func flag calls with the text.</summary>
     public Action<string>? Call { get; init; }
 
@@ -368,6 +392,7 @@ internal sealed class GoFlagValue(GoFlagVar variable)
             return;
         }
         var value = Kind.Parse(s);
+        IsNil = false;
         switch (value)
         {
             // the containers keep their identity: a script may hold them
@@ -399,11 +424,17 @@ internal sealed class GoFlagValue(GoFlagVar variable)
         throw new GoFlagCauseException($"invalid time format `{s}` must be one of: {string.Join(", ", Formats.Select(f => "`" + f + "`"))}");
     }
 
-    public void Append(string s) => ((List<object?>)Var.Value!).Add(Kind.Item!.Parse(s));
-
-    public void Replace(IEnumerable<string> items)
+    public void Append(string s)
     {
-        var parsed = items.Select(Kind.Item!.Parse).ToList();
+        ((List<object?>)Var.Value!).Add(Kind.Item!.Parse(s));
+        IsNil = false;
+    }
+
+    /// <summary>SliceValue.Replace; null is Go's nil slice.</summary>
+    public void Replace(IEnumerable<string>? items)
+    {
+        var parsed = (items ?? []).Select(Kind.Item!.Parse).ToList();
+        IsNil = items is null;
         var list = (List<object?>)Var.Value!;
         list.Clear();
         list.AddRange(parsed);

@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using SmrutiBase.GoHttp;
 using SmrutiBase.Jsvm.QuickJs;
 using SmrutiBase.Jsvm.Runtime;
@@ -32,7 +34,7 @@ internal sealed class GoWeekdayValue(int day)
 /// its String() as its string form and MarshalJSON as its JSON; time.Duration, time.Month and time.Weekday are named
 /// number types with their methods; a *time.Location shows only its String method.
 /// </summary>
-internal static class TimeBinds
+internal static partial class TimeBinds
 {
     static readonly string[] MonthNames =
         ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -262,18 +264,81 @@ internal static class TimeBinds
             ? "parsing time " + GoDate.Quote(value) + message
             : "parsing time " + GoDate.Quote(value) + " as " + GoDate.Quote("2006-01-02T15:04:05Z07:00") + ": cannot parse " + GoDate.Quote(valueElem) + " as " + GoDate.Quote(layoutElem)));
 
-    /// <summary>
-    /// A time.Time parameter as goja converts one: a Go time as it is, a JavaScript Date as its local time, nullish as
-    /// the zero time; anything else is a TypeError.
-    /// </summary>
-    public static GoTime TimeArg(JsVm vm, ReadOnlySpan<JSValue> a, int index)
+    /// <summary>A time.Time parameter as goja converts one (<see cref="TryTime"/>); what is no time is a TypeError.</summary>
+    public static GoTime TimeArg(JsVm vm, ReadOnlySpan<JSValue> a, int index) =>
+        TryTime(vm, JsVm.Arg(a, index), ZeroTime, out var error) ?? throw SecurityBinds.Param(index, error);
+
+    /// <summary>A time.Time field set by a script; a value that is no time is ignored, or refused in strict code.</summary>
+    public static void SetTime(JsVm vm, JSValue v, GoTime current, Action<GoTime> set)
     {
-        var v = JsVm.Arg(a, index);
-        if (v.IsNullish) return new GoTime(GoInstant.Zero, 0, "UTC", null);
-        if (vm.GetHost(v) is GoTime t) return t;
-        if (v.IsObject && JsConvert.Export(vm, v) is DateTime dt) return GoTime.From(dt);
-        throw SecurityBinds.Param(index, "could not convert " + SecurityBinds.GoString(vm, v) + " to time.Time");
+        if (TryTime(vm, v, current, out var error) is { } t) set(t);
+        else FilesystemBinds.Fail(vm, error);
     }
+
+    static GoTime ZeroTime => new(GoInstant.Zero, 0, "UTC", null);
+
+    /// <summary>
+    /// A value as goja makes a time.Time of it: a Go time as it is, a JavaScript Date as its local time, a text as Date
+    /// reads it, nullish as the zero time. Any other object has none of a time's fields, so <paramref name="current"/>
+    /// stays. Null, with goja's words, for the rest.
+    /// </summary>
+    static GoTime? TryTime(JsVm vm, JSValue v, GoTime current, out string error)
+    {
+        error = "";
+        if (v.IsNullish) return ZeroTime;
+        if (vm.GetHost(v) is GoTime t) return t;
+        var isText = v.IsString || v.IsSymbol;
+        if (!isText && v.IsObject)
+        {
+            var exported = JsConvert.Export(vm, v);
+            if (exported is DateTime dt) return GoTime.From(dt);
+            isText = exported is string;
+            if (!isText) return current;
+        }
+        var text = SecurityBinds.GoString(vm, v);
+        if (isText && ParseDate(vm, text) is { } parsed) return parsed;
+        error = "could not convert " + (isText ? "string " : "") + text + " to time.Time";
+        return null;
+    }
+
+    // goja's dateParse, which is the engine's own Date.parse (both come from QuickJS), with the zone the text names
+    static GoTime? ParseDate(JsVm vm, string text)
+    {
+        double ms;
+        var date = vm.Get(vm.Global, "Date");
+        var parse = vm.Get(date, "parse");
+        var arg = vm.NewString(text);
+        try
+        {
+            var result = vm.Call(parse, date, arg);
+            ms = vm.ToNumber(result);
+            vm.Free(result);
+        }
+        finally
+        {
+            vm.Free(arg);
+            vm.Free(parse);
+            vm.Free(date);
+        }
+        if (!double.IsFinite(ms)) return null;
+        var utc = DateTime.UnixEpoch.AddMilliseconds(ms);
+        if (IsoDate().IsMatch(text)) return new GoTime(GoInstant.From(utc), 0, "", null);
+        var zone = ZoneOfDate().Match(text);
+        if (!zone.Groups[1].Success && !zone.Groups[2].Success) return GoTime.From(utc.ToLocalTime());
+        var offset = 0;
+        if (zone.Groups[2].Success)
+        {
+            offset = (int.Parse(zone.Groups[3].ValueSpan, CultureInfo.InvariantCulture) * 60 + int.Parse(zone.Groups[4].ValueSpan, CultureInfo.InvariantCulture)) * 60;
+            if (zone.Groups[2].ValueSpan is "-") offset = -offset;
+        }
+        return new GoTime(GoInstant.From(utc), offset, "", null);
+    }
+
+    [GeneratedRegex(@"\A[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?\z")]
+    private static partial Regex IsoDate();
+
+    [GeneratedRegex(@":[0-9]{2}(?:[.,][0-9]+)?\s*(Z|GMT|UTC)?\s*(?:([+-])([0-9]{2}):?([0-9]{2}))?\s*\z", RegexOptions.IgnoreCase)]
+    private static partial Regex ZoneOfDate();
 
     // a *time.Location parameter: nil makes In panic, as Go's does
     static GoLocation LocationArg(JsVm vm, ReadOnlySpan<JSValue> a, int index)

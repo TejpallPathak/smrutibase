@@ -46,7 +46,7 @@ internal static class FlagBinds
         if (kind == GoFlagKind.String) return v.IsNullish ? "" : SecurityBinds.GoString(vm, v);
         if (kind == GoFlagKind.Float64) return v.IsNullish ? 0d : vm.ToNumber(v);
         if (kind == GoFlagKind.Float32) return v.IsNullish ? 0d : (double)(float)vm.ToNumber(v);
-        var n = SecurityBinds.GoInt64(vm, v);
+        var n = kind == GoFlagKind.Uint16 || kind == GoFlagKind.Int32 || kind == GoFlagKind.Uint32 ? JsConvert.UInt32(vm, v) : SecurityBinds.GoInt64(vm, v);
         if (Widths.TryGetValue(kind, out var bits)) n = kind.Zero() is ulong ? n & ((1L << bits) - 1) : n << (64 - bits) >> (64 - bits);
         return kind.Zero() is ulong ? unchecked((ulong)n) : n;
     }
@@ -84,37 +84,12 @@ internal static class FlagBinds
                 return SecurityBinds.Bytes(vm, c.Args, index);
             case List<object?> list:
                 if (v.IsNullish) return list;
-                if (!vm.IsArray(v)) throw Wrong();
                 var item = ItemKind(kind);
-                var n = vm.Length(v);
-                for (uint i = 0; i < n; i++)
-                {
-                    var x = vm.GetIndex(v, i);
-                    try
-                    {
-                        list.Add(Scalar(vm, item, x));
-                    }
-                    finally
-                    {
-                        vm.Free(x);
-                    }
-                }
-                return list;
+                return DbxBinds.EachElement(vm, v, GoType(kind), (x, _) => list.Add(Scalar(vm, item, x))) is { } error ? throw SecurityBinds.Param(index, error) : list;
             case Dictionary<string, object?> map:
                 if (v.IsNullish) return map;
                 if (!v.IsObject) throw Wrong();
-                foreach (var key in vm.Keys(v))
-                {
-                    var x = vm.Get(v, key);
-                    try
-                    {
-                        map[key] = Scalar(vm, kind == GoFlagKind.StringToString ? GoFlagKind.String : GoFlagKind.Int64, x);
-                    }
-                    finally
-                    {
-                        vm.Free(x);
-                    }
-                }
+                vm.ForEachEntry(v, (key, x) => map[SecurityBinds.GoString(vm, key)] = Scalar(vm, kind == GoFlagKind.StringToString ? GoFlagKind.String : GoFlagKind.Int64, x));
                 return map;
             default:
                 return Scalar(vm, kind, v);
@@ -134,13 +109,19 @@ internal static class FlagBinds
         {
             case List<object?> or Dictionary<string, object?>:
                 Variables.AddOrUpdate(variable.Value, variable);
-                return variable.Value is List<object?> list ? LiveViews.NewList(vm, list, SliceKind.AnyPointer) : LiveViews.ToJs(vm, variable.Value);
-            case byte[] or GoTime:
+                return variable.Value is List<object?> list ? LiveViews.NewList(vm, list, variable.Kind == GoFlagKind.DurationSlice ? DurationPointer : SliceKind.AnyPointer) : LiveViews.ToJs(vm, variable.Value);
+            case byte[]:
+                var bytes = variable.WatchBytes();
+                Variables.AddOrUpdate(bytes, variable);
+                return LiveViews.NewList(vm, bytes, SliceKind.AnyPointer);
+            case GoTime:
                 return ToJs(vm, variable.Kind, variable.Value);
             default:
                 return vm.ToJs(variable);
         }
     }
+
+    static readonly SliceKind DurationPointer = SliceKind.AnyPointer with { GoType = "*[]time.Duration", ToJs = (vm, x) => vm.ToJs(new GoDurationValue((long)x!)) };
 
     // The pointer parameter of stringVar and the rest: a pointer another flag gave shares its variable; any other value
     // goja converts to a new variable, which nothing else sees.
@@ -172,8 +153,8 @@ internal static class FlagBinds
     static readonly JsClass<GoFlagValue> ListValueClass = Named(Struct<GoFlagValue>(new("pflag.sliceValue", [],
     [
         Action<GoFlagValue>("append", 1, (c, v) => v.Append(Str(c, 0))),
-        Method<GoFlagValue>("getSlice", 0, (c, v) => c.Return(v.GetSlice())),
-        Action<GoFlagValue>("replace", 1, (c, v) => v.Replace(StringsArg(c, 0) ?? [])),
+        Method<GoFlagValue>("getSlice", 0, (c, v) => v.IsNil ? JSValue.Null : c.Return(v.GetSlice())),
+        Action<GoFlagValue>("replace", 1, (c, v) => v.Replace(StringsArg(c, 0))),
         ValueSet, ValueString, ValueType,
     ]), register: false), list: true);
 
@@ -203,9 +184,15 @@ internal static class FlagBinds
         TextField("name", f => f.Name, (f, v) => f.Name = v),
         TextField("shorthand", f => f.Shorthand, (f, v) => f.Shorthand = v),
         TextField("usage", f => f.Usage, (f, v) => f.Usage = v),
-        new("value", (vm, s) => vm.ToJs(F(s).Value), (vm, s, v) =>
+        // a func flag's value is a Go function
+        new("value", (vm, s) => F(s).Value is { Call: { } call } ? Function(vm, "github.com/spf13/pflag.funcValue", 1, (c, _) =>
         {
-            if (vm.GetHost(v) is GoFlagValue value) F(s).Value = value;
+            call(Str(c, 0));
+            return JSValue.Undefined;
+        }) : vm.ToJs(F(s).Value), (vm, s, v) =>
+        {
+            if (v.IsNullish) F(s).Value = null!;
+            else if (vm.GetHost(v) is GoFlagValue value) F(s).Value = value;
             else FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to pflag.Value");
         }),
         TextField("defValue", f => f.DefValue, (f, v) => f.DefValue = v),
@@ -222,14 +209,18 @@ internal static class FlagBinds
                 else FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string][]string");
                 return;
             }
-            var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            foreach (var key in vm.Keys(v))
+            // up to the first value that is no list
+            var map = F(s).Annotations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            string? failed = null;
+            vm.ForEachEntry(v, (key, item) =>
             {
-                var item = vm.Get(v, key);
-                map[key] = Strings(vm, item, out _) ?? [];
-                vm.Free(item);
-            }
-            F(s).Annotations = map;
+                if (failed is not null) return;
+                var name = SecurityBinds.GoString(vm, key);
+                var list = Strings(vm, item, out var error);
+                if (error is null) map[name] = list ?? [];
+                else failed = "could not convert map value " + SecurityBinds.GoString(vm, item) + " to map[string][]string at key " + name + ": " + error;
+            });
+            if (failed is not null) FilesystemBinds.Fail(vm, failed);
         }),
     ], []));
 
@@ -247,7 +238,8 @@ internal static class FlagBinds
     {
         if (!v.IsObject)
         {
-            if (!v.IsNullish) FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to pflag.ParseErrorsAllowlist");
+            if (v.IsNullish) (get((GoFlagSet)s).UnknownFlags, get((GoFlagSet)s).UnknownFlagsHandling) = (false, 0);
+            else FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to pflag.ParseErrorsAllowlist");
             return;
         }
         foreach (var field in AllowlistFields)
@@ -316,8 +308,9 @@ internal static class FlagBinds
                 var variable = pointer ? PointerArg(c, 0, kind) : new GoFlagVar(kind);
                 var flagName = Str(c, at++);
                 var letter = shorthand ? Str(c, at++) : "";
+                var isNil = c[at].IsNullish;
                 variable.Assign(ValueArg(c, at++, kind));
-                var value = new GoFlagValue(variable) { Formats = more == 0 ? [] : [.. StringsArg(c, at++) ?? []] };
+                var value = new GoFlagValue(variable) { Formats = more == 0 ? [] : [.. StringsArg(c, at++) ?? []], IsNil = isNil };
                 f.Define(value, flagName, letter, Str(c, at));
                 return pointer ? JSValue.Undefined : PointerValue(c.Vm, variable);
             }
@@ -325,7 +318,11 @@ internal static class FlagBinds
             M(name + "P", 4 + more, (c, f) => Define(c, f, false, true));
             M(name + "Var", 4 + more, (c, f) => Define(c, f, true, false));
             M(name + "VarP", 5 + more, (c, f) => Define(c, f, true, true));
-            M("get" + char.ToUpperInvariant(name[0]) + name[1..], 1, (c, f) => ToJs(c.Vm, kind, f.Get(Str(c, 0), kind)));
+            M("get" + char.ToUpperInvariant(name[0]) + name[1..], 1, (c, f) =>
+            {
+                var value = f.Get(Str(c, 0), kind);
+                return kind == GoFlagKind.StringToString && f.Lookup(Str(c, 0)) is { Value.IsNil: true } ? JSValue.Null : ToJs(c.Vm, kind, value);
+            });
         }
 
         JSValue Count(JsCall c, GoFlagSet f, bool pointer, bool shorthand)

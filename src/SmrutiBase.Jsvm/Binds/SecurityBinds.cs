@@ -184,7 +184,7 @@ internal static class SecurityBinds
         var description = vm.Get(v, "description");
         try
         {
-            return "Symbol(" + (description.IsUndefined ? "" : vm.ToNetString(description)) + ")";
+            return description.IsUndefined ? "" : vm.ToNetString(description);
         }
         finally
         {
@@ -196,20 +196,14 @@ internal static class SecurityBinds
     static long Int(JsVm vm, ReadOnlySpan<JSValue> args, int index) => GoInt64(vm, JsVm.Arg(args, index));
 
     // goja's toInt64: nullish is 0, otherwise the number truncated; NaN and the infinities are 0
-    internal static long GoInt64(JsVm vm, JSValue v)
-    {
-        if (v.IsNullish) return 0;
-        if (v.Kind == JSValue.TagInt) return v.AsInt32;
-        var d = vm.ToNumber(v);
-        return double.IsFinite(d) ? GoCast.Truncate(d) : 0;
-    }
+    internal static long GoInt64(JsVm vm, JSValue v) => JsConvert.Int(vm, v);
 
     // a []byte parameter
     internal static byte[] Bytes(JsVm vm, ReadOnlySpan<JSValue> args, int index)
     {
         var v = JsVm.Arg(args, index);
         if (v.IsNullish) return [];
-        if (v.IsString) return Utf8(vm.ToNetString(v));
+        if (v.IsString || v.IsSymbol) return Utf8(GoString(vm, v));
         if (!v.IsObject) throw Param(index, "could not convert " + GoString(vm, v) + " to []uint8");
         if (vm.BytesOf(v) is { } bytes) return bytes; // a Uint8Array is exported as its []byte
         if (vm.IsArray(v)) return Elements(vm, v);
