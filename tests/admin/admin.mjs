@@ -103,6 +103,23 @@ try {
   };
   const count = async (collection, filter = '') =>
     (await (await s.api(`/api/collections/${collection}/records?perPage=1${filter ? `&filter=${encodeURIComponent(filter)}` : ''}`)).json()).totalItems;
+  // Opens a page of the admin UI as a new visit, with the collections as they are now. Changing the address of a page that
+  // is just starting doesn't do: the start then ends at the old address.
+  const visit = async (path) => {
+    await page.goto('about:blank');
+    await page.goto(`${s.url}/_/#/${path}`);
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'users' }).first().waitFor();
+  };
+  // A phone's width, and a larger font: letters are wider on other systems than on this one, and something that just fits
+  // here doesn't there.
+  const onPhone = async (look) => {
+    const size = page.viewportSize(), font = (px) => page.evaluate((f) => { document.documentElement.style.fontSize = f; }, px);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await font('18px');
+    try { await look(); } finally { await page.setViewportSize(size); await font(''); }
+  };
+  // How much wider than its box the page or the open dialog is.
+  const tooWide = () => page.evaluate(() => { const e = document.querySelector('dialog[open]') ?? document.documentElement; return e.scrollWidth - e.clientWidth; });
   // Saves the settings page and waits for the server's answer to this click. The text "Saved." isn't enough: it stays
   // from an earlier save until the page is drawn again.
   const saveSettings = async (status = 200) => {
@@ -173,11 +190,8 @@ try {
     await dialog.waitFor({ state: 'detached', timeout: 5000 });
     if (!/API preview/.test(await page.evaluate(() => document.activeElement.innerText))) throw new Error('the focus did not go back to the button');
     // on a phone: neither the page nor any topic is wider than the screen, and the language stays chosen
-    const size = page.viewportSize();
-    await page.setViewportSize({ width: 390, height: 800 });
-    try {
-      const wide = await page.evaluate(() => document.documentElement.scrollWidth);
-      if (wide > 390) throw new Error(`the page is ${wide} px wide on a screen of 390`);
+    await onPhone(async () => {
+      if (await tooWide()) throw new Error(`the page is ${await tooWide()} px too wide for a phone`);
       await opener.click();
       await example(`'${s.url}/api/collections/notes/records'`);
       for (const button of await dialog.locator('nav button').all()) {
@@ -187,9 +201,7 @@ try {
       }
       await dialog.locator('button', { hasText: 'Close' }).click();
       await dialog.waitFor({ state: 'detached', timeout: 5000 });
-    } finally {
-      await page.setViewportSize(size);
-    }
+    });
     return `${names.length} fields in "Create", copied as shown`;
   });
   await step('collections overview: the diagram has every relation, the rules are the API\'s', async () => {
@@ -236,18 +248,13 @@ try {
       if (rows.length !== has.length || wrong.length) throw new Error(`${title}: ${rows.length} rows for ${has.length} collections, wrong: ${wrong.map((c) => c.name).join()}`);
     }
     // on a phone, both parts fit the screen's width
-    const screen = page.viewportSize();
-    await page.setViewportSize({ width: 390, height: 800 });
-    try {
+    await onPhone(async () => {
       for (const part of ['Rules', 'Relations']) {
         await page.locator('nav[aria-label=Overview] a', { hasText: part }).click();
         await page.locator('nav[aria-label=Overview] a[aria-current=page]', { hasText: part }).waitFor({ timeout: 5000 });
-        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
-        if (wide > 390) throw new Error(`"${part}" is ${wide} px wide on a screen of 390`);
+        if (await tooWide()) throw new Error(`"${part}" is ${await tooWide()} px too wide for a phone`);
       }
-    } finally {
-      await page.setViewportSize(screen);
-    }
+    });
     // a table's name opens the collection
     await table('notes').locator('h2 a').click();
     await page.locator('h1', { hasText: 'notes' }).waitFor({ timeout: 5000 });
@@ -858,8 +865,7 @@ try {
     await s.api('/api/collections', { method: 'POST', body: JSON.stringify({ name: 'ui_truncate', type: 'base', listRule: '', viewRule: '', fields: [{ name: 'title', type: 'text' }] }) });
     for (const t of ['one', 'two', 'three'])
       await s.api('/api/collections/ui_truncate/records', { method: 'POST', body: JSON.stringify({ title: t }) });
-    await page.goto(`${s.url}/_/#/collections/ui_truncate`);
-    await page.reload();
+    await visit('collections/ui_truncate');
     await page.locator('h1', { hasText: 'ui_truncate' }).waitFor();
     await page.locator('tbody tr.clickable').first().waitFor();
     const before = await count('ui_truncate');
@@ -881,8 +887,7 @@ try {
   const json = async (path, init) => (await s.api(path, init)).json();
   const post = (path, body) => json(path, { method: 'POST', body: JSON.stringify(body) });
   const open = async (name) => {
-    await page.goto(`${s.url}/_/#/collections/${name}`);
-    await page.reload();
+    await visit(`collections/${name}`);
     await page.locator('h1', { hasText: name }).waitFor();
   };
   // Chrome logs an expected 400 as a console error; any other error is kept.
@@ -1143,8 +1148,7 @@ try {
     form.append('title', 'a picture');
     form.append('pictures', new Blob([await makePng(60, 40)], { type: 'image/png' }), 'red.png');
     const picture = await (await fetch(`${s.url}/api/collections/articles/records`, { method: 'POST', headers: { authorization: s.token }, body: form })).json();
-    await page.goto(`${s.url}/_/#/collections/articles`);
-    await page.reload();
+    await visit('collections/articles');
     await page.locator('h1', { hasText: 'articles' }).waitFor();
     await page.click('button:has-text("New record")');
     const dialog = page.locator('dialog[open]'), tool = (name) => dialog.locator(`[role=toolbar] button[aria-label="${name}"]`);
@@ -1247,23 +1251,133 @@ try {
     const pasted = (await read(empty)).replaceAll('&nbsp;', ' ');
     if (pasted !== '<p>Pasted <strong>bold</strong></p><p><a>a</a></p>') throw new Error(`pasted: ${pasted}`);
     // on a phone, the dialog and the buttons fit the screen
-    const size = page.viewportSize();
-    await page.setViewportSize({ width: 390, height: 800 });
-    try {
+    await onPhone(async () => {
       await open(empty);
       await text.waitFor();
-      const box = await dialog.boundingBox(), wide = await dialog.evaluate((d) => d.scrollWidth - d.clientWidth);
-      if (box.x < 0 || box.x + box.width > 390 || wide > 0) throw new Error(`the dialog is ${box.width} px wide on a screen of 390, and its content ${wide} px wider`);
+      const box = await dialog.boundingBox();
+      if (box.x < 0 || box.x + box.width > 390 || await tooWide()) throw new Error(`the dialog is ${box.width} px wide on a screen of 390, and its content ${await tooWide()} px wider`);
       await dialog.locator('button', { hasText: 'Cancel' }).click();
-    } finally {
-      await page.setViewportSize(size);
-    }
+    });
     // the browser says what it blocked: the scripts, and the picture that isn't there
     consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/Blocked script execution|Content Security Policy|status of 404/.test(m)));
     await s.api('/api/collections/articles', { method: 'DELETE' });
-    await page.goto(`${s.url}/_/#/collections`);
-    await page.reload();
+    await visit('collections');
     return 'the odd text is the same to the last character';
+  });
+  await step('map: a click, dragging, the arrow keys and a pasted link set the point; nothing is loaded before it opens', async () => {
+    await (await s.api('/api/collections', { method: 'POST', body: JSON.stringify({ name: 'spots', type: 'base', fields: [{ name: 'title', type: 'text' }, { name: 'place', type: 'geoPoint' }] }) })).json();
+    // OpenStreetMap's servers are never asked by a test: the browser gets this picture for each of theirs
+    const asked = [], picture = await makePng(256, 256);
+    const isMap = (url) => url.hostname.endsWith('openstreetmap.org');
+    await page.route(isMap, async (route) => { asked.push({ url: route.request().url(), referer: (await route.request().allHeaders()).referer }); await route.fulfill({ status: 200, contentType: 'image/png', body: picture }); });
+    try {
+      await visit('collections/spots');
+      await page.locator('h1', { hasText: 'spots' }).waitFor();
+      await page.click('button:has-text("New record")');
+      const dialog = page.locator('dialog[open]'), map = dialog.locator('.map'), lon = dialog.locator('input[aria-label=Longitude]'), lat = dialog.locator('input[aria-label=Latitude]');
+      await dialog.locator('input[name=title]').fill('by map');
+      if (asked.length) throw new Error(`the map's server was asked before the map was open: ${asked[0].url}`);
+      const open = dialog.locator('button[aria-label="Map for place"]');
+      await open.click();
+      await map.locator('img').first().waitFor();
+      const point = async () => [Number(await lon.inputValue()), Number(await lat.inputValue())];
+      const becomes = async (what, right) => { for (let i = 0; i < 50 && !right(await point()); i++) await page.waitForTimeout(50); const p = await point(); if (!right(p)) throw new Error(`${what}: the point is ${p}`); return p; };
+      // a link from another map
+      const paste = dialog.locator('input[aria-label="Coordinates or a map link for place"]');
+      await paste.fill('https://www.google.com/maps/@12.9716,77.5946,13z');
+      await becomes('the link', ([x, y]) => x === 77.5946 && y === 12.9716);
+      await paste.fill('no place');
+      await dialog.locator('[role=alert]', { hasText: 'There are no coordinates in this text.' }).waitFor({ timeout: 5000 });
+      await paste.fill('');
+      // the pin is in the middle now; a click 100 pixels to the right of it, at zoom 13
+      const box = await map.boundingBox(), middle = [box.x + box.width / 2, box.y + box.height / 2], perPixel = 360 / (256 * 2 ** 13);
+      await page.mouse.click(middle[0] + 100, middle[1]);
+      const clicked = await becomes('the click', ([x]) => Math.abs(x - 77.5946 - 100 * perPixel) < 2 * perPixel);
+      if (Math.abs(clicked[1] - 12.9716) > 2 * perPixel) throw new Error(`the click also moved the latitude: ${clicked}`);
+      // dragging the map leaves the point alone, and a click in the middle then is somewhere else
+      const drag = async (from, by) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(from[0] + by[0] / 2, from[1] + by[1] / 2); await page.mouse.move(from[0] + by[0], from[1] + by[1]); await page.mouse.up(); };
+      await drag([middle[0] - 60, middle[1] + 60], [0, -50]);
+      await page.waitForTimeout(100);
+      if (String(await point()) !== String(clicked)) throw new Error(`dragging the map moved the point to ${await point()}`);
+      // dragging the pin moves it: it stands 100 pixels right of the middle and 50 above
+      await drag([middle[0] + 100, middle[1] - 50 - 12], [-40, 30]);
+      const dragged = await becomes('dragging the pin', ([x, y]) => x < clicked[0] - 30 * perPixel && y < clicked[1]);
+      // the keyboard: the point by 8 pixels, the size by + and -
+      await map.focus();
+      await page.keyboard.press('ArrowUp');
+      await becomes('the arrow key', ([x, y]) => x === dragged[0] && y > dragged[1]);
+      const before = asked.length;
+      await page.keyboard.press('+');
+      for (let i = 0; i < 50 && !asked.slice(before).some((a) => a.url.includes('/14/')); i++) await page.waitForTimeout(50);
+      if (!asked.slice(before).some((a) => a.url.includes('/14/'))) throw new Error('"+" did not make the map larger');
+      // OpenStreetMap's rules: the address, the Referer, the credit in sight, and no more than the box shows
+      const odd = asked.find((a) => !/^https:\/\/tile\.openstreetmap\.org\/\d+\/\d+\/\d+\.png$/.test(a.url) || !a.referer?.startsWith(s.url));
+      if (odd) throw new Error(`asked for ${odd.url} with the Referer ${odd.referer}`);
+      if (!await map.locator('.credit a', { hasText: 'OpenStreetMap contributors' }).isVisible()) throw new Error('the credit is not visible');
+      const shown = await map.locator('img').count();
+      if (shown > 20) throw new Error(`${shown} pictures for one view`);
+      const chosen = await point();
+      await dialog.locator('button[type=submit]').click();
+      await dialog.waitFor({ state: 'detached', timeout: 10_000 });
+      const saved = (await (await s.api('/api/collections/spots/records')).json()).items[0].place;
+      if (saved.lon !== chosen[0] || saved.lat !== chosen[1]) throw new Error(`stored ${JSON.stringify(saved)}, the form had ${chosen}`);
+      // on a phone, with the map open
+      await onPhone(async () => {
+        await page.locator('tbody tr', { hasText: 'by map' }).click();
+        await open.click();
+        await map.locator('img').first().waitFor();
+        if (await tooWide()) throw new Error(`the dialog's content is ${await tooWide()} px wider than the dialog`);
+        await dialog.locator('button', { hasText: 'Cancel' }).click();
+      });
+      return `stored ${JSON.stringify(saved)}, ${asked.length} pictures asked for in all`;
+    } finally {
+      await page.unroute(isMap);
+      await s.api('/api/collections/spots', { method: 'DELETE' });
+      await visit('collections');
+    }
+  });
+  await step('on a phone, with a larger font: no page and no dialog is too wide', async () => {
+    const long = 'a rather long value that somebody typed';
+    await s.api('/api/collections', { method: 'POST', body: JSON.stringify({ name: 'every_kind', type: 'base', fields: [
+      ...['text', 'number', 'bool', 'email', 'url', 'date', 'json', 'editor', 'geoPoint'].map((type) => ({ name: `a_${type}`, type })),
+      { name: 'one_of', type: 'select', values: [long, 'b'], maxSelect: 1 }, { name: 'some_of', type: 'select', values: [long, 'b'], maxSelect: 2 },
+      { name: 'related', type: 'relation', collectionId: '_pb_users_auth_', maxSelect: 3 }, { name: 'files', type: 'file', maxSelect: 5 }] }) });
+    const isMap = (url) => url.hostname.endsWith('openstreetmap.org'), picture = await makePng(256, 256), wrong = [];
+    await page.route(isMap, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+    let looked = 0;
+    const look = async (name) => { await page.waitForTimeout(50); looked++; if (await tooWide()) wrong.push(`${name}: ${await tooWide()} px`); };
+    try {
+      await visit('collections/every_kind');
+      await onPhone(async () => {
+        const dialog = page.locator('dialog[open]'), tool = (name) => dialog.locator(`[role=toolbar] button[aria-label="${name}"]`);
+        await page.locator('h1', { hasText: 'every_kind' }).waitFor();
+        await look('the records');
+        await page.click('button:has-text("New record")');
+        await page.frameLocator('dialog[open] iframe').locator('body[contenteditable=true]').waitFor();
+        await look('a new record');
+        for (const name of ['Link', 'Picture, video or sound', 'Table']) { await tool(name).click(); await dialog.locator('.panel').waitFor(); await look(`the text's row "${name}"`); }
+        await dialog.locator('button[aria-label="Map for a_geoPoint"]').click();
+        await dialog.locator('.map img').first().waitFor();
+        await look('the map');
+        await dialog.locator('button', { hasText: 'Cancel' }).click();
+        await dialog.waitFor({ state: 'detached' });
+        await page.click('button:has-text("Edit collection")');
+        await page.locator('button:has-text("Save collection")').waitFor();
+        await look('the collection editor');
+        for (const name of ['overview', 'overview?show=rules', 'import-export', 'logs', 'backups', 'crons', 'sql', 'settings']) {
+          await page.goto(`${s.url}/_/#/${name}`);
+          await page.locator('h1').waitFor();
+          if (name === 'settings') await page.locator('input[name=appName]').waitFor();
+          await look(name);
+        }
+      });
+    } finally {
+      await page.unroute(isMap);
+      await s.api('/api/collections/every_kind', { method: 'DELETE' });
+      await visit('collections');
+    }
+    if (wrong.length) throw new Error(`too wide: ${wrong.join('; ')}`);
+    return `${looked} pages and dialogs fit`;
   });
   await step('installer page: a bad token is refused, a static token creates a superuser and signs in', async () => {
     // The server opens #/pbinstall/{token} on its first start with a 30-minute token of its installer superuser; here a

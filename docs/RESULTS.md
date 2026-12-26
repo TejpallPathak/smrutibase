@@ -476,7 +476,7 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 
 - superuser sign-in
 - a collections list, and a collection editor for fields (each type's options, their order), indexes and rules; view collections with a SQL query box and "Try the query"; for auth collections, `authRule`, `manageRule`, password sign-in with its identity fields, token lifetimes, multi-factor sign-in, the one-time password's lifetime and length, OAuth2 providers (with Apple's client-secret generator) and mapped fields
-- a records table with filter, sort, paging, a column chooser and delete for the ticked records, and a create/edit/duplicate dialog that generates inputs per field type, including a record picker for relations, file uploads with thumbnails, geoPoint (lon/lat) and, for editor fields, a rich text editor (2026-12-26, B48); for accounts, the verification and password-reset emails and a sign-in token; view records open read-only
+- a records table with filter, sort, paging, a column chooser and delete for the ticked records, and a create/edit/duplicate dialog that generates inputs per field type, including a record picker for relations, file uploads with thumbnails, geoPoint with a map (2026-12-26, B50) and, for editor fields, a rich text editor (B48); for accounts, the verification and password-reset emails and a sign-in token; view records open read-only
 - an API preview for each collection (2026-12-26, B46): how an app calls it, in JavaScript, Dart and curl, with the collection's own fields, rules and sample answers. Every JavaScript and curl example is run by a probe
 - a collections overview (2026-12-26, B47): a diagram with a line for each relation, and one rule at a time across all collections
 - request logs with filter, errors-only, an hourly chart, each entry's data, and Delete all entries
@@ -542,6 +542,8 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 | Delete a collection (B37): only once its name is typed; one in use shows the reason | pass |
 | Rich text (B48): a heading, bold text, a list in a list, a link, a picture from a collection and a table typed in the editor are stored as clean HTML; an address that would run code is refused | pass |
 | Rich text (B48): a text with unknown markup and scripts is the same to the last character after saving another field, and none of its scripts ran; pasted text loses its styles and scripts; the dialog fits a phone | pass |
+| Map (B50): a pasted link, a click, dragging the map and the pin, and the keyboard give the point that is stored; nothing is loaded before the map is open, and the credit stays in sight | pass |
+| On a phone with a larger font (B51): 15 pages and dialogs, none is too wide | pass |
 | Browser console errors | none |
 
 The test found and fixed two real bugs:
@@ -905,7 +907,7 @@ Until A3 the ARM rows only proved start-up (`--help`). Since A3 (2026-12-13) the
 | Automatic HTTPS (Let's Encrypt) | yes (`serve domain.com`) | no (behind nginx or Caddy); `serve --https` and domain arguments are refused with an error (2026-12-08) |
 | Superuser CLI | create, upsert, update, delete, OTP | create, upsert, update, delete, otp, ips, with PocketBase's messages and exit codes |
 | Self-update command (`update`) | yes | no: download the new version from the Releases page |
-| Admin UI | full (all of the above) | everything above (section 4; since 2026-12-26 with the API preview, B46, the relations diagram, B47, and the rich text editor, B48) but PocketBase's UI extensions and the map picker (longitude and latitude are typed) |
+| Admin UI | full (all of the above) | everything above (section 4; since 2026-12-26 with the API preview, B46, the relations diagram, B47, the rich text editor, B48, and a map for geoPoint fields, B50) but PocketBase's UI extensions and the map's search for addresses (D30: paste a link instead) |
 
 **Known differences of the JavaScript hooks:**
 

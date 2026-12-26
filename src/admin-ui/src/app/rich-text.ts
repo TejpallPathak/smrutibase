@@ -116,7 +116,7 @@ const icon = (path: string): string => `M${path}`;
     </div>
   `,
   styles: `
-    .editor { display: grid; border: 1px solid var(--line); border-radius: .4rem; background: var(--bg); }
+    .editor { display: grid; grid-template-columns: minmax(0, 1fr); border: 1px solid var(--line); border-radius: .4rem; background: var(--bg); }
     .editor:focus-within { border-color: var(--accent); }
     .editor.full { position: fixed; inset: 0; z-index: 5; border-radius: 0; border: 0; grid-template-rows: auto; align-content: start; }
     .editor.full .view { height: calc(100dvh - 7rem); resize: none; }
@@ -136,8 +136,8 @@ const icon = (path: string): string => `M${path}`;
     .panel { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem; border-bottom: 1px solid var(--line); font-size: .9rem; }
     .panel input[type=text] { flex: 1 1 14rem; min-width: 0; }
     .panel input[type=number] { width: 4.5rem; }
-    .inline, .file { display: inline-flex; align-items: center; gap: .35rem; }
-    .file input { max-width: 15rem; }
+    .inline, .file { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-width: 0; }
+    .file input { max-width: min(15rem, 100%); }
     .media { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: .4rem; max-height: 14rem; overflow: auto; list-style: none; margin: 0; padding: 0; }
     .media button { width: 100%; height: 100%; display: grid; justify-items: center; gap: .2rem; padding: .3rem; font-size: .75rem; }
     .media img { object-fit: cover; border-radius: .3rem; }

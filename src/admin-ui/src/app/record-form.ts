@@ -1,6 +1,7 @@
 import { Component, ElementRef, inject, input, OnInit, output, signal, viewChild, viewChildren } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CollectionField, CollectionModel, RecordModel } from 'pocketbase';
+import { MapPoint } from './map-point';
 import { errorText, Pb } from './pb';
 import { RecordPicker } from './record-picker';
 import { RichText } from './rich-text';
@@ -8,7 +9,7 @@ import { RichText } from './rich-text';
 /** Create/edit form generated from the collection's fields, shown in a native modal dialog. */
 @Component({
   selector: 'sb-record-form',
-  imports: [FormsModule, RecordPicker, RichText],
+  imports: [FormsModule, RecordPicker, RichText, MapPoint],
   template: `
     <dialog #dialog [class.wide]="hasText" aria-labelledby="record-form-title" (cancel)="cancelled.emit()" (close)="cancelled.emit()">
       <form class="form" (ngSubmit)="save()">
@@ -54,7 +55,13 @@ import { RichText } from './rich-text';
                 <span class="geo">
                   <input type="number" step="any" min="-180" max="180" [name]="f.name + '.lon'" [attr.name]="f.name + '.lon'" [(ngModel)]="values[f.name].lon" aria-label="Longitude" placeholder="lon" />
                   <input type="number" step="any" min="-90" max="90" [name]="f.name + '.lat'" [attr.name]="f.name + '.lat'" [(ngModel)]="values[f.name].lat" aria-label="Latitude" placeholder="lat" />
+                  @if (!readOnly()) { <button type="button" (click)="toggleMap(f)" [attr.aria-expanded]="maps().includes(f.name)" [attr.aria-label]="'Map for ' + f.name">Map</button> }
                 </span>
+                @if (maps().includes(f.name)) {
+                  @defer (on immediate) {
+                    <sb-map-point [name]="f.name" [lon]="values[f.name].lon" [lat]="values[f.name].lat" (moved)="values[f.name] = $event" />
+                  } @error { <p class="error" role="alert">This part of the page couldn't load. Reload the page.</p> }
+                }
               }
               @default {
                 <input [id]="'rf-' + f.name" [type]="f.type === 'email' ? 'email' : f.type === 'url' ? 'url' : 'text'" [placeholder]="f.type === 'date' ? 'UTC, e.g. 2026-01-31 12:00:00Z' : ''" [name]="f.name" [attr.name]="f.name" [(ngModel)]="values[f.name]" />
@@ -106,9 +113,9 @@ import { RichText } from './rich-text';
     dialog { width: min(40rem, 95vw); border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; background: var(--bg); color: var(--fg); }
     dialog.wide { width: min(63rem, 95vw); }
     dialog::backdrop { background: rgb(0 0 0 / .4); }
-    .form { display: grid; gap: .75rem; }
+    .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
     h2 { margin: 0; font-size: 1.1rem; }
-    label, .field { display: grid; gap: .25rem; }
+    label, .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; }
     .field input[type=checkbox] { justify-self: start; }
     .small-text { font-size: .8rem; }
     .account summary { cursor: pointer; }
@@ -118,12 +125,13 @@ import { RichText } from './rich-text';
     .inline { display: flex; gap: .4rem; align-items: center; }
     .inline input { width: 8rem; }
     .file img { object-fit: cover; border-radius: .3rem; }
-    .files { display: grid; gap: .35rem; }
-    .file { display: flex; gap: .5rem; align-items: center; }
+    .files { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+    .file { display: flex; gap: .5rem; align-items: center; min-width: 0; }
+    .file a { min-width: 0; overflow-wrap: anywhere; }
     .actions { display: flex; justify-content: flex-end; gap: .5rem; }
-    .plain { border: 0; padding: 0; margin: 0; display: grid; gap: .75rem; min-width: 0; }
+    .plain { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; min-width: 0; }
     .geo { display: flex; gap: .5rem; }
-    .geo input { flex: 1; min-width: 0; }
+    .geo input { flex: 1; min-width: 0; width: 0; }
   `,
 })
 export class RecordForm implements OnInit {
@@ -145,6 +153,8 @@ export class RecordForm implements OnInit {
   /** The relation field whose records are being picked. */
   readonly picking = signal<CollectionField | null>(null);
   readonly token = signal('');
+  /** The geoPoint fields whose map is open. Nothing is loaded from the map's server before. */
+  readonly maps = signal<string[]>([]);
   tokenSeconds: number | null = null;
   // A file token for the protected files' thumbnails; a click on a file asks for a new one, as they last 3 minutes.
   readonly fileToken = signal('');
@@ -176,6 +186,10 @@ export class RecordForm implements OnInit {
   /** The collection a relation field points to, once the list has it. */
   target(f: CollectionField): CollectionModel | undefined {
     return this.pb.collections().find((c) => c.id === f['collectionId']);
+  }
+
+  toggleMap(f: CollectionField): void {
+    this.maps.set(this.maps().includes(f.name) ? this.maps().filter((n) => n !== f.name) : [...this.maps(), f.name]);
   }
 
   ids(f: CollectionField): string[] {

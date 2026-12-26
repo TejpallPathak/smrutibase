@@ -10,7 +10,7 @@ What is built, what is open, and the technical decisions behind the code. Commen
 
 | # | Task | Notes |
 |---|---|---|
-| E1 | Admin UI: what PocketBase's still has and ours lacks | A map picker (a geoPoint is typed) and UI extensions. The API preview (B46), the relations diagram (B47) and the rich text editor (B48) are done |
+| E1 | Admin UI: what PocketBase's still has and ours lacks | UI extensions. The API preview (B46), the relations diagram (B47), the rich text editor (B48) and the map picker (B50) are done |
 | E2 | Automatic HTTPS (`serve domain.com`) and the `update` command | Today TLS ends at a reverse proxy. Built-in HTTPS on Linux would load OpenSSL, which the server avoids on purpose, so it needs a design first |
 | E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
 | T6 | Tests for what `tools/coverage.mjs` lists first | 87.6% of the lines were reached on 2026-12-25 (Windows x64), after 83.8% the day it was first measured. Done so far: B42 to B45, six new probes and 1,564 of the HTML parser's own test documents. Next: `os.Root` and `$os.cmd`'s rare members, the SMTP client's rare answers, legacy bash completion. Code for Linux and macOS counts as not reached on Windows |
@@ -41,6 +41,7 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | D27 | People who build on SmrutiBase, and their coding agents, get a skill of their own: `skills/smrutibase/` (2026-12-24) | It holds what is easy to get wrong: rules, handlers that run alone, flags, old PocketBase names. `tests/skill/skill.mjs` runs its examples and compares its commands and flags with the program, so a change of the program that the skill doesn't follow fails. It ships in every release archive |
 | D28 | SmrutiBase is called "not production ready yet" wherever somebody first meets it (2026-12-24) | The README, the package's page, the developer guide, the skill, each archive's `README.txt` and the release notes say it. Only the maintainer decides when that changes |
 | D29 | New and changed tests run up to ten times in the pull request's own CI (2026-12-26) | Three times, `main` failed after the pull request had passed with the same code, by chance: twice because of a test that needed luck, once because of an older bug (B45). Such luck belongs to a machine: the last of these tests passed 12 of 12 times with 4 CPUs of a developer's PC, and failed with 2 and with 1. So the rounds change the number of CPUs, and the pull request repeats them on GitHub's machine, before the merge (`tools/steady.mjs`) |
+| D30 | The map picker has no search for addresses, which PocketBase's has (2026-12-26) | OpenStreetMap's search service (Nominatim) allows one request a second for all installations of a program together, and wants it to be switchable without a software update. A program that anybody installs can't promise either. A link or coordinates from any map site can be pasted instead. The map's pictures are allowed: what a person looks at, with the credit in sight |
 
 ## Done: platforms (A)
 
@@ -102,6 +103,8 @@ Change one of these only with new measurements. More detail, with the evidence, 
 | B47 | Admin UI: the collections overview | A diagram of the collections with a line for each relation, and one rule at a time across all collections (2026-12-26). Tables stand left of the ones they point to, so arrows run to the right; PocketBase puts them into five columns by name. It scrolls with touch, wheel and keyboard, and each relation is also written in its field's row (`src/admin-ui/src/app/overview.ts`, `relations-layout.ts`) |
 | B48 | Admin UI: a rich text editor for editor fields | Styles, colours, alignment, lists, links, tables, pictures from the computer or a collection, right-to-left text, HTML and full screen (2026-12-26, `src/admin-ui/src/app/rich-text.ts`). It is the browser's own editing, 8 KB and no library: most editor libraries drop markup they don't know, and TinyMCE's licence no longer fits. A text nobody changed is saved as it was. A stored script can't run: the text is in a frame without scripts, and the admin UI now sends a Content-Security-Policy, as PocketBase's does (`Api/AdminUi.cs`) |
 | B49 | Admin UI: a saved or deleted collection took you back to its page | Whoever opens another page while the list of collections loads stays there (2026-12-26). `tools/steady.mjs` found it: one of nine rounds of the admin UI test failed on 1 CPU |
+| B50 | Admin UI: a map for geoPoint fields | A click, dragging, the arrow keys, or a pasted link from any map site set the point (2026-12-26, `src/admin-ui/src/app/map-point.ts`, 4 KB, no library). Its pictures come from OpenStreetMap's servers, only once somebody opens the map. No search for addresses, on purpose (D30) |
+| B51 | Admin UI: pages and dialogs that were too wide for a phone | The record dialog, the settings, the backups and the SQL console, some of them only with the wider letters of other systems. The test now looks at 15 pages and dialogs with a larger font (2026-12-26) |
 
 ### The steps of B9
 

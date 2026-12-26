@@ -60,6 +60,12 @@ export const finish = (p) => new Promise((done) => {
   p.on('close', (code) => done({ code, text }));
 });
 
+/** The lines of a log that say why this test failed. */
+function reasons(log, name) {
+  const lines = log.split('\n'), at = lines.findIndex((l) => l.startsWith(`FAIL ${name} (`));
+  return (at < 0 ? lines.filter((l) => /\| FAIL|differs|DIFF/.test(l)) : lines.slice(at + 1, at + 14).filter((l, i, all) => l.trim() && !all.slice(0, i + 1).some((x) => /^(ok|FAIL) /.test(x)))).slice(0, 10);
+}
+
 async function main() {
   const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   const list = (name) => arg(name)?.split(',').map((s) => s.trim()).filter(Boolean) ?? [];
@@ -100,13 +106,15 @@ async function main() {
       for (const name of named.length ? named : job.names) {
         const file = join(out, `${name}-round-${job.round}.log`);
         writeFileSync(file, log);
-        failures.set(name, [...(failures.get(name) ?? []), { round: job.round, file, why: log.split('\n').filter((l) => /^FAIL|\| FAIL|differs|DIFF|^ +- |PocketBase: |SmrutiBase: /.test(l)).slice(0, 6) }]);
+        failures.set(name, [...(failures.get(name) ?? []), { round: job.round, file, why: reasons(log, name) }]);
       }
     }
   }));
   const minutes = ((Date.now() - started) / 60000).toFixed(1);
   for (const [name, list] of [...failures].sort()) console.log(`FAIL ${name}: ${list.length} of ${tried} rounds (round ${list.map((f) => f.round).join(', ')})\n${list[0].why.map((l) => '     ' + l.slice(0, 300)).join('\n')}`);
-  console.log(failures.size ? `\nSteady: ${failures.size} depend on chance: ${[...failures.keys()].sort().join(', ')} (${minutes} minutes; artifacts/steady/)` : `\nSteady: every one passed in ${tried} rounds (${minutes} minutes)`);
+  const always = [...failures].filter(([, list]) => list.length >= tried).map(([name]) => name).sort(), sometimes = [...failures.keys()].filter((name) => !always.includes(name)).sort();
+  if (always.length) console.log(`\nThese failed in every round, so it isn't luck: ${always.join(', ')}`);
+  console.log(failures.size ? `\nSteady: ${failures.size} failed${sometimes.length ? `, only sometimes: ${sometimes.join(', ')}` : ''} (${minutes} minutes; artifacts/steady/)` : `\nSteady: every one passed in ${tried} rounds (${minutes} minutes)`);
   return failures.size ? 1 : 0;
 }
 

@@ -218,6 +218,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0 (some probes build a C# host)
+        with:
+          dotnet-version: '11.0.x'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
@@ -262,5 +265,5 @@ jobs:
           if [ "$CHANGES" != success ]; then echo "::error::the change has no test: see the job \"A test for every change\""; exit 1; fi
           if [ "$CODE" = false ]; then echo "Only documents changed: nothing to test."; exit 0; fi
           if [ "$OTHERS" != "success success success" ]; then echo "::error::a test job failed or didn't run"; exit 1; fi
-          if [ "$STEADY" != success ] && [ "$EVENT" != push ]; then echo "::error::a new or changed test passes only with luck: see the job \"New and changed tests, many times\""; exit 1; fi
+          if [ "$STEADY" != success ] && [ "$EVENT" != push ]; then echo "::error::a new or changed test failed in at least one round: see the job \"New and changed tests, many times\""; exit 1; fi
           echo "Every test passed."

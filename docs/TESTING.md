@@ -124,7 +124,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the embedded admin UI works, and how its load cost compares with PocketBase's.
 - **What it does:**
   1. **Load cost:** cold loads in new browser contexts, interleaved between the two servers, median of N runs. It measures time to the sign-in form, bytes transferred, and time from sign-in to the collections list.
-  2. **Walk-through:** 44 steps, each checked against the REST API:
+  2. **Walk-through:** 46 steps, each checked against the REST API:
      - sign in
      - open a collection
      - filter
@@ -166,6 +166,8 @@ To see that a new test catches the change, run it once against a build without i
      - logs (B37): an entry opens with its data, then every entry is deleted
      - delete a collection (B37): only once its name is typed; one that another collection points to shows the reason
      - rich text (B48): text typed with styles, a list, a link, a picture and a table is stored as clean HTML; a text nobody changed stays the same to the last character, its scripts don't run, and pasted text is cleaned
+     - the map (B50): a pasted link, a click, dragging and the keyboard give the point that is stored. The browser gets made-up pictures: a test never contacts OpenStreetMap
+     - on a phone (B51): 15 pages and dialogs at 390 px with a larger font, because letters are wider on other systems than on yours
      - the installer page (B22), in a signed-out browser: a bad token shows "The installer token is invalid or has expired.", then a static superuser token (from `impersonate`, standing in for the installer's) creates a new superuser and signs in
 
      It also checks that the browser console has no errors.

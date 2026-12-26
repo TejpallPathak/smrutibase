@@ -13,10 +13,10 @@ internal sealed class AdminUi
     /// <summary>
     /// As PocketBase's admin route: only the UI's own scripts run, so nothing stored in a record can, not even in the rich
     /// text editor's frame, which inherits this. Pictures from other servers aren't loaded: they would tell those servers
-    /// when a superuser looks. The UI's build may have no inline script (angular.json, inlineCritical).
+    /// when a superuser looks. The map of a geoPoint field is the exception, once somebody opens it. The UI's build may have no inline script (angular.json, inlineCritical).
     /// </summary>
     private const string ContentSecurityPolicy =
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
     private readonly Assembly _assembly = typeof(AdminUi).Assembly;
     private readonly FrozenDictionary<string, string> _files;
