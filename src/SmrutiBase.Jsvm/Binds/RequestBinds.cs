@@ -225,7 +225,7 @@ internal static class RequestBinds
     {
         var write = FilesystemBinds.Writer(c.Vm, c.Args, 0);
         var length = r.Request.ContentLength;
-        var chunked = length is null && r.Request.Headers.TransferEncoding.Count > 0;
+        var chunked = HttpBinds.UnknownLength(r.Request);
         var headers = GoHeaderOf(r.Headers ?? new HttpBinds.HeaderView(r.Request.Headers, request: true));
         var request = new GoHttpRequest { Method = r.Request.Method, Url = HttpBinds.UrlOf(r), Host = GoStr.FromText(r.Request.Host.Value ?? ""), Header = headers };
         write(GoHttpClient.WriteRequestHead(request, proxy, null, chunked ? -1 : length ?? 0));

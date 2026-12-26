@@ -34,21 +34,41 @@ export function hostProgram(project, name) {
 
 export const label = (kind) => (kind === 'pb' ? 'PocketBase' : '.NET (SmrutiBase)');
 
-/**
- * A port nobody listens on, for a server that is started right after. It is outside the ranges systems take ports for
- * outgoing connections from (32768 and up on Linux, 49152 and up on macOS and Windows): the many connections of the
- * tests that run beside this one could take such a port before the server does.
- */
-export async function freePort() {
+const listens = (port) => new Promise((done) => {
+  const srv = createServer();
+  srv.once('error', () => done(null)); // taken, or reserved by Windows
+  srv.listen(port, '127.0.0.1', () => done(srv));
+});
+
+const BLOCK = 40;
+let block = null, turn = Promise.resolve();
+
+async function nextPort() {
   for (;;) {
-    const port = randomInt(20_000, 32_000);
-    const free = await new Promise((done) => {
-      const srv = createServer();
-      srv.once('error', () => done(false)); // taken, or reserved by Windows
-      srv.listen(port, '127.0.0.1', () => srv.close(() => done(true)));
-    });
-    if (free) return port;
+    if (!block || block.next === block.first + BLOCK) {
+      const first = 20_000 + BLOCK * randomInt(300), claim = await listens(first);
+      if (!claim) continue; // another test program has this block
+      claim.unref();
+      block = { first, next: first + 1 };
+    }
+    const port = block.next++, srv = await listens(port);
+    if (!srv) continue;
+    await new Promise((r) => srv.close(r));
+    return port;
   }
+}
+
+/**
+ * A port nobody listens on, for a server that is started later. No other test gets the same one, in this program or in
+ * another that runs beside it: each program claims blocks of 40 ports by listening on a block's first port until it ends,
+ * and gives each port of its blocks once. The ports (20000 to 31999) are outside the ranges systems take ports for outgoing
+ * connections from (32768 and up on Linux, 49152 and up on macOS and Windows): the many connections of the tests that run
+ * beside this one could take such a port before the server does.
+ */
+export function freePort() {
+  const port = turn.then(nextPort);
+  turn = port.catch(() => {});
+  return port;
 }
 
 /** @returns {Promise<{kind,url,port,dataDir,email,password,proc,log:()=>string,stdout:()=>string,stderr:()=>string,stop:()=>Promise<void>}>} */

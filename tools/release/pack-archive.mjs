@@ -21,15 +21,15 @@ const x64Cpu = 'CPU: x64 with x86-64-v2 (Intel from 2008, AMD from 2011 onwards)
 const platforms = {
   'linux-x64': {
     name: 'Linux x64 (glibc)',
-    needs: ['Linux with glibc 2.28 or newer: Ubuntu 20.04+, Debian 11+, RHEL, AlmaLinux and Rocky 8+, Fedora,', 'Amazon Linux 2023, openSUSE 15.6. For Alpine, take the linux-musl-x64 archive.', x64Cpu, 'No OpenSSL and no other libraries needed: SQLite is inside the program.'],
+    needs: ['Linux with glibc 2.28 or newer: Ubuntu 20.04+, Debian 11+, RHEL, AlmaLinux and Rocky 8+, Fedora,', 'Amazon Linux 2023, openSUSE 15.6. For Alpine, take the linux-musl-x64 archive.', x64Cpu, 'No other libraries needed: SQLite is inside the program. Built-in HTTPS, and calls to other servers over TLS,', 'use the system\'s OpenSSL 3.'],
   },
   'linux-musl-x64': {
     name: 'Linux x64 (musl: Alpine)',
-    needs: ['Alpine Linux (musl), tested on Alpine 3.20 and the latest. For glibc distros, take the linux-x64 archive.', x64Cpu, 'No OpenSSL and no other libraries needed: SQLite is inside the program.'],
+    needs: ['Alpine Linux (musl), tested on Alpine 3.20 and the latest. For glibc distros, take the linux-x64 archive.', x64Cpu, 'No other libraries needed: SQLite is inside the program. Built-in HTTPS, and calls to other servers over TLS,', 'use the system\'s OpenSSL 3.'],
   },
   'linux-arm64': {
     name: 'Linux ARM64 (glibc)',
-    needs: ['Linux on ARM64 with glibc 2.28 or newer (Ubuntu 20.04+, Debian 11+, RHEL, AlmaLinux and Rocky 8+, Fedora).', 'CPU: armv8.0 or newer; a Raspberry Pi 3 or 4 with a 64-bit OS is enough.', 'No OpenSSL and no other libraries needed: SQLite is inside the program.'],
+    needs: ['Linux on ARM64 with glibc 2.28 or newer (Ubuntu 20.04+, Debian 11+, RHEL, AlmaLinux and Rocky 8+, Fedora).', 'CPU: armv8.0 or newer; a Raspberry Pi 3 or 4 with a 64-bit OS is enough.', 'No other libraries needed: SQLite is inside the program. Built-in HTTPS, and calls to other servers over TLS,', 'use the system\'s OpenSSL 3.'],
   },
   'osx-arm64': {
     name: 'macOS on Apple silicon',
@@ -98,7 +98,8 @@ const readme = [
   '',
   '  Then open http://127.0.0.1:8090/_/ for the admin UI. The data goes into sb_data beside the program',
   `  (--dir=<folder> to choose another). ${cmd} --help lists every command and flag.`,
-  '  There is no built-in HTTPS: put a reverse proxy such as nginx or Caddy in front of it.',
+  `  On a server of its own, "${cmd} serve example.com" serves it at https://example.com, with a free certificate`,
+  '  that renews itself. With several apps on one server, put a reverse proxy such as nginx or Caddy in front.',
   '',
   'Check the download',
   '  The release\'s checksums.txt lists the SHA-256 of every file:',

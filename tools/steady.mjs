@@ -24,6 +24,7 @@ export const SUITES = {
   admin: { args: ['tests/admin/admin.mjs', '--runs=1'], files: /^(tests\/admin\/|src\/admin-ui\/src\/)/ },
   compat: { args: ['tests/compat/compat.mjs'], files: /^tests\/compat\// },
   jshooks: { args: ['tests/jshooks/jshooks.mjs'], files: /^tests\/jshooks\// },
+  https: { args: ['tests/https/https.mjs'], files: /^(tests\/(https\/|lib\/(acme|x509)\.mjs)|tools\/pebble\/|src\/SmrutiBase\/Core\/Acme\/)/ },
 };
 
 /** What to try again for these changed files: probes by name, and suites. */

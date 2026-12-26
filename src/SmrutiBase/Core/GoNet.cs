@@ -76,7 +76,7 @@ internal static class GoNet
         return (host, hostport[(i + 1)..], null);
     }
 
-    private static string JoinHostPort(string host, string port) => host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
+    internal static string JoinHostPort(string host, string port) => host.Contains(':') ? $"[{host}]:{port}" : $"{host}:{port}";
 
     // Go's LookupPort for "tcp": a decimal number (signed, saturating), or a service name from the table Go falls back to.
     private static int LookupPort(string service)

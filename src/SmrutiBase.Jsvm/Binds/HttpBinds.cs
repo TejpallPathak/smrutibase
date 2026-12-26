@@ -69,11 +69,11 @@ internal static class HttpBinds
     internal static readonly JsClass<HttpRequestView> RequestClass = new JsClass<HttpRequestView>("Request")
         .Value("method", r => r.Request.Method)
         .Value("url", UrlOf)
-        .Value("proto", r => r.Request.Protocol)
+        .Value("proto", r => r.Request.Protocol == "HTTP/2" ? "HTTP/2.0" : r.Request.Protocol) // as Go writes it
         .Value("protoMajor", r => (long)(r.Request.Protocol.StartsWith("HTTP/2", StringComparison.Ordinal) ? 2 : r.Request.Protocol.StartsWith("HTTP/3", StringComparison.Ordinal) ? 3 : 1))
         .Value("protoMinor", r => (long)(r.Request.Protocol == "HTTP/1.1" ? 1 : 0))
         .Value("header", r => r.Headers ?? new HeaderView(r.Request.Headers, request: true))
-        .Value("contentLength", r => r.Request.ContentLength ?? (r.Request.Headers.TransferEncoding.Count > 0 ? -1L : 0L))
+        .Value("contentLength", r => r.Request.ContentLength ?? (UnknownLength(r.Request) ? -1L : 0L))
         .Value("host", r => r.Request.Host.Value ?? "")
         .Value("remoteAddr", r => RemoteAddr(r.Request.HttpContext))
         .Value("requestURI", r => RawTarget(r.Request))
@@ -261,6 +261,11 @@ internal static class HttpBinds
     // ---- helpers ------------------------------------------------------------------------------------------------------
 
     static string First(Microsoft.Extensions.Primitives.StringValues values) => values.Count > 0 ? values[0] ?? "" : "";
+
+    /// <summary>Whether the request has a body whose length nobody said: a chunked one, or one over HTTP/2 without the header.</summary>
+    internal static bool UnknownLength(HttpRequest request) => request.ContentLength is null
+        && (request.Headers.TransferEncoding.Count > 0
+            || (request.Protocol == "HTTP/2" && request.HttpContext.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true));
 
     static string RawTarget(HttpRequest request)
     {

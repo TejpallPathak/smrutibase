@@ -36,6 +36,7 @@ SmrutiBase copies PocketBase's API behaviour, error messages and validation rule
 | [golang.org/x/oauth2](https://github.com/golang/oauth2) | Auth-code URLs, the token exchange (header then form credentials), token parsing, expiry and refresh (`Core/OAuth2/OAuth2Client.cs`) | BSD-3-Clause | Copyright 2009 The Go Authors |
 | [golang-jwt](https://github.com/golang-jwt/jwt) | id_token parsing and claim checks (`Core/OAuth2/IdToken.cs`); `ParseECPrivateKeyFromPEM` and ES256 signing for Apple's client secret (`Core/OAuth2/PemKeys.cs`, `Api/SettingsApi.cs`); the parser, its validator and HS256 tokens with their error texts for `$security` (`Core/GoJwt.cs`) | MIT | Copyright (c) 2012 Dave Grijalva; Copyright (c) 2021 golang-jwt maintainers |
 | [mailyak](https://github.com/domodwyer/mailyak) | The MIME message: headers, multipart layout, quoted-printable bodies, attachments, `Message-ID` (`Core/Mail/MailClient.cs`) | MIT | Copyright (c) 2016 Dom Dwyer |
+| [golang.org/x/crypto](https://github.com/golang/crypto) | `acme` and `acme/autocert`: the client of a certificate authority, the certificates' cache, checks and renewal behind automatic HTTPS (`Core/Acme/`), with test keys and tables of theirs (`tests/unit/Acme/`) | BSD-3-Clause | Copyright 2009 The Go Authors |
 | [golang.org/x/net](https://github.com/golang/net) | `html`: the HTML5 tokenizer, tree builder and entity table used for the plain-text part of emails (`Core/Mail/HtmlTokenizer.cs`, `HtmlParser.cs`, `HtmlEntities.cs`) and its test documents (`tests/unit/vectors/html.json`); `http/httpproxy` and `http/httpguts`: the proxy from the environment and the header checks (`Core/GoHttp/GoProxy.cs`, `GoHeader.cs`) | BSD-3-Clause | Copyright 2009 The Go Authors |
 | [cast](https://github.com/spf13/cast) | The value conversions the providers use (`Core/OAuth2/`) and the record getters use (`Core/GoCast.cs`, `Core/GoDate.cs`) | MIT | Copyright (c) 2014 Steve Francia |
 | [dbx](https://github.com/pocketbase/dbx) (PocketBase's fork) | `NewQuery` placeholders, table and column quoting, `Bind` (`Core/DbQuery.cs`); the expressions, the query builders, `SelectQuery`, struct scanning and `ModelQuery` behind `$app.db()` and `$dbx` (`Core/Dbx/`) | MIT | Copyright (c) 2016, Qiang Xue; Copyright (c) 2022-present Gani Georgiev |
@@ -312,7 +313,7 @@ Applies to SQLitePCLRaw, RxJS, the Go Cloud Development Kit and Cobra. The ports
 
 ### BSD-3-Clause
 
-Applies to Go, golang.org/x/oauth2, golang.org/x/net and golang.org/x/image, which use this exact text, and to modernc.org/sqlite, fexpr and pflag with their own copyright lines (see the table above). In pflag's text the name in the last condition is Google Inc.; in modernc.org/sqlite's and fexpr's it is "the copyright holder".
+Applies to Go, golang.org/x/oauth2, golang.org/x/crypto, golang.org/x/net and golang.org/x/image, which use this exact text, and to modernc.org/sqlite, fexpr and pflag with their own copyright lines (see the table above). In pflag's text the name in the last condition is Google Inc.; in modernc.org/sqlite's and fexpr's it is "the copyright holder".
 
 ```text
 Copyright 2009 The Go Authors.

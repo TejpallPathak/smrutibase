@@ -449,7 +449,8 @@ Native AOT compiles your server ahead of time, so it starts at once and uses lit
   ```
 
 - **Libraries** must support trimming and Native AOT: look for "AOT compatible" in their docs, then check the publish output.
-- **HTTPS calls on Linux.** SmrutiBase itself needs no OpenSSL. If your code calls HTTPS servers with `HttpClient`, .NET loads the system's OpenSSL (`libssl`) on Linux at that moment, so the server needs it installed.
+- **HTTPS of your own server.** `yourserver serve example.com` works as in the `smrutibase` program: a certificate from Let's Encrypt, on ports 80 and 443. On Linux it needs the system's OpenSSL 3; without a domain nothing of it is loaded.
+- **HTTPS calls on Linux.** SmrutiBase itself needs no OpenSSL otherwise. If your code calls HTTPS servers with `HttpClient`, .NET loads the system's OpenSSL (`libssl`) on Linux at that moment, so the server needs it installed.
 
 ## 10. Build for each OS
 

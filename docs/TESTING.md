@@ -29,7 +29,7 @@ All tests compare SmrutiBase with **real PocketBase**, the official release pinn
 node tools/check.mjs --pr             # before every push: the build, then everything a pull request's CI runs, in parallel (about 7 minutes)
 node tools/check.mjs                  # the same tests one after another, stopping at the first failure
 node tools/check.mjs --no-build       # tests only, using the existing build
-node tools/check.mjs --only=compat    # one step: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations, skill, probes, sample, admin, frontends
+node tools/check.mjs --only=compat    # one step: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations, https, skill, probes, sample, admin, frontends
 ```
 
 `--pr` runs everything, even after a failure, keeps each step's output in `artifacts/check/`, and ends with "Ready for a pull request" or with the names of what failed.
@@ -59,6 +59,7 @@ This holds for the maintainer, for agents, and for every contributor.
 | The C# API for programs: hooks, routes, records | `tests/hooks/` (the same step as a `pb_hooks` file and in the C# host) |
 | The JavaScript API | `tests/jshooks/`, and the probe of that part (`*-js-probe.mjs`) |
 | The engine's binding layer | `tests/jsvm/` |
+| Automatic HTTPS: certificates, TLS, the redirects | `tests/https/https.mjs`, and `tests/unit/Acme/` for what takes days |
 | Migrations or the command line | `tests/migrations/`, `cli-flags-probe.mjs` |
 | Something that keeps memory, files or connections | `memory-probe.mjs` or `vm-memory-probe.mjs` |
 | Writes that meet at the same time | `concurrent-updates-probe.mjs`, `concurrent-sign-ins-probe.mjs`, `write-group-probe.mjs` |
@@ -187,11 +188,12 @@ To see that a new test catches the change, run it once against a build without i
   - **JSON** (`Json/`): values nested 10,000 levels deep, as Go allows, read and written on a thread with a very small stack; how Go sorts, merges and formats values; what parsing one text may cost.
   - **Rate limits** (`Api/`): the window of each client, the clean-up, addresses and subnets.
   - **Files, name lookups and time zones** (`Files/`): Go's `os.Rename`, `RemoveAll`, `Truncate` and `OpenRoot` with the error texts of each system, what Go's resolver reads from `/etc/resolv.conf`, and what `TZ` makes of the local zone.
+  - **Certificates** (`Acme/`): the signed requests with the keys and expected texts of Go's own tests; pauses, renewals and stored files on a clock that the test moves by hand, so 60 days take no time; a visitor's first TLS message, also broken in 20,000 ways; which names can have a certificate.
   - **The database layer** (`Database/`): writes that share a transaction, also with a full disk; the read connections and their limit; the request log's queue.
   - **The repository** (`Repository/`): one version number everywhere; the scripts that documents and skills name exist, their links work, and the test skill expects the same results as `CLAUDE.md`.
 - **Run:** `dotnet test --project tests/unit -c Release` (one class: add `--filter-class "*PickerTests"`)
 - **Pass:** `failed: 0`.
-- **Last result:** 264 tests on Windows x64 (2026-12-25), one of them for Linux and macOS only.
+- **Last result:** 348 tests on Windows x64 (2026-12-26), two of them for Linux and macOS only.
 - On macOS the curve constants are checked against their published values only: Apple's crypto can't export a named curve ("Only named curves are supported on this platform").
 
 ### 4b. Custom routes and request hooks: `tests/hooks/`
@@ -211,6 +213,23 @@ To see that a new test catches the change, run it once against a build without i
 - **Pass:** `Identical: 42/42` for the C# migrations, `42/42` for the `.js` files on the `smrutibase` server and `21/21` for `--automigrate`.
 - **Last result:** 42/42, 42/42 and 21/21 on Windows x64 (2026-12-24). By design SmrutiBase has no rows for PocketBase's 8 built-in `.go` migrations, so the suite compares only the app's rows, and `create` writes a `.cs` template where PocketBase writes a `.js` one (the extension is masked; only the file name and its line endings are compared).
 - **To add a case:** write a `.js` file in `pb_migrations` and a `.cs` file in `host/migrations` with the same base name, add it to `CASES` in `migrations.mjs`, then use it in a step.
+
+### 4h. Automatic HTTPS: `tests/https/`
+
+- **Proves:** `serve example.com` gets its certificate from a certificate authority, serves the app with it over HTTP/1.1 and HTTP/2, renews it, and says what is wrong when it can't; and visitors, the authority and the disk see the same as with PocketBase.
+- **What it does:** `https.mjs` starts Pebble, Let's Encrypt's own test server (`tools/get-pebble.mjs` downloads the version in `tools/pebble/VERSION` and checks its SHA-256; it is never shipped), with a name server that sends every name to this computer and a proxy that keeps a log of the requests (`tests/lib/acme.mjs`). Six parts run at the same time, each with its own authority:
+  - `start`: the certificate without a visitor, the chain, TLS versions, the redirects, unknown names, `www.`, the stored files and who can read them, the next start without a word to the authority, damaged files.
+  - `visitors`: the same answers over HTTP/1.1 and HTTP/2, realtime, an upload and a download, a visitor that only knows RSA, 60 first visitors at once.
+  - `http`: the check over TLS fails, and the one over HTTP takes over.
+  - `failures`: a domain that leads nowhere, a broken connection, a refused nonce, an authority that asks for two hours of patience, a taken port, names that can't have a certificate.
+  - `renewal`: a certificate that lasts 30 seconds.
+  - `pocketbase`: both servers with the same authority and the same visitors, 60 lines compared; then each starts with the other's certificate folder. PocketBase takes Pebble for Let's Encrypt, because its Go reads `HTTPS_PROXY` and `SSL_CERT_FILE` on every system.
+- On Linux the server speaks https with the test authority (`SSL_CERT_FILE`). Windows and macOS have no such variable for .NET, so there the proxy speaks http, checks the server's signatures, and signs again for Pebble, which wants https addresses.
+- `containers.mjs` runs the server in Linux images with and without OpenSSL 3 (the matrix's distro jobs): with it https must work, without it the error must be clear and a plain `serve` must run.
+- **Run:** `node tests/https/https.mjs` (`--only=start,renewal` for some parts)
+- **Pass:** `HTTPS: all 57 checks passed` (58 on Linux and macOS, where the files' modes are checked too).
+- **Last result:** 57/57 on Windows x64 (2026-12-26). It hasn't run on Linux and macOS yet.
+- **Not covered:** the real Let's Encrypt. [`skills/smrutibase/references/deploy.md`](../skills/smrutibase/references/deploy.md) says how to try its practice server on a public server.
 
 ### 4d. A developer's own server: `tests/sample/sample.mjs`
 
@@ -375,7 +394,7 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 8. Operating systems and CPUs: `.github/workflows/matrix.yml`
 
-- **Proves:** each OS/CPU target builds with zero AOT warnings, passes the unit tests, the probes and compat, builds QuickJS-ng with its own compiler and passes the binding checks (test 4e), builds and passes the sample from the NuGet package (test 4d; on osx-x64 this checks the package's linker flag), and passes the frontends and admin UI where a browser exists. It also runs a short benchmark. `distros` also builds the sample in AlmaLinux 8 with the package's static SQLite and runs it on Ubuntu 20.04, Debian 11 and AlmaLinux 8, and builds the binding checks in AlmaLinux 8 (clang, glibc 2.28) and Alpine (musl) and runs them on Ubuntu 20.04 and 24.04, Debian 11, AlmaLinux 8, Fedora and Alpine 3.20 and latest.
+- **Proves:** each OS/CPU target builds with zero AOT warnings, passes the unit tests, the probes, compat and the HTTPS suite, builds QuickJS-ng with its own compiler and passes the binding checks (test 4e), builds and passes the sample from the NuGet package (test 4d; on osx-x64 this checks the package's linker flag), and passes the frontends and admin UI where a browser exists. It also runs a short benchmark. `distros` also builds the sample in AlmaLinux 8 with the package's static SQLite and runs it on Ubuntu 20.04, Debian 11 and AlmaLinux 8, and builds the binding checks in AlmaLinux 8 (clang, glibc 2.28) and Alpine (musl) and runs them on Ubuntu 20.04 and 24.04, Debian 11, AlmaLinux 8, Fedora and Alpine 3.20 and latest.
 - **Targets:** `linux-x64`, `linux-arm64`, `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`, plus `distros` (test 7, plus old x64 CPUs under QEMU).
 - **Run:** GitHub Actions > "Cross-platform matrix" > Run workflow, with `targets` set to `all` or a comma list.
 - **Last result:** every target, [run of 2026-12-24](https://github.com/TejpallPathak/smrutibase/actions/runs/51486879868): compat 487/487, the JS hooks suite with its 1 known difference, the sample 12/12, the frontends and the admin UI (39/39) where a browser exists, SmrutiBase 15/15 on the emulated Cortex-A53, and every distro row of the release builds. Both Windows targets passed the JS hooks suite in a [second run](https://github.com/TejpallPathak/smrutibase/actions/runs/51489127547), after a fix to that suite (RESULTS §7.1). The code of version 0.1.1 passed on every target too ([run](https://github.com/TejpallPathak/smrutibase/actions/runs/51532946055)), except that the binding checks' program didn't link on osx-x64 (fixed since; the server and the sample passed there). Neither run had the unit tests and the probes yet.
@@ -402,12 +421,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 79 probes, about 22,900 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 80 probes, about 22,900 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 79 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 79 on Windows x64 (2026-12-26). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 80 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 80 on Windows x64 (2026-12-26). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 

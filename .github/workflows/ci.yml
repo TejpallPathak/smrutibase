@@ -145,11 +145,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: API, routes and migrations
+          - name: API, routes, migrations and HTTPS
             run: |
               node tests/compat/compat.mjs || failed=1
               node tests/hooks/hooks.mjs || failed=1
               node tests/migrations/migrations.mjs || failed=1
+              node tests/https/https.mjs || failed=1
           - name: JavaScript hooks, the user skill and the tools
             run: |
               node tests/jshooks/jshooks.mjs || failed=1

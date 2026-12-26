@@ -169,6 +169,11 @@ jobs:
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: node tests/compat/compat.mjs --json=artifacts/compat.json | tee artifacts/compat.txt
 
+      # Certificates, TLS and HTTP/2 come from each system's own library: OpenSSL, Schannel or macOS' TLS.
+      - name: Automatic HTTPS (Let's Encrypt's test authority; compared with PocketBase)
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: node tests/https/https.mjs | tee artifacts/https.txt
+
       # The same pb_hooks files on both servers; on Linux and macOS its watcher case restarts the process (execve).
       - name: JavaScript hooks (same pb_hooks files on PocketBase and .NET)
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
@@ -408,6 +413,16 @@ jobs:
           done
           cat distros.md
 
+      # Images with and without OpenSSL 3, which .NET's TLS needs on Linux.
+      - name: Automatic HTTPS in the images
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          failed=0
+          node tools/get-pebble.mjs
+          node tests/https/containers.mjs --table=distros.md --build=out/alma8 --images=ubuntu:20.04,ubuntu:24.04,debian:12-slim,debian:13-slim,almalinux:8-minimal,almalinux:9-minimal,fedora:latest,opensuse/leap:15.6 || failed=1
+          node tests/https/containers.mjs --table=distros.md --build=out/musl --images=alpine:3.20,alpine:latest || failed=1
+          exit $failed
+
       # The JavaScript engine binding checks on old and new distros: the AlmaLinux 8 build on the glibc images, the
       # Alpine build on Alpine (musl's main thread reports its stack differently, which the checks cover).
       - name: JavaScript engine binding checks on each distro
@@ -614,6 +629,13 @@ jobs:
             run_one "$image" sample
           done
           cat distros.md
+
+      # Images with and without OpenSSL 3, which .NET's TLS needs on Linux.
+      - name: Automatic HTTPS in the images
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          node tools/get-pebble.mjs
+          node tests/https/containers.mjs --table=distros.md --build=out/alma8 --images=ubuntu:20.04,ubuntu:24.04,debian:13-slim,almalinux:9-minimal,fedora:latest
 
       - name: JavaScript engine binding checks on each arm64 distro
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}

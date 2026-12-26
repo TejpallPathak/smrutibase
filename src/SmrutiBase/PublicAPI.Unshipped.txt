@@ -1,1 +1,3 @@
 #nullable enable
+const SmrutiBase.Apis.DefaultWWWRedirectMiddlewareId = "pbWWWRedirect" -> string!
+const SmrutiBase.Apis.DefaultWWWRedirectMiddlewarePriority = -99999 -> int

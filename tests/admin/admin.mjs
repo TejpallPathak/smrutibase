@@ -1287,8 +1287,10 @@ try {
       await paste.fill('https://www.google.com/maps/@12.9716,77.5946,13z');
       await becomes('the link', ([x, y]) => x === 77.5946 && y === 12.9716);
       await paste.fill('no place');
-      await dialog.locator('[role=alert]', { hasText: 'There are no coordinates in this text.' }).waitFor({ timeout: 5000 });
+      const unread = dialog.locator('[role=alert]', { hasText: 'There are no coordinates in this text.' });
+      await unread.waitFor({ timeout: 5000 });
       await paste.fill('');
+      await unread.waitFor({ state: 'detached', timeout: 5000 }); // the map moves up when it goes
       // the pin is in the middle now; a click 100 pixels to the right of it, at zoom 13
       const box = await map.boundingBox(), middle = [box.x + box.width / 2, box.y + box.height / 2], perPixel = 360 / (256 * 2 ** 13);
       await page.mouse.click(middle[0] + 100, middle[1]);
