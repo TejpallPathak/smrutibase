@@ -407,7 +407,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the files a release ships work.
   - Each of the 6 release builds publishes with zero IL/AOT warnings.
   - Each prints the release's version (`--version`).
-  - Each passes the 15-step smoke test and a JavaScript hooks route (`tools/release/smoke-binary.mjs`; `tests/smoke/hooks/smoke.pb.js`: the engine and its recursion, the database, files, a child process, HTTP, crypto and a template). The glibc builds run inside `almalinux:8-minimal` (glibc 2.28), the musl build inside `alpine:latest`, the Windows and macOS builds on their runners.
+  - Each passes the 15-step smoke test and a JavaScript hooks route (`tools/release/smoke-binary.mjs`; `tests/smoke/hooks/smoke.pb.js`: the engine and its recursion, the database, files, a folder opened with `$os.openRoot`, child processes, HTTP, crypto and a template). The glibc builds run inside `almalinux:8-minimal` (glibc 2.28), the musl build inside `alpine:latest`, the Windows and macOS builds on their runners.
   - The NuGet package holds the 5 static SQLite libraries, and the sample published from it in AlmaLinux 8 passes its 12 checks (`tests/sample/sample.mjs --no-build`).
   - Linux and Windows archives must be one file (`tools/release/pack-archive.mjs` refuses a shared library beside the program).
 - **Run:** a dry run at Actions > Release > Run workflow (no release is made), or a tag `vX.Y.Z` on `main` (`docs/RELEASING.md`). About 15 minutes either way.

@@ -27,7 +27,43 @@ routerAdd("GET", "/smoke-js", (e) => {
     try { $os.stat(top) } catch (_) { gone = true }
     return text === "smoke नमस्ते" && names === "c.txt" && gone
   })
+  // a folder nothing leads out of: on Linux and macOS these are system calls that the C library may not know yet
+  check("root", () => {
+    const top = $filepath.join($app.dataDir(), "smoke-root"), windows = $filepath.toSlash("\\") === "/"
+    $os.mkdirAll(top, 0o755)
+    const root = $os.openRoot(top)
+    try {
+      root.mkdirAll("a/b", 0o755)
+      root.writeFile("a/one.txt", "smoke", 0o644)
+      root.rename("a/one.txt", "a/two.txt")
+      root.link("a/two.txt", "a/b/three.txt")
+      root.chmod("a/two.txt", 0o600)
+      const info = root.lstat("a/b/three.txt")
+      if (!windows) {
+        root.symlink("two.txt", "a/link")
+        root.symlink("../..", "a/out")
+        if (root.readlink("a/link") !== "two.txt" || toString(root.readFile("a/link")) !== "smoke" || String(info.mode()) !== "-rw-------") return false
+      }
+      for (const name of windows ? ["../data.db"] : ["../data.db", "a/out/data.db"]) {
+        let refused = ""
+        try { root.stat(name) } catch (err) { refused = String(err) }
+        if (!refused.endsWith("path escapes from parent")) return false
+      }
+      root.remove("a/two.txt")
+      const kept = toString(root.readFile("a/b/three.txt"))
+      root.removeAll("a")
+      return kept === "smoke" && info.size() === 5 && $os.readDir(top).length === 0
+    } finally {
+      root.close()
+      $os.removeAll(top)
+    }
+  })
   check("process", () => toString($os.cmd($os.args[0], "--version").output()).includes(" version "))
+  check("process in a folder", () => {
+    const program = $os.args[0], cmd = $os.cmd($filepath.isAbs(program) ? program : $filepath.join($os.getwd(), program), "--version")
+    cmd.dir = $app.dataDir()
+    return toString(cmd.output()).includes(" version ")
+  })
   check("http", () => $http.send({ url: "http://" + e.request.host + "/api/health" }).json.code === 200)
   check("crypto", () => {
     const key = "k".repeat(32)
