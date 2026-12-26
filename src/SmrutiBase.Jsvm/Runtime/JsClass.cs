@@ -413,6 +413,18 @@ internal static class JsConvert
     }
 
     /// <summary>
+    /// A Go uint16, int32 or uint32: JavaScript's ToUint32, which counts past 64 bits on every CPU. An int8, int16 or uint8
+    /// is the end of <see cref="Int"/> instead, and that depends on the CPU for a number past 64 bits.
+    /// </summary>
+    public static uint UInt32(JsVm vm, JSValue v)
+    {
+        if (v.IsNullish) return 0;
+        if (v.Kind == JSValue.TagInt) return unchecked((uint)v.AsInt32);
+        var d = vm.ToNumber(v);
+        return double.IsFinite(d) ? unchecked((uint)(long)(Math.Truncate(d) % 4294967296d)) : 0;
+    }
+
+    /// <summary>
     /// goja's <c>Export</c>: undefined and null as null, numbers (long for whole int32 values, else double), strings,
     /// booleans, Date as a local DateTime (Go's time.Time in the local zone), arrays as lists, host objects as the
     /// object they carry, functions as null, and plain objects as dictionaries in their order.

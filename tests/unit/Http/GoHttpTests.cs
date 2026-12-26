@@ -1,6 +1,9 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using SmrutiBase.GoHttp;
 
@@ -55,40 +58,78 @@ public class GoHttpTests
         Assert.Equal(8090, target.Port);
     }
 
-    // A server that refuses a request early may answer and reset the connection. Windows then forgets what nobody was
-    // waiting for, so the client has to listen before it sends.
+    // A server that refuses a request early may answer and break the connection. Windows then forgets what nobody was
+    // waiting for, so the client listens before it sends, as Go does. (With a real connection this would be chance: the
+    // server's system may throw its own answer away.)
     [Fact]
-    public async Task An_answer_counts_although_the_server_breaks_the_connection_after_it()
+    public async Task The_client_listens_before_it_sends()
     {
         var ct = TestContext.Current.CancellationToken;
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var server = new Thread(() =>
+        var stream = new Watched("HTTP/1.1 413 Too Large\r\nConnection: close\r\nContent-Length: 2\r\n\r\nno"u8.ToArray());
+        Assert.True(NetIp.TryParse("127.0.0.1", out var ip));
+        var here = new GoTcpAddr(ip, 1);
+        var connection = new GoConn(new Socket(SocketType.Stream, ProtocolType.Tcp), stream, here, here);
+        var response = await connection.RoundTripAsync(GoHttpClient.NewRequest("POST", "http://example.test/", "body"u8.ToArray()), ct);
+        Assert.True(stream.ListenedFirst);
+        Assert.Equal(413, response.StatusCode);
+        Assert.Equal("no", Encoding.UTF8.GetString(await response.Body.ReadAllAsync(ct)));
+    }
+
+    // A connection whose answer comes with the first write, and which remembers whether somebody was reading then
+    private sealed class Watched(byte[] answer) : Stream
+    {
+        private readonly TaskCompletionSource _asked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _reading, _answered;
+
+        public bool ListenedFirst { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            var buffer = new byte[4096];
-            try
-            {
-                while (true)
-                {
-                    using var socket = listener.AcceptSocket();
-                    socket.LingerState = new LingerOption(true, 0); // Dispose resets the connection
-                    socket.Receive(buffer);
-                    socket.Send("HTTP/1.1 413 Too Large\r\nConnection: close\r\nContent-Length: 2\r\n\r\nno"u8);
-                }
-            }
-            catch (SocketException)
-            {
-                // the listener is closed: the test is over
-            }
-        }) { IsBackground = true };
-        server.Start();
-        for (var i = 0; i < 1000; i++)
-        {
-            var response = await GoHttpClient.DoAsync(GoHttpClient.NewRequest("GET", "http://" + listener.LocalEndpoint, []), ct);
-            Assert.Equal(413, response.StatusCode);
-            Assert.Equal("no", Encoding.UTF8.GetString(await response.Body.ReadAllAsync(ct)));
+            _reading = true;
+            await _asked.Task.WaitAsync(cancellationToken);
+            if (_answered) return 0;
+            _answered = true;
+            answer.CopyTo(buffer);
+            return answer.Length;
         }
-        listener.Stop();
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            ListenedFirst = _reading;
+            _asked.TrySetResult();
+            return ValueTask.CompletedTask;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanWrite => true;
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    // PocketBase's own words on each system, for a certificate nobody vouches for that is also for another name
+    [Theory]
+    [InlineData("example.test", "x509: certificate is valid for example.test, not other.test")]
+    [InlineData(null, "x509: certificate is not valid for any names, but wanted to match other.test")]
+    public void A_wrong_certificate_is_judged_in_the_order_of_the_system(string? name, string wrongName)
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=test", key, HashAlgorithmName.SHA256);
+        var names = new SubjectAlternativeNameBuilder();
+        if (name is null) names.AddIpAddress(IPAddress.Loopback);
+        else names.AddDnsName(name);
+        request.CertificateExtensions.Add(names.Build());
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.Now.AddDays(-1), DateTimeOffset.Now.AddDays(1));
+        const SslPolicyErrors both = SslPolicyErrors.RemoteCertificateChainErrors | SslPolicyErrors.RemoteCertificateNameMismatch;
+        const string untrusted = "x509: certificate signed by unknown authority";
+        Assert.Equal(OperatingSystem.IsLinux() ? wrongName : untrusted, GoTls.CertificateError(certificate, null, both, "other.test"));
+        Assert.Equal(wrongName, GoTls.CertificateError(certificate, null, SslPolicyErrors.RemoteCertificateNameMismatch, "other.test"));
+        Assert.Equal(untrusted, GoTls.CertificateError(certificate, null, SslPolicyErrors.RemoteCertificateChainErrors, "example.test"));
     }
 
     [Theory]

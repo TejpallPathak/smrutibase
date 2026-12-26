@@ -14,7 +14,7 @@ internal static class GoTls
 
     /// <summary>
     /// Go's words for a certificate .NET refused, in the order each system's Go looks: Windows judges the chain before the
-    /// name, Linux the dates, then the name, then the chain. Called while the handshake runs, because the certificate is
+    /// name, macOS the dates, the chain, then the name, Linux the dates, the name, then the chain. Called while the handshake runs, because the certificate is
     /// gone afterwards.
     /// </summary>
     public static string CertificateError(X509Certificate? certificate, X509Chain? chain, SslPolicyErrors errors, string host)
@@ -41,7 +41,7 @@ internal static class GoTls
         if (OperatingSystem.IsMacOS())
         {
             if (now > c.NotAfter) return Expired("\u201c" + c.GetNameInfo(X509NameType.SimpleName, false) + "\u201d certificate is expired");
-            return wrongName ? HostnameError(c, host) : UnknownAuthority;
+            return wrongName && !errors.HasFlag(SslPolicyErrors.RemoteCertificateChainErrors) ? HostnameError(c, host) : UnknownAuthority;
         }
         if (now < c.NotBefore) return Expired("current time " + Rfc3339(now) + " is before " + Rfc3339(c.NotBefore.ToUniversalTime()));
         if (now > c.NotAfter) return Expired("current time " + Rfc3339(now) + " is after " + Rfc3339(c.NotAfter.ToUniversalTime()));

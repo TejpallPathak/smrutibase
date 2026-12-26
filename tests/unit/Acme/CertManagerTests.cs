@@ -44,6 +44,13 @@ public sealed class CertManagerTests : IDisposable
         public string Next() => Lines.TryTake(out var line, 20_000) ? line : throw new TimeoutException("nothing was reported");
     }
 
+    // Moves the clock just past a moment. What happens then goes on in other threads: wait for its report, and only then
+    // move the clock again, or a slow machine is a step behind.
+    private async Task PassAsync(DateTimeOffset moment)
+    {
+        while (_time.GetUtcNow() <= moment) await _time.NextAsync();
+    }
+
     private static HostCertificate Make(string domain, DateTimeOffset from, TimeSpan life, bool rsa = false)
     {
         using var key = AcmeKey.Generate(rsa);
@@ -129,11 +136,12 @@ public sealed class CertManagerTests : IDisposable
         var made = 0;
         _issue = (domain, _) => ++made <= 2 ? throw new AcmeException("busy") : Task.FromResult(Make(domain, _time.GetUtcNow(), TimeSpan.FromDays(60)));
 
-        while (_asked.Count < 2) await _time.NextAsync();
-        Assert.InRange(_asked.Last().At - Start, TimeSpan.FromDays(60), TimeSpan.FromDays(60) + TimeSpan.FromHours(1));
+        await PassAsync(Start.AddDays(60));
         for (var i = 0; i < 2; i++)
         {
             Assert.Matches($"^failed {Domain}: busy; one in use; again in (3\\d|4\\d|5\\d|60) min$", _report.Next());
+            Assert.Equal(2 + i, _asked.Count);
+            if (i == 0) Assert.InRange(_asked.Last().At - Start, TimeSpan.FromDays(60), TimeSpan.FromDays(60) + TimeSpan.FromHours(1));
             Assert.Same(first, await _manager.GetAsync(Domain, false, default));
             await _time.NextAsync();
         }
@@ -146,7 +154,9 @@ public sealed class CertManagerTests : IDisposable
 
         // and once more, 40 days later: the new one lasts 60
         var renewed = _asked.Last().At;
-        while (_asked.Count < 5) await _time.NextAsync();
+        await PassAsync(renewed.AddDays(40));
+        Assert.StartsWith($"renewed {Domain} until ", _report.Next());
+        Assert.Equal(5, _asked.Count);
         Assert.InRange(_asked.Last().At - renewed, TimeSpan.FromDays(40), TimeSpan.FromDays(40) + TimeSpan.FromHours(1));
     }
 

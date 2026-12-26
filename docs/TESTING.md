@@ -185,7 +185,7 @@ To see that a new test catches the change, run it once against a build without i
   - **Hooks and cron** (`Hooks/`): the cases of PocketBase's `tools/hook` and `tools/cron` tests, translated to C#. The start and stop test runs in real time.
   - **Crypto without OpenSSL** (`Crypto/`): SHA-256/384/512, HMAC and MD5 against the FIPS 180-4, RFC 4231 and RFC 1321 vectors and, on 5,000 random inputs, the platform; AES-GCM against the test cases of its specification and the platform; RSA, Ed25519 (RFC 8032) and ES256 signatures and PEM keys against the platform's; bcrypt salts; random strings (chi-square); Go's base64. SmrutiBase uses its own code here so that Linux needs no OpenSSL (RESULTS §7.2).
   - **File types** (`MimeTypes/`): the 278 cases of the Go library's own test table.
-  - **HTTP** (`Http/`): Go's own tables for media types (`vectors/mediatype.json`), compressed bodies with a mistake in them, a server that refuses TLS, and one that resets the connection right after its answer (1,000 times).
+  - **HTTP** (`Http/`): Go's own tables for media types (`vectors/mediatype.json`), compressed bodies with a mistake in them, a server that refuses TLS, a wrong certificate as each system judges it, and that the client listens before it sends.
   - **JSON** (`Json/`): values nested 10,000 levels deep, as Go allows, read and written on a thread with a very small stack; how Go sorts, merges and formats values; what parsing one text may cost.
   - **Rate limits** (`Api/`): the window of each client, the clean-up, addresses and subnets.
   - **Files, name lookups and time zones** (`Files/`): Go's `os.Rename`, `RemoveAll`, `Truncate` and `OpenRoot` with the error texts of each system, what Go's resolver reads from `/etc/resolv.conf`, and what `TZ` makes of the local zone.
@@ -422,7 +422,7 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 89 probes, about 48,300 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 89 probes, about 48,400 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
@@ -458,7 +458,7 @@ To see that a new test catches the change, run it once against a build without i
   - `os-root-js-probe.mjs` (T6, 2026-12-26: every method of `$os.openRoot` with about 50 kinds of paths and links, and what is on the disk afterwards, inside and outside, 1,480 lines)
   - `os-cmd-js-probe.mjs` (B54, 2026-12-26: `$os.cmd` with pipes, files, killed programs, odd exit codes, wrong order, environments and names, 244 lines)
   - `http-answers-js-probe.mjs` (B57, 2026-12-27: `$http.send` with servers that answer oddly, and TLS errors, 2,256 lines)
-  - `flags-js-probe.mjs` (B58, 2026-12-27: every flag type of a hook's console commands, and the completion scripts, 7,158 lines)
+  - `flags-js-probe.mjs` (B58, 2026-12-27: every flag type of a hook's console commands, and the completion scripts, 7,218 lines)
   - `models-js-probe.mjs` (B59, 2026-12-27: values of every kind put into fields, collections, settings and records, and `unmarshal` into each of them, 8,559 lines)
   - `smtp-answers-probe.mjs` (B54, 2026-12-26: about 230 answers of mail servers: odd, refused, cut short, with broken encryption, 1,413 lines)
   - `concurrent-sign-ins-probe.mjs` (B45, 2026-12-25: first sign-ins of one user at the same moment, and a hook that throws while the device is stored, 8 lines)
