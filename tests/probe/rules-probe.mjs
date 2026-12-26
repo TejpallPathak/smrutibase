@@ -356,12 +356,14 @@ try {
   await su.collection('rposts').create({ id: fid('rt2'), title: 'rt two', author: fid('aubob'), n: 2 });
   await su.collection('rposts').update(fid('rt1'), { n: 3 });
   await su.collection('rposts').delete(fid('rt2'));
-  await sleep(800);
+  // until no event has come for a while: a busy server sends them later
+  const count = () => Object.values(events).reduce((n, list) => n + list.length, 0);
+  for (let quiet = 0, before = count(), i = 0; quiet < 8 && i < 100; i++) { await sleep(100); quiet = count() === before ? quiet + 1 : 0; before = count(); }
   for (const [label, list] of Object.entries(events)) {
     const shown = list.map((e) => `${e.action}:${e.record.id.replace(/^fixed/, '').replace(/0+$/, '')}`).sort().join(',');
     console.log(`events ${label}: ${shown}`);
   }
-  console.log(`event payload expand+fields: ${norm(events['su expand+fields'].find((e) => e.action === 'create'))}`);
+  console.log(`event payload expand+fields: ${norm(events['su expand+fields'].find((e) => e.action === 'create' && e.record.id === fid('rt1')))}`); // two events may come in either order
   console.log(`event payload plain: ${norm(events['guest filter title'].find((e) => e.action === 'create')?.record ? Object.keys(events['guest filter title'][0].record).sort() : null)}`);
 } finally {
   for (const c of clients) { try { c.realtime.unsubscribe(); } catch { /* ignore */ } }

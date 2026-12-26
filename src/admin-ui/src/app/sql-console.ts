@@ -61,8 +61,8 @@ const CHANGES = /\b(alter|replace|insert|create|update|delete|drop|detach|pragma
     h1 { font-size: 1.3rem; margin: 0; }
     textarea { width: 100%; }
     pre.error { white-space: pre-wrap; font-family: var(--mono); font-size: .85rem; }
-    .inline { display: flex; gap: .4rem; align-items: center; }
-    .inline select { max-width: 18rem; }
+    .inline { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+    .inline select { max-width: min(18rem, 100%); }
     .table-wrap { overflow: auto; max-height: 65dvh; border: 1px solid var(--line); border-radius: .5rem; margin-bottom: .75rem; }
     table { border-collapse: separate; border-spacing: 0; font-size: .85rem; min-width: 100%; }
     th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 24rem; overflow: hidden; text-overflow: ellipsis; }

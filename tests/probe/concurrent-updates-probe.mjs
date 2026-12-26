@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventSource } from '../node_modules/eventsource/dist/index.js';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
-import { startServer } from '../lib/servers.mjs';
+import { atOnce, startServer } from '../lib/servers.mjs';
 
 globalThis.EventSource ??= EventSource;
 const kind = process.argv[2] ?? 'sb';
@@ -57,7 +57,7 @@ routerAdd("POST", "/copies/{of}/{id}", (e) => {
 const server = await startServer(kind, { extraArgs: [`--hooksDir=${hooks}`] });
 const lost = kind === 'pb' ? 'lost' : 'FAIL';
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : lost} ${name}${detail === '' ? '' : ': ' + detail}`); if (!ok && kind !== 'pb') process.exitCode = 1; };
-const many = (n, fn) => Promise.all(Array.from({ length: n }, (_, i) => fn(i)));
+const many = (n, fn) => atOnce(n, fn);
 try {
   const su = new PocketBase(server.url);
   su.autoCancellation(false);

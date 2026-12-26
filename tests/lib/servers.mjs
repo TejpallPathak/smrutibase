@@ -92,6 +92,8 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
     }
     await new Promise((r) => setTimeout(r, 20));
   }
+  // It answers before the last line of its start message is here, and a test may read what it printed.
+  for (let i = 0; i < 250 && !/REST API: .*\n/.test(stdout); i++) await new Promise((r) => setTimeout(r, 20));
 
   return {
     kind, url, port, dataDir, email, password, proc,
@@ -156,3 +158,14 @@ export async function makePng(width = 64, height = 48) {
 }
 
 export const pngSize = (buf) => (buf.length > 24 && buf.readUInt32BE(12) === 0x49484452 ? `${buf.readUInt32BE(16)}x${buf.readUInt32BE(20)}` : 'not-png');
+
+/**
+ * The answers of `n` requests that run at the same time, 150 of them at most: Windows lets 200 new connections wait and
+ * refuses more when the server is slow to take them.
+ */
+export async function atOnce(n, fn) {
+  const answers = new Array(n);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, 150) }, async () => { while (next < n) { const i = next++; answers[i] = await fn(i); } }));
+  return answers;
+}

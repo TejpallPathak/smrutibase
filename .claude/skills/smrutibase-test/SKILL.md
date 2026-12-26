@@ -15,6 +15,7 @@ node tools/check.mjs                         # build + the same tests one by one
 node tools/check.mjs --no-build              # tests only, on the existing build
 node tools/check.mjs --only=unit,compat      # chosen steps: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations, skill, probes, sample, admin, frontends
 node tests/probe/run.mjs --only=dbx,views    # chosen probes (--list shows them all)
+node tools/steady.mjs --probes=dbx --rounds=10   # many times, on 4, 2 and 1 CPUs in turn: does it need luck? (--changed, --probes=all, --suites=admin)
 ```
 
 To test another binary, set `SMRUTIBASE_EXE=<path>`. To test another PocketBase, set `POCKETBASE_EXE=<path>`.
@@ -43,6 +44,7 @@ If a feature adds compat steps, the expected counts change. Update them in `CLAU
 - The runner prints each differing line twice: what PocketBase printed, and below it what SmrutiBase printed.
 - Run the probe by hand to see the whole output: `node tests/probe/<name>-probe.mjs pb` and `... sb`.
 - Two servers can miss the same thing at the same time, and then the probe passes without testing it. Check that the output shows the case you meant to test.
+- Nothing a test prints may depend on chance (D29), such as two requests that happen to meet: make them meet on purpose with a hook (`concurrent-sign-ins-probe.mjs`), or leave it out. `tools/steady.mjs` helps to find it, but GitHub's machine has other luck than yours: the job "New and changed tests, many times" decides.
 - Never wait with a fixed pause for something the server does later: it fails on a slow machine. After an email, `await smtp.sent()` (`tests/lib/smtp.mjs`; the server sets its "try again later" guard only once the send has ended). Before reading the request log, `await logsStored(url, token)`, and compare a list of its entries through `sortEntries` (both in `tests/lib/logs.mjs`).
 - To see whether a probe is steady, run it on a few CPUs only, as slow as a CI machine (Linux: `taskset -c 0-3 node tests/probe/run.mjs`; on Windows set the process's `ProcessorAffinity`).
 - PocketBase itself is random in places (Go's map order, goroutines that log). Sort or mask that in the probe, on both sides the same. Don't run the suite again and hope.

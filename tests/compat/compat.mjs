@@ -758,7 +758,7 @@ async function scenario(kind) {
     };
     const send = (pb, build) => { const batch = pb.createBatch(); build(batch); return batch.send(); };
     await step(r, 'batch disabled by default', () => send(a, (x) => x.collection('posts').create({ title: 'x', author: aId })));
-    await step(r, 'batch enable', async () => (await su.settings.update({ batch: { enabled: true, maxRequests: 4, timeout: 3, maxBodySize: 0 } })).batch);
+    await step(r, 'batch enable', async () => (await su.settings.update({ batch: { enabled: true, maxRequests: 4, timeout: 30, maxBodySize: 0 } })).batch);
     await step(r, 'batch validation errors', async () => ({
       empty: await rawBatch({}),
       notArray: await rawBatch({ requests: {} }),
@@ -830,7 +830,7 @@ async function scenario(kind) {
       const res = await send(guest, (x) => {
         for (let i = 0; i < 100; i++) x.collection('users').create({ email: `timeout${i}@example.test`, password: 'Password-123', passwordConfirm: 'Password-123' });
       }).catch((e) => ({ status: e.status, body: e.response }));
-      await su.settings.update({ batch: { maxRequests: 4, timeout: 3 } });
+      await su.settings.update({ batch: { maxRequests: 4, timeout: 30 } });
       return { res, created: (await su.collection('users').getList(1, 1, { filter: 'email ~ "timeout"' })).totalItems };
     });
 

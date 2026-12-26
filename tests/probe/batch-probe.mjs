@@ -61,7 +61,7 @@ try {
   await show('disabled (superuser)', () => batch(su, (b) => b.collection('bposts').create({ title: 'x' })));
   await show('settings batch', async () => (await su.settings.getAll()).batch);
   await show('enable with maxRequests 0', () => su.settings.update({ batch: { enabled: true, maxRequests: 0 } }).then(() => 'saved'));
-  await su.settings.update({ batch: { enabled: true, maxRequests: 5, timeout: 3, maxBodySize: 0 } });
+  await su.settings.update({ batch: { enabled: true, maxRequests: 5, timeout: 30, maxBodySize: 0 } });
 
   await raw('empty object', {});
   await raw('requests null', { requests: null });

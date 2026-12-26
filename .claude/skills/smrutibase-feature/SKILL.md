@@ -69,7 +69,8 @@ Follow the existing patterns:
 - Use `pb.ts` (the SDK client).
 - Dialogs are native `<dialog>` elements opened with `showModal()`. Something that can't be undone for many records asks for the name with `sb-confirm-name` (`confirm-name.ts`). A field type's new option is one line in `field-options.ts`. Put a large form or dialog in `@defer (on immediate)` inside its `@if`, so the page that opens it stays small (`records.ts`).
 - When a call's parameters, answers or errors change, change what the API preview says about it: `src/admin-ui/src/app/api-docs.ts`, plain data that `tests/probe/api-preview-probe.mjs` runs and compares.
-- Check a new page at a phone's width too (390 px): no part of it may be wider than the screen.
+- Check a new page at a phone's width too (390 px, with a larger font): no part of it may be wider than the screen. Add it to the step "on a phone" of `tests/admin/admin.mjs`. In a grid, write `minmax(0, 1fr)`, not `1fr`.
+- Open a page in a test with `visit(path)`, not with `page.goto` on a page that is just starting.
 - Add a step to `tests/admin/admin.mjs` that does the action in the UI and checks the result through the API.
 - After a click that adds an element (a field row, a table row), wait for it before using `.last()` or `.nth()`: the UI renders a moment later, and `.last()` would still find the old element.
 - An input with a bound `[name]` and `ngModel` has no `name` attribute in the DOM (the binding goes to `ngModel`), so a test can't find it with `input[name=...]`. Give it `[attr.aria-label]` and find it by that.

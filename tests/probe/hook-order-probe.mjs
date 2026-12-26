@@ -55,7 +55,7 @@ try {
   const su = new PocketBase(srv.url);
   su.autoCancellation(false);
   await su.collection('_superusers').authWithPassword(srv.email, srv.password);
-  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 3, maxBodySize: 0 } });
+  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 30, maxBodySize: 0 } });
   const open = { listRule: '', viewRule: '', createRule: '', updateRule: '', deleteRule: '' };
   const text = (name, extra = {}) => ({ name, type: 'text', ...extra });
   const parent = await su.collections.create({ name: 'hparent', type: 'base', ...open, fields: [text('name')] });

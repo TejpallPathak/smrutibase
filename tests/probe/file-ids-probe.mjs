@@ -8,7 +8,7 @@
 //   node tests/probe/file-ids-probe.mjs sb > sb.txt
 //
 // Exit code 1 when a stored file was lost. POCKETBASE_EXE and SMRUTIBASE_EXE pick another build.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { logsStored } from '../lib/logs.mjs';
@@ -54,7 +54,7 @@ try {
   const coll = async (id, name, fields) => (await send('POST', '/api/collections', { id, name, type: 'base', ...rules, fields }, token)).status;
   await coll('docscollection1', 'docs', [{ name: 'title', type: 'text', max: 5 }, { name: 'doc', type: 'file', maxSelect: 1 }, { name: 'more', type: 'file', maxSelect: 3 }]);
   await coll('othercollect001', 'other', [{ name: 'doc', type: 'file', maxSelect: 1 }]);
-  await send('PATCH', '/api/settings', { batch: { enabled: true, maxRequests: 10, timeout: 3 } }, token);
+  await send('PATCH', '/api/settings', { batch: { enabled: true, maxRequests: 10, timeout: 30 } }, token);
   const upload = (fields, files = {}) => {
     const f = new FormData();
     for (const [k, v] of Object.entries(fields)) f.append(k, v);
@@ -69,23 +69,39 @@ try {
   const known = [[victim.doc, '<victim file>'], [other.doc, '<other file>']];
   const mask = (s) => known.reduce((t, [a, b]) => t.replaceAll(a, b), String(s)).replace(/_[a-z0-9]{10}\./g, '_<random>.')
     .replace(/("(?:id|saved)":"|docscollection1\/)(?!victim0|goodrec|refused|batchrec)[a-z0-9]{15}(?=["/])/g, '$1<id>');
-  const list = () => {
+  // A file that is just being deleted can be listed and not read: then look again.
+  const list = async (tries = 100) => {
     const out = new Map();
-    const walk = (dir) => { for (const n of existsSync(dir) ? readdirSync(dir) : []) { const p = join(dir, n); if (statSync(p).isDirectory()) walk(p); else out.set(relative(storage, p).replaceAll('\\', '/'), readFileSync(p, 'utf8')); } };
-    walk(storage);
-    return out;
+    try {
+      for (const e of readdirSync(storage, { recursive: true, withFileTypes: true })) {
+        const path = join(e.parentPath, e.name);
+        if (e.isFile()) out.set(relative(storage, path).replaceAll('\\', '/'), readFileSync(path, 'utf8'));
+      }
+      return out;
+    } catch (err) {
+      if (tries === 0 || !['ENOENT', 'EPERM', 'EBUSY'].includes(err.code)) throw err;
+      await new Promise((x) => setTimeout(x, 40));
+      return list(tries - 1);
+    }
   };
   const put = () => { // the two victims' files back, for the next case
     for (const [path, text] of start) if (!existsSync(join(storage, path))) { mkdirSync(join(storage, path, '..'), { recursive: true }); writeFileSync(join(storage, path), text); }
   };
-  const start = list();
+  const start = await list();
   console.log('stored: ' + [...start.keys()].map(mask).sort().join(', '));
 
   const step = async (name, fn, expected = false) => {
-    const before = list();
+    const before = await list();
     const r = await fn();
-    await new Promise((x) => setTimeout(x, 60));
-    const after = list();
+    // files go in the background, after the answer: look once nothing changes any more
+    let after = await list();
+    for (let same = 0, i = 0; same < 2 && i < 100; i++) {
+      await new Promise((x) => setTimeout(x, 40));
+      const now = await list();
+      const [a, b] = [after, now].map((m) => JSON.stringify([...m]));
+      same = a === b && !(expected && [...now.keys()].some((k) => k.includes('goodrecord00002'))) ? same + 1 : 0;
+      after = now;
+    }
     const gone = [...before.keys()].filter((k) => !after.has(k)), changed = [...before.keys()].filter((k) => after.has(k) && after.get(k) !== before.get(k)), added = [...after.keys()].filter((k) => !before.has(k));
     if (!expected) lost += gone.length + changed.length;
     console.log(`${name}: ${r.status} ${mask(JSON.stringify(r.body?.data && r.status !== 200 ? { data: r.body.data, message: r.body.message } : r.body)).slice(0, 300)}`

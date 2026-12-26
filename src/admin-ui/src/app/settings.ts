@@ -294,8 +294,8 @@ const list = (text: string) => text.split(',').map((s) => s.trim()).filter(Boole
   `,
   styles: `
     h1 { font-size: 1.3rem; margin: 0; }
-    .grid { display: grid; gap: 1rem; max-width: 46rem; }
-    fieldset { display: grid; gap: .6rem; margin: 0; }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; max-width: 46rem; }
+    fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: .6rem; margin: 0; }
     legend { font-weight: 600; padding: 0 .25rem; }
     label.inline { display: flex; align-items: center; gap: .4rem; }
     .ok { color: var(--accent); margin: 0; }

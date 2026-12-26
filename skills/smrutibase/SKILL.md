@@ -131,6 +131,7 @@ Before you say it works, try the rules as the wrong person: with no sign-in, and
 - The frontend never signs in as a superuser and never holds a superuser's token.
 - A user can send any field of their own record. Lock what they must not choose (`role`, `plan`, `approved`) in the create and update rules: `@request.body.role:isset = false`.
 - Mark fields nobody should read back as `hidden: true`.
+- An `editor` field holds HTML that a user typed. The server doesn't clean it: sanitize it before your page shows it (`setHTML()`, or DOMPurify where a browser lacks it).
 - Checks that only the frontend makes are not checks. Put them into rules, field options or hooks.
 
 ## When something is wrong

@@ -22,7 +22,7 @@ import { exePath, freePort, startServer } from '../lib/servers.mjs';
 
 const exe = exePath('sb');
 const email = 'tables@example.com';
-const password = randomBytes(18).toString('base64url');
+const password = 'p' + randomBytes(18).toString('base64url'); // a letter first: "-" would make it a flag of the command line
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push(ok);

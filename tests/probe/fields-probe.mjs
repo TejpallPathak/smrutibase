@@ -83,7 +83,7 @@ try {
   line('it was stored', (await get(all + '?filter=' + encodeURIComponent('title="created and stored"'), 'title'))[1].totalItems);
   line('update', await post(`${one}?fields=${encodeURIComponent('data.a:excerpt(2),n')}`, { n: 6 }, 'PATCH'));
   line('sign-in', await post(`/api/collections/users/auth-with-password?fields=${encodeURIComponent('record.name:excerpt(3),record.pin:excerpt(99),token')}`, { identity: 'u@example.test', password: '12345678' }));
-  await su.settings.update({ batch: { enabled: true, maxRequests: 10, timeout: 3 } });
+  await su.settings.update({ batch: { enabled: true, maxRequests: 10, timeout: 30 } });
   line('batch', await post('/api/batch', { requests: [{ method: 'POST', url: `${all}?fields=${encodeURIComponent('title:excerpt(2),place.lat')}`, body }] }));
   line('batch with a bad expression', await post('/api/batch', { requests: [{ method: 'POST', url: `${all}?fields=title:nope`, body }] }));
 

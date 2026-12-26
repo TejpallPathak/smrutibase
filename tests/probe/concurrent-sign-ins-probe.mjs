@@ -1,7 +1,8 @@
 // Sign-ins of one user at the same moment (TASKS B45). The first sign-in from a device stores where it came from (an
 // _authOrigins record, one for each user and device), and of several at once only one can store it. PocketBase logs that
-// and signs everybody in; so does any other error of the login alert, such as one a hook throws. Prints the statuses, the
-// stored origins and the log entry; run it with pb and sb and diff the two outputs:
+// and signs everybody in; so does any other error of the login alert, such as one a hook throws. Whether two of the
+// sign-ins really meet is chance, so nothing printed depends on it: a hook also makes them meet on purpose, by storing the
+// same device first. Prints the statuses, the stored origins and the log entries; run it with pb and sb and diff the two:
 //   node tests/probe/concurrent-sign-ins-probe.mjs pb > pb.txt; node tests/probe/concurrent-sign-ins-probe.mjs sb > sb.txt
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,6 +17,12 @@ onRecordCreate((e) => {
   const user = $app.findRecordById("users", e.record.get("recordRef"))
   if (user.get("name") === "plain error") throw new Error("not today")
   if (user.get("name") === "api error") throw new ForbiddenError("not from here", { device: new ValidationError("unknown", "Unknown device") })
+  if (user.get("name") === "met another" && !$app.store().get("met")) {
+    $app.store().set("met", true)
+    const first = new Record(e.record.collection())
+    for (const name of ["collectionRef", "recordRef", "fingerprint"]) first.set(name, e.record.get(name))
+    e.app.save(first)
+  }
   e.next()
 }, "_authOrigins")
 `);
@@ -44,14 +51,22 @@ try {
   for (const [answer, n] of Object.entries(statuses)) console.log(`${n} of ${users * atOnce} sign-ins: ${answer}`);
   for (const [n, count] of Object.entries(stored)) console.log(`${count} of ${users} users have ${n} origin`);
 
-  for (const name of ['plain error', 'api error']) {
+  const entries = async () => {
+    await logsStored(server.url, superuser);
+    const { items } = (await call('GET', `/api/logs?perPage=500&filter=${encodeURIComponent('message ~ "login alert"')}`, undefined, superuser)).json;
+    return [...new Set(items.map((l) => `${l.level} ${l.message} ${JSON.stringify(l.data).replace(/ at \S*pb\.js:[^"]*/, ' at <hook>')}`))].sort();
+  };
+  const byChance = await entries();
+
+  for (const name of ['met another', 'plain error', 'api error']) {
     const user = await make(name), r = await signIn(name);
     console.log(`a hook's ${name}: ${r.status} ${r.json?.record?.id === user.id ? 'signed in' : JSON.stringify(r.json)}, ${await origins(user.id)} origins`);
   }
-  await logsStored(server.url, superuser);
-  const logs = (await call('GET', `/api/logs?perPage=200&filter=${encodeURIComponent('message ~ "login alert"')}`, undefined, superuser)).json.items;
-  // how many sign-ins met is chance; what is said about them isn't
-  for (const entry of [...new Set(logs.map((l) => `${l.level} ${l.message} ${JSON.stringify(l.data).replace(/ at \S*pb\.js:[^"]*/, ' at <hook>')}`))].sort()) console.log('log: ' + entry);
+  const logs = await entries();
+  for (const entry of logs) console.log('log: ' + entry);
+  // sign-ins that met by chance say the same as the ones that met on purpose, or there were none
+  const others = byChance.filter((entry) => !/must be unique/.test(entry) || !logs.includes(entry));
+  console.log(`log of the sign-ins at once, besides that: ${others.join(' | ') || 'nothing'}`);
 } finally {
   await server.stop();
   rmSync(hooks, { recursive: true, force: true, maxRetries: 10 });

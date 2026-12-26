@@ -202,7 +202,7 @@ try {
   await seq('window 1 s: after 1.1 s x2', 2, 'GET', '/api/health');
 
   // --- 9. batch items ------------------------------------------------------------------------------------------------
-  await settings({ batch: { enabled: true, maxRequests: 50, timeout: 3, maxBodySize: 0 } });
+  await settings({ batch: { enabled: true, maxRequests: 50, timeout: 30, maxBodySize: 0 } });
   await rules([{ label: '*:create', maxRequests: 1 }, { label: '/api/batch', maxRequests: 5 }]);
   const item = { method: 'POST', url: '/api/collections/notes/records', body: { title: 'batch' } };
   const b1 = await api('POST', '/api/batch', { requests: [item, item] });

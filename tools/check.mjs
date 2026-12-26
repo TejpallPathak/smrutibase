@@ -90,7 +90,7 @@ if ('pr' in args) {
     p.on('error', (err) => (out += err.message));
     p.on('close', (code) => {
       writeFileSync(join(logs, `${name}.log`), out);
-      const summary = out.split(/\r?\n/).filter((l) => /^(Identical: |Sample: |Probes: |Skill: |test-guard: |.*all checks passed|All |  total: )/.test(l)).join('; ');
+      const summary = out.split(/\r?\n/).filter((l) => /^(Identical: |Sample: |Probes: |Skill: |Steady: every |Steady: nothing |test-guard: |.*all checks passed|All |  total: )/.test(l)).join('; ');
       results.push({ name, ok: code === 0, s: ((performance.now() - t) / 1000).toFixed(0), summary });
       console.log(`${code === 0 ? 'pass' : 'FAIL'}  ${name} (${results.at(-1).s} s) ${summary}`);
       if (code !== 0) console.log(out.split(/\r?\n/).slice(-25).join('\n'));
@@ -133,6 +133,7 @@ if ('pr' in args) {
     };
     await Promise.all([suites(), node('probes', 'tests/probe/run.mjs', '--alone=no').then(cleanCopy)]);
     await node('probes-alone', 'tests/probe/run.mjs', '--alone=only');
+    await node('steady', 'tools/steady.mjs', '--changed', '--rounds=6'); // new and changed tests again, on few CPUs
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.name);
   console.log(failed.length ? `\nNOT ready for a pull request: ${failed.join(', ')} failed (artifacts/check/).` : '\nReady for a pull request: everything its CI runs passes here.');
