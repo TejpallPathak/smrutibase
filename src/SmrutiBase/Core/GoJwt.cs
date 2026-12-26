@@ -97,10 +97,8 @@ internal static class GoJwt
         if (!claims.TryGetValue(key, out var v)) return null;
         if (v is not double d) return "invalid type for claim: " + key + " is invalid";
         if (d == 0) return null;
-        // newNumericDateFromSeconds then Truncate(time.Second): rounded down; Go's float to int64 conversion gives
-        // the minimum on amd64 for values out of range
-        var floor = Math.Floor(d);
-        seconds = floor is >= -9.2233720368547758E18 and < 9.2233720368547758E18 ? (long)floor : long.MinValue;
+        // newNumericDateFromSeconds then Truncate(time.Second): rounded down
+        seconds = GoCast.Truncate(Math.Floor(d));
         return null;
     }
 

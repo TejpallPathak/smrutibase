@@ -153,8 +153,8 @@ internal sealed class AcmeKey : IDisposable
     /// </summary>
     public X509Certificate2 Attach(X509Certificate2 certificate)
     {
-        var pair = certificate.HasPrivateKey ? certificate
-            : _ec is not null ? certificate.CopyWithPrivateKey(_ec) : certificate.CopyWithPrivateKey(_rsa!);
+        var pair = certificate.HasPrivateKey ? certificate : TryAgain(OperatingSystem.IsMacOS() ? 5 : 1, 100,
+            () => _ec is not null ? certificate.CopyWithPrivateKey(_ec) : certificate.CopyWithPrivateKey(_rsa!));
         if (!OperatingSystem.IsWindows()) return pair;
         var pfx = pair.Export(X509ContentType.Pkcs12);
         try { return X509CertificateLoader.LoadPkcs12(pfx, null); }
@@ -162,6 +162,20 @@ internal sealed class AcmeKey : IDisposable
         {
             CryptographicOperations.ZeroMemory(pfx);
             pair.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// macOS keeps a pair in a key store of its own, whose service refuses now and then while it is busy ("An internal
+    /// error has occurred"). The certificate is there already, and the authority gives only a few for a domain: so it is
+    /// tried again, after a pause that doubles, before the certificate is given up.
+    /// </summary>
+    internal static T TryAgain<T>(int tries, int pause, Func<T> make)
+    {
+        for (; ; tries--, pause *= 2)
+        {
+            try { return make(); }
+            catch (CryptographicException) when (tries > 1) { Thread.Sleep(pause); }
         }
     }
 

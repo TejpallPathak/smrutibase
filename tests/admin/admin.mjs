@@ -560,7 +560,38 @@ try {
       await page.unroute(isList);
     }
     if (!page.url().endsWith('/settings')) throw new Error(`the page went to ${new URL(page.url()).hash}`);
-    return 'the settings page stays open';
+
+    // the same, when the other page is still on its way: its code arrives after the list (a new page has none of it yet)
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'notes' }).click();
+    await page.locator('h1', { hasText: 'notes' }).waitFor();
+    await page.reload();
+    await page.click('button:has-text("Edit collection")');
+    await page.locator('button:has-text("Save collection")').waitFor();
+    let releaseList, releaseCode;
+    const listHeld = new Promise((r) => { releaseList = r; }), codeHeld = new Promise((r) => { releaseCode = r; });
+    const isCode = (url) => url.pathname.endsWith('.js');
+    await page.route(isList, async (route) => { await listHeld; await route.continue(); });
+    await page.route(isCode, async (route) => { await codeHeld; await route.continue(); });
+    try {
+      const asked = page.waitForRequest((r) => isList(new URL(r.url())));
+      await page.click('button:has-text("Save collection")');
+      await asked;
+      const code = page.waitForRequest((r) => isCode(new URL(r.url())));
+      await page.click('nav[aria-label=System] a:has-text("Settings")');
+      await code;
+      const list = page.waitForResponse((r) => isList(new URL(r.url())));
+      releaseList();
+      await (await list).finished();
+      await page.waitForTimeout(300); // time for a jump that must not happen
+      releaseCode();
+      await page.locator('h1', { hasText: 'Settings' }).waitFor({ timeout: 5000 });
+    } finally {
+      releaseList();
+      releaseCode();
+      await page.unroute(isList);
+      await page.unroute(isCode);
+    }
+    return 'the settings page stays open, and opens when it was still on its way';
   });
   await step('settings: validation error, then save', async () => {
     await page.click('nav[aria-label=System] a:has-text("Settings")');

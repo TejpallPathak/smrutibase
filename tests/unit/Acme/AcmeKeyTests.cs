@@ -148,4 +148,20 @@ public class AcmeKeyTests
     [InlineData("-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n")]
     [InlineData("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")]
     public void ADamagedKeyIsNoKey(string pem) => Assert.Null(AcmeKey.FromPem(pem));
+
+    [Fact]
+    public void A_busy_key_store_is_asked_again()
+    {
+        var asked = 0;
+        Assert.Equal("made", AcmeKey.TryAgain(3, 1, () => ++asked < 3 ? throw new System.Security.Cryptography.CryptographicException("An internal error has occurred.") : "made"));
+        Assert.Equal(3, asked);
+
+        // but not for ever, and only for what the key store says
+        asked = 0;
+        Assert.Throws<System.Security.Cryptography.CryptographicException>(() => AcmeKey.TryAgain<string>(3, 1, () => { asked++; throw new System.Security.Cryptography.CryptographicException("no"); }));
+        Assert.Equal(3, asked);
+        asked = 0;
+        Assert.Throws<InvalidOperationException>(() => AcmeKey.TryAgain<string>(3, 1, () => { asked++; throw new InvalidOperationException(); }));
+        Assert.Equal(1, asked);
+    }
 }

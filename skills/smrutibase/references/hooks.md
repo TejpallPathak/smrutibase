@@ -99,4 +99,5 @@ cronAdd("deleteFinishedNotes", "0 3 * * *", () => {
 
 - Not there yet, and each says so when you call it: `$app.db().unwrap()`'s transactions and log functions (use `$app.runInTransaction`), `client(token)` of an OAuth2 provider (use `$http.send` with the token), `e.response.hijack()`, a router's `buildMux()`, and IP and text flags of a console command.
 - Deep recursion ends with a RangeError after a few thousand calls.
+- In version 0.1.1 and older, a `Set`, a `Map` or a typed array reached `e.json`, a JSON field and the store as an empty or an odd object. Give them an array there: `[...set]`, `Object.fromEntries(map)`.
 - The full list is in section 8 of https://github.com/TejpallPathak/smrutibase/blob/main/docs/RESULTS.md.

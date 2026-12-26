@@ -409,3 +409,65 @@ SB_ENGINE_EXPORT int sb_js_set_go_keys(JSContext *ctx, JSValueConst proto, const
     }
     return 0;
 }
+
+/* What goja's Export makes of an object that isn't a plain one. Set *kind to
+ *   1 and give the value inside a boxed number, boolean, symbol or BigInt;
+ *   2 and give a new array: a Set's values, or a Map's [key, value] pairs (read from the engine's own list, so a
+ *     script's changed iterator isn't asked, and no code of the script runs);
+ *   3 for a boxed string, 4 for an arguments object, 0 for anything else, with undefined. */
+SB_ENGINE_EXPORT JSValue sb_js_export(JSContext *ctx, JSValueConst value, int *kind)
+{
+    *kind = 0;
+    if (JS_VALUE_GET_TAG(value) != JS_TAG_OBJECT)
+        return JS_UNDEFINED;
+    JSObject *p = JS_VALUE_GET_OBJ(value);
+    switch (p->class_id) {
+    case JS_CLASS_NUMBER:
+    case JS_CLASS_BOOLEAN:
+    case JS_CLASS_SYMBOL:
+    case JS_CLASS_BIG_INT:
+        *kind = 1;
+        return js_dup(p->u.object_data);
+    case JS_CLASS_STRING:
+        *kind = 3;
+        return JS_UNDEFINED;
+    case JS_CLASS_ARGUMENTS:
+    case JS_CLASS_MAPPED_ARGUMENTS:
+        *kind = 4;
+        return JS_UNDEFINED;
+    case JS_CLASS_MAP:
+    case JS_CLASS_SET:
+        break;
+    default:
+        return JS_UNDEFINED;
+    }
+    *kind = 2;
+    JSValue list = JS_NewArray(ctx);
+    if (JS_IsException(list))
+        return list;
+    uint32_t index = 0;
+    struct list_head *el;
+    list_for_each(el, &p->u.map_state->records) {
+        JSMapRecord *mr = list_entry(el, JSMapRecord, link);
+        if (mr->empty)
+            continue;
+        JSValue item = js_dup(mr->key);
+        if (p->class_id == JS_CLASS_MAP) {
+            JSValue pair = JS_NewArray(ctx);
+            if (JS_IsException(pair) || JS_DefinePropertyValueUint32(ctx, pair, 0, item, JS_PROP_C_W_E) < 0
+                || JS_DefinePropertyValueUint32(ctx, pair, 1, js_dup(mr->value), JS_PROP_C_W_E) < 0) {
+                if (JS_IsException(pair))
+                    JS_FreeValue(ctx, item);
+                JS_FreeValue(ctx, pair);
+                JS_FreeValue(ctx, list);
+                return JS_EXCEPTION;
+            }
+            item = pair;
+        }
+        if (JS_DefinePropertyValueUint32(ctx, list, index++, item, JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, list);
+            return JS_EXCEPTION;
+        }
+    }
+    return list;
+}

@@ -108,12 +108,15 @@ async function lane(names) {
       const member = c.type === 'auth' ? ok(await call('POST', `/api/collections/${c.name}/impersonate/${record.id}`, {}, admin), 'a token') : await signInAs('members', 'test@example.com', 'YOUR_PASSWORD');
       return { record, other, member: member.token, memberRecord: member.record };
     };
-    /** The next email's one-time password or token. */
-    const fromMail = async (what) => {
-      const mail = await smtp.waitFor(() => true);
-      smtp.clear();
-      return what === 'token' ? mailToken(mail.raw) : /\b\d{8}\b/.exec(mailParts(mail.raw)['text/plain'] ?? '')[0];
+    const password = (mail) => /\b\d{8}\b/.exec(mailParts(mail.raw)['text/plain'] ?? '')?.[0];
+    const holds = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url')); // whose token it is
+    /** The one-time password or the token of the email for this record. An email of an earlier example can come late. */
+    const fromMail = async (what, record) => {
+      const mail = await smtp.waitFor((m) => (what === 'token' ? mailToken(m.raw) && holds(mailToken(m.raw)).id === record.id : password(m)));
+      return what === 'token' ? mailToken(mail.raw) : password(mail);
     };
+    /** "Create" ends with a request for an email: it has to arrive, and before the next example. */
+    const emailOf = async (topic) => { if (topic.id === 'create' && topic.examples.curl.includes('/request-verification')) await smtp.waitFor((m) => m.to.includes('test@example.com') && mailToken(m.raw)); };
     const ruleOf = (c, topic) => ({ list: c.listRule, realtime: c.listRule, view: c.viewRule, files: c.viewRule, create: c.createRule, update: c.updateRule, delete: c.deleteRule, batch: c.updateRule })[topic.id];
     /** The least a caller needs: nothing, a member's token, or a superuser's. */
     const tokenFor = (c, topic, s) => (topic.group === 'Sign-in' ? s.member : ruleOf(c, topic) === null ? admin : ruleOf(c, topic) === '' ? '' : s.member);
@@ -124,13 +127,14 @@ async function lane(names) {
       const s = await start(c, topic), token = tokenFor(c, topic, s);
       fake.nextCode = fake.code('js-' + c.name, { userinfo: { body: { id: 7, login: 'octo', name: 'Octo', email: 'octo@example.com' } }, emails: { body: [{ email: 'octo@example.com', primary: true, verified: true }] } });
       let code = fill(topic.examples.js, s).replace("import PocketBase from 'pocketbase';", '').replace(/^(const pb = .*)$/m, '$1\nsetup(pb);');
-      code = code.replaceAll("'ONE_TIME_PASSWORD'", "await fromMail('otp')").replaceAll("'EMAIL_TOKEN'", "await fromMail('token')");
+      code = code.replaceAll("'ONE_TIME_PASSWORD'", "await mail('otp')").replaceAll("'EMAIL_TOKEN'", "await mail('token')");
       const mfa = topic.group === 'Sign-in' && c.mfa?.enabled && topic.id.startsWith('auth-with');
       const setup = (pb) => { if (token) pb.authStore.save(token, topic.group === 'Sign-in' ? s.memberRecord : null); };
       const fileInput = { files: [new File([png], 'example.png', { type: 'image/png' })] };
-      await new AsyncFunction('PocketBase', 'setup', 'fileInput', 'console', 'fromMail', code)(PocketBase, setup, fileInput, { log() {} }, fromMail).then(
+      await new AsyncFunction('PocketBase', 'setup', 'fileInput', 'console', 'mail', code)(PocketBase, setup, fileInput, { log() {} }, (what) => fromMail(what, s.record)).then(
         () => { if (mfa) throw new Error('signed in with one method'); },
         (e) => { if (!(mfa && e.status === 401 && e.response.mfaId)) throw e; });
+      await emailOf(topic);
       return 'ok';
     };
 
@@ -146,8 +150,8 @@ async function lane(names) {
       let stream;
       try {
         for (const args of commands(fill(topic.examples.curl, s))) {
-          if (args.some((a) => a.includes('ONE_TIME_PASSWORD'))) known.ONE_TIME_PASSWORD = await fromMail('otp');
-          if (args.some((a) => a.includes('EMAIL_TOKEN'))) known.EMAIL_TOKEN = await fromMail('token');
+          if (args.some((a) => a.includes('ONE_TIME_PASSWORD'))) known.ONE_TIME_PASSWORD = await fromMail('otp', s.record);
+          if (args.some((a) => a.includes('EMAIL_TOKEN'))) known.EMAIL_TOKEN = await fromMail('token', s.record);
           const real = args.slice(1).map((a) => a.replace(/\b(?:FILE_TOKEN|EMAIL_TOKEN|TOKEN|OAUTH2_CODE|CODE_VERIFIER|REDIRECT_URL|ONE_TIME_PASSWORD|OTP_ID|CLIENT_ID|FILE_NAME)\b/g, (k) => known[k] ?? k));
           const method = real.includes('-X') ? real[real.indexOf('-X') + 1] : real.includes('-F') ? 'POST' : 'GET', path = new URL(real.at(-1)).pathname;
           if (args[0] !== 'curl') throw new Error('not a curl command: ' + args.join(' '));
@@ -166,9 +170,10 @@ async function lane(names) {
           const endpoint = topic.endpoints.find((e) => e.method === method && matches(e.path, path)) ?? (topic.id === 'create' && path.endsWith('/request-verification') ? 'verification' : null);
           if (!endpoint) throw new Error(`no endpoint is described for ${method} ${path}`);
           const mfa = c.mfa?.enabled && status === 401 && json.mfaId;
-          if (status >= 300 && !mfa) throw new Error(`${method} ${path}: ${status} ${out}`);
+          if (status >= 300 && !mfa) throw new Error(`${method} ${path}: ${status} ${out}${known.EMAIL_TOKEN ? `\nthe email's token: ${JSON.stringify(holds(known.EMAIL_TOKEN))}, the record: ${s.record.id}` : ''}`);
           if (endpoint !== 'verification') seen.push({ endpoint, status, json });
         }
+        await emailOf(topic);
         return statuses.join(' ');
       } finally {
         stream?.kill();

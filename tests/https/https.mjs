@@ -19,11 +19,11 @@ const results = [], intermediates = [];
 const check = (part, name, ok, detail) => results.push({ part, name, ok: !!ok, detail });
 
 /** Waits until `test` gives something, for at most a minute; asks every `pause` milliseconds. */
-async function until(test, what, pause = 20) {
-  for (const end = Date.now() + 60_000; ;) {
+async function until(test, what, pause = 20, limit = 60_000) {
+  for (const end = Date.now() + limit; ;) {
     const got = await test();
     if (got) return got;
-    if (Date.now() > end) throw new Error(`waited a minute for ${what}`);
+    if (Date.now() > end) throw new Error(`waited ${limit / 1000} seconds for ${what}`);
     await sleep(pause);
   }
 }
@@ -52,7 +52,7 @@ async function serve(dir, args, ca, kind = 'sb') {
   for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete env[name];
   Object.assign(env, kind === 'sb' ? ca.env : ca.goEnv);
   const proc = spawn(exePath(kind), ['serve', ...args, `--dir=${dir}`, ...folders(dir), '--dev=false', '--automigrate=false'], { stdio: ['ignore', 'pipe', 'pipe'], env });
-  const server = { out: '', err: '', proc };
+  const server = { out: '', err: '', proc, started: performance.now() };
   proc.stdout.on('data', (d) => { server.out += d; });
   proc.stderr.on('data', (d) => { server.err += d; });
   server.stop = async () => {
@@ -138,7 +138,11 @@ const orders = (ca) => ca.requests.filter((r) => r.path.startsWith('/order-plz')
 const passed = (server, domain) => until(() => {
   if (server.err.includes(`No certificate for ${domain}:`)) throw new Error(`no certificate for ${domain}`);
   return server.out.includes(`> Certificate: ${domain}, valid until `);
-}, `the certificate of ${domain}`);
+}, `the certificate of ${domain}`).then(() => firstTook(performance.now() - server.started));
+// How long this machine takes from the start to the first certificate: under a second, but 6 to 25 seconds on GitHub's
+// Intel Macs, where macOS's key store is slow. The renewal, which is a matter of time, is planned from it.
+let firstTook;
+const speed = new Promise((r) => { firstTook = r; });
 
 // ---------------------------------------------------------------- the parts
 const parts = {
@@ -317,32 +321,37 @@ const parts = {
     await refuse('another authority over plain http', p.args('example.test'), 'SB_ACME_DIRECTORY must be the https:// address', { SB_ACME_DIRECTORY: 'http://example.test/dir' });
   }),
 
-  // a certificate that lasts 30 seconds: the new one has to be there within 10 (later renewals are in tests/unit/Acme)
-  renewal: () => part('renewal', () => ({ validity: 30 }), async (p) => {
-    const { check: ok, ca } = p, f = await p.folder(), s = await p.serve(f.dir, p.args('example.test'));
-    await passed(s, 'example.test');
-    const seen = new Map(), times = [];
-    let failed = '';
-    await until(async () => {
-      const from = Date.now(), v = await handshake(p.https, 'example.test', { ca: ca.root });
-      if (v.error) times.push([from, `visitor: ${failed = v.error} after ${Date.now() - from} ms`]);
-      else if (!seen.has(v.certificate.serialNumber)) {
-        seen.set(v.certificate.serialNumber, v.certificate);
-        times.push([from, `visitor: a certificate until ${v.certificate.validTo}, after ${Date.now() - from} ms`]);
-      }
-      return failed || seen.size === 2;
-    }, 'the renewal', 250);
-    // when each thing happened, for a failure
-    const story = [...times, ...ca.requests.map((r) => [r.at, `${r.method} ${r.path.slice(0, 12)} ${r.status}`])].sort((x, y) => x[0] - y[0]).map(([at, what]) => `${new Date(at).toISOString().slice(14, 23)} ${what}`);
-    const [a, b] = [...seen.values()];
-    ok('it is renewed, and no visitor is turned away', seen.size === 2 && !failed, story.join('\n     '));
-    const early = (new Date(a.validTo) - new Date(b.validFrom)) / 1000;
-    ok('when a third of its life is left', early > 0 && early <= 11, `${early} seconds before its end`);
-    ok('with a new key', !a.publicKey.equals(b.publicKey));
-    const stored = readFileSync(join(ca.folderIn(f.dir), 'example.test'), 'utf8');
-    ok('the new one is stored', new X509Certificate(stored.slice(stored.indexOf('-----BEGIN CERT'))).serialNumber === b.serialNumber);
-    ok('nothing is printed about it', s.err === '' && s.out.split('> Certificate:').length === 2, s.err + s.out);
-  }),
+  // a certificate that lasts 30 seconds: the new one has to be there within 10 (later renewals are in tests/unit/Acme).
+  // Longer on a slow machine: the time that is left must be enough for four certificates.
+  renewal: async () => {
+    const life = only ? 30 : Math.max(30, Math.ceil(await Promise.race([speed, sleep(60_000).then(() => 5000)]) / 1000) * 12);
+    await part('renewal', () => ({ validity: life }), async (p) => {
+      const { check: ok, ca } = p, f = await p.folder(), s = await p.serve(f.dir, p.args('example.test'));
+      await passed(s, 'example.test');
+      const seen = new Map(), times = [];
+      let failed = '';
+      await until(async () => {
+        const from = Date.now(), v = await handshake(p.https, 'example.test', { ca: ca.root });
+        if (v.error) times.push([from, `visitor: ${failed = v.error} after ${Date.now() - from} ms`]);
+        else if (!seen.has(v.certificate.serialNumber)) {
+          seen.set(v.certificate.serialNumber, v.certificate);
+          times.push([from, `visitor: a certificate until ${v.certificate.validTo}, after ${Date.now() - from} ms`]);
+        }
+        return failed || seen.size === 2;
+      }, 'the renewal', 250, 60_000 + life * 1000);
+      // when each thing happened, for a failure
+      const story = [...times, ...ca.requests.map((r) => [r.at, `${r.method} ${r.path.slice(0, 12)} ${r.status}`])].sort((x, y) => x[0] - y[0]).map(([at, what]) => `${new Date(at).toISOString().slice(14, 23)} ${what}`);
+      const [a, b] = [...seen.values()];
+      ok('it is renewed, and no visitor is turned away', seen.size === 2 && !failed, story.join('\n     '));
+      if (!b) return;
+      const early = (new Date(a.validTo) - new Date(b.validFrom)) / 1000;
+      ok('when a third of its life is left', early > 0 && early <= life / 3 + 1, `${early} seconds before its end`);
+      ok('with a new key', !a.publicKey.equals(b.publicKey));
+      const stored = readFileSync(join(ca.folderIn(f.dir), 'example.test'), 'utf8');
+      ok('the new one is stored', new X509Certificate(stored.slice(stored.indexOf('-----BEGIN CERT'))).serialNumber === b.serialNumber);
+      ok('nothing is printed about it', s.err === '' && s.out.split('> Certificate:').length === 2, s.err + s.out);
+    });
+  },
 };
 
 const HOOK = `for (const method of ['GET', 'POST']) routerAdd(method, '/seen/{path...}', (e) => {
@@ -422,14 +431,24 @@ parts.pocketbase = () => part('pocketbase', () => ({}), async (p) => {
 
 const pebble = await run(process.execPath, [join(root, 'tools', 'get-pebble.mjs')]);
 if (pebble.status !== 0) throw new Error(`no certificate authority: ${pebble.err}`);
+// one part after the other where every key goes through a key store that takes seconds for each
+const slow = process.platform === 'darwin' && process.arch === 'x64';
 const started = performance.now(), open = new Set(Object.keys(parts).filter((name) => !only || only.includes(name)));
 // nothing here may wait for ever: a part that never ends is a failure with a name
+const limit = slow ? 15 : 5;
 setTimeout(() => {
   for (const r of results) if (!r.ok) console.log(`FAIL ${r.part}: ${r.name}`);
-  console.log(`HTTPS: these parts didn't end within 5 minutes: ${[...open].join(', ')}`);
+  console.log(`HTTPS: these parts didn't end within ${limit} minutes: ${[...open].join(', ')}`);
   process.exit(1);
-}, 300_000).unref();
-await Promise.all(Object.entries(parts).map(([name, run]) => run().finally(() => open.delete(name))));
+}, limit * 60_000).unref();
+const took = {};
+const timed = async ([name, run]) => {
+  const from = performance.now();
+  await run().finally(() => open.delete(name));
+  if (!only || only.includes(name)) took[name] = `${name} ${Math.round((performance.now() - from) / 1000)} s`;
+};
+if (slow) for (const p of Object.entries(parts)) await timed(p);
+else await Promise.all(Object.entries(parts).map(timed));
 
 // Windows' TLS takes the certificates between a domain's and the authority's root from the system's store, so .NET puts
 // them there. Those of this run's authorities have to go again; another run beside it still needs its own.
@@ -440,5 +459,6 @@ if (process.platform === 'win32' && intermediates.length) {
 
 for (const r of results) if (!r.ok) console.log(`FAIL ${r.part}: ${r.name}\n     ${(typeof r.detail === 'string' ? r.detail : JSON.stringify(r.detail) ?? '').slice(0, 3000)}`);
 const bad = results.filter((r) => !r.ok).length;
+console.log(`(${Object.values(took).join(', ')})`);
 console.log(bad ? `HTTPS: ${bad} of ${results.length} checks failed` : `HTTPS: all ${results.length} checks passed (${Math.round((performance.now() - started) / 1000)} s)`);
 process.exitCode = bad ? 1 : 0;

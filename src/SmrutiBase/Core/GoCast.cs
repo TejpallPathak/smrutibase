@@ -139,9 +139,10 @@ internal static class GoCast
             GoInstant t => GoDate.Format(t), // types.DateTime's String()
             GoJsonRaw j => j.ToString(),
             GeoPoint p => p.ToString(),
-            DateTime dt => GoDate.GoString(GoInstant.From(dt)), // time.Time's String()
+            DateTime dt => GoTime.From(dt).ToString(), // time.Time's String(): a script's date is in the server's time zone
             GoTime time => time.ToString(),
             DateTimeOffset dto => GoDate.GoString(GoInstant.From(dto)),
+            System.Numerics.BigInteger big => big.ToString(CultureInfo.InvariantCulture), // *big.Int's String()
             Exception ex => ex.Message,
             _ => "",
         };
@@ -190,8 +191,8 @@ internal static class GoCast
             long or int or short or sbyte => Convert.ToInt64(v, CultureInfo.InvariantCulture),
             ulong u => unchecked((long)u),
             uint or ushort or byte => Convert.ToInt64(v, CultureInfo.InvariantCulture),
-            double d => FloatToInt(d),
-            float f => FloatToInt(f),
+            double d => Truncate(d),
+            float f => Truncate(f),
             bool b => b ? 1 : 0,
             null => 0,
             string s => s.Length == 0 ? 0 : ParseInt(TrimDecimal(s)) ?? 0,
@@ -199,9 +200,14 @@ internal static class GoCast
         };
     }
 
-    // Go's float64 to int64 conversion on amd64: towards zero; NaN and values out of range give the "integer indefinite" value.
-    private static long FloatToInt(double d) =>
-        double.IsNaN(d) || d >= 9223372036854775808.0 || d < -9223372036854775808.0 ? long.MinValue : (long)d;
+    /// <summary>
+    /// Go's int64(f), towards zero. For a number that doesn't fit Go leaves the answer to the CPU: the smallest number
+    /// on x64 (CVTTSD2SQ, also for NaN), the nearest one on ARM64 (FCVTZS; 0 for NaN), which is what .NET does everywhere.
+    /// </summary>
+    internal static long Truncate(double d, bool? nearest = null) =>
+        (nearest ?? s_nearest) || d is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)d : long.MinValue;
+
+    private static readonly bool s_nearest = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
 
     /// <summary>cast.ToStringSlice (nil on error).</summary>
     public static List<string>? ToStringSlice(object? v)
@@ -212,7 +218,7 @@ internal static class GoCast
             case null: return null;
             case IEnumerable<string> strings: return [.. strings];
             case string s: return [.. s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)]; // strings.Fields
-            case byte[]: return [ToString(v)];
+            case byte[] bytes: return [.. bytes.Select(b => b.ToString(CultureInfo.InvariantCulture))]; // a slice of uint8
             case IDictionary: break;
             case IEnumerable items:
                 var result = new List<string>();
@@ -232,7 +238,7 @@ internal static class GoCast
         v = Plain(v);
         s = ToString(v);
         return v is null or string or bool or double or float or long or int or short or sbyte or ulong or uint or ushort or byte
-            or byte[] or GoInstant or GoJsonRaw or GeoPoint or DateTime or DateTimeOffset or Exception;
+            or byte[] or GoInstant or GoJsonRaw or GeoPoint or DateTime or DateTimeOffset or GoTime or System.Numerics.BigInteger or Exception;
     }
 
     /// <summary>
@@ -254,7 +260,8 @@ internal static class GoCast
                 result = s.Contains('[') ? JsonStrings(s) ?? [s] : [s];
                 break;
             case GoJsonRaw j: result = JsonStrings(j.ToString()); break;
-            case GoInstant t: result = JsonStrings("\"" + GoDate.Format(t) + "\""); break;
+            // the types with a MarshalJSON of their own: its text isn't a list of strings
+            case GoInstant or GoTime or DateTime or DateTimeOffset or System.Numerics.BigInteger: result = null; break;
             default: result = ToStringSlice(v); break;
         }
         return NonzeroUniques(result);
@@ -475,6 +482,16 @@ internal static class GoCast
     }
 }
 
+/// <summary>
+/// A Go slice whose element type isn't <c>interface {}</c>, as goja exports a typed array ([]int8, []float32) and a Map
+/// ([][2]interface {}): a list like any other but for its type's name and kind of element, which error texts show.
+/// </summary>
+internal sealed class GoNamedSlice(string goType, string elementKind) : List<object?>
+{
+    public string GoType { get; } = goType;
+    public string ElementKind { get; } = elementKind;
+}
+
 /// <summary>A value with its own JSON form (a Go type's MarshalJSON); null when it has none.</summary>
 internal interface IGoJsonMarshaler
 {
@@ -632,10 +649,21 @@ internal static class GoJsonWriter
                 case ulong or uint or ushort or byte:
                     _sb.Append(Convert.ToUInt64(v, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
                     return true;
+                case System.Numerics.BigInteger big: _sb.Append(big.ToString(CultureInfo.InvariantCulture)); return true;
                 case byte[] bytes: _sb.Append('"').Append(Convert.ToBase64String(bytes)).Append('"'); return true;
                 case GoInstant t: AppendString(GoDate.Format(t)); return true; // types.DateTime.MarshalJSON
                 case DateTime dt: AppendString(Rfc3339Nano(dt, dt.Kind == DateTimeKind.Local ? TimeZoneInfo.Local.GetUtcOffset(dt) : null)); return true;
                 case DateTimeOffset dto: AppendString(Rfc3339Nano(dto.DateTime, dto.Offset)); return true;
+                case GoTime time: // what $os.stat(...).modTime() and a date from the store are
+                    try
+                    {
+                        AppendString(time.StrictRfc3339());
+                        return true;
+                    }
+                    catch (GoHttp.GoNetError e)
+                    {
+                        return Fail((v1 ? "json: error calling MarshalJSON for type time.Time: Time.MarshalJSON: " : "json: cannot marshal from Go time.Time" + Within() + ": ") + e.GoText);
+                    }
             }
             if (funcType?.Invoke(v) is { } name) return Fail(v1 ? "json: unsupported type: " + name : "json: cannot marshal from Go " + name + Within());
             // the types with their own MarshalJSON: a record's public export, a collection and the settings without

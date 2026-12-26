@@ -183,8 +183,11 @@ internal class GoPanicException(string message) : Exception(message);
 
 /// <summary>An error with PocketBase's JSON shape: {"data":{field:{code,message}},"message":"...","status":N}.</summary>
 public sealed class ApiException(int status, string message, IReadOnlyDictionary<string, FieldError>? fields = null, ErrorTree? tree = null)
-    : Exception(message)
+    : Exception(message), IGoJsonMarshaler
 {
+    /// <summary>The JSON of PocketBase's ApiError, for a hook that answers with the error it caught: e.json(400, err).</summary>
+    string? IGoJsonMarshaler.MarshalGoJson() => Json.Write(w => ErrorWriter.WriteBody(w, this));
+
     internal const string Generic = "Something went wrong while processing your request.";
 
     public int Status { get; } = status;

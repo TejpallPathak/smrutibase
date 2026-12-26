@@ -1,0 +1,2 @@
+-     "MAIL FROM:<from@example.test>"
++     "MAIL FROM:<from@example.test> BODY=8BITMIME SMTPUTF8"

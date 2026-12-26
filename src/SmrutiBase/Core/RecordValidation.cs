@@ -138,7 +138,8 @@ internal static class RecordValidation
                 var maxJson = f.MaxSize > 0 ? f.MaxSize : DefaultJsonMaxSize;
                 if (v is string raw && System.Text.Encoding.UTF8.GetByteCount(raw) > maxJson)
                     return FieldError.With("validation_json_size_limit", $"The maximum allowed JSON size is {maxJson} bytes.", "maxSize", maxJson);
-                return null;
+                // text is made JSON when it is set; only bytes and a JSONRaw are taken as they are
+                return v is string json && !Rec.IsValidJson(json) ? ("validation_invalid_json", "Must be a valid json value.") : null;
             case "date":
                 // DateField.ValidateValue: ozzo-validation's Min and Max on the times
                 var date = GoDate.ParseDateTime(v);

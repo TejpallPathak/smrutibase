@@ -3,6 +3,7 @@
 // Prints one line per failure, a table of the stack limits it measured, and "jsvm: all checks passed (N checks)".
 using System.Diagnostics;
 using System.Globalization;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using SmrutiBase;
 using SmrutiBase.Jsvm.Binds;
@@ -128,7 +129,9 @@ using (var vm = new JsVm())
     Equal("bool", true, Run(vm, "1 < 2"));
     Equal("null", null, Run(vm, "null"));
     Equal("undefined", null, Run(vm, "undefined"));
-    Equal("bigint", 12345678901234L, Run(vm, "12345678901234n"));
+    // goja's *big.Int, whatever its size
+    Equal("bigint", BigInteger.Parse("12345678901234"), Run(vm, "12345678901234n"));
+    Equal("bigint past 64 bits", BigInteger.Pow(2, 70), Run(vm, "2n ** 70n"));
     Equal("date", new DateTime(2026, 12, 10, 1, 2, 3, 4, DateTimeKind.Utc), Run(vm, "new Date(Date.UTC(2026, 11, 10, 1, 2, 3, 4))"));
     Equal("invalid date", null, Run(vm, "new Date(NaN)"));
     Equal("object order", "{2:\"two\",b:1L,a:[1L,\"x\",null,{c:true}]}", Show(Run(vm, "({b: 1, a: [1, 'x', null, {c: true}], '2': 'two'})")));
@@ -136,7 +139,46 @@ using (var vm = new JsVm())
     Equal("Uint8Array view", new byte[] { 2, 3 }, Run(vm, "new Uint8Array([1, 2, 3, 4]).subarray(1, 3)"));
     Equal("ArrayBuffer", new byte[] { 7, 8 }, Run(vm, "new Uint8Array([7, 8]).buffer"));
     Equal("function", null, Run(vm, "(function f() {})"));
-    Equal("symbol", null, Run(vm, "Symbol('s')"));
+    Equal("symbol", "s", Run(vm, "Symbol('s')"));
+    Equal("symbol without a name", "", Run(vm, "Symbol()"));
+    // what goja's Export makes of the objects that aren't plain ones
+    Equal("set", "[1L,\"b\",null,[2L]]", Show(Run(vm, "new Set([1, 'b', undefined, [2]])")));
+    Equal("set with a changed iterator", "[1L]", Show(Run(vm, "const s1 = new Set([1]); s1[Symbol.iterator] = () => { throw new Error('asked') }; s1")));
+    Equal("set with a deleted value", "[1L,3L]", Show(Run(vm, "const s3 = new Set([1, 2, 3]); s3.delete(2); s3")));
+    Equal("map", "[[\"a\",1L],[{x:1L},null]]", Show(Run(vm, "new Map([['a', 1], [{ x: 1 }, null]])")));
+    Equal("class on Set", "[\"q\"]", Show(Run(vm, "new (class Tags extends Set {})(['q'])")));
+    var selfSet = Run(vm, "const s2 = new Set([1]); s2.add(s2); s2") as List<object?>;
+    Check("a set in itself", selfSet is { Count: 2 } && ReferenceEquals(selfSet[1], selfSet));
+    var selfMap = Run(vm, "const m2 = new Map(); m2.set('m', m2); m2") as List<object?>;
+    Check("a map in itself", selfMap is [List<object?> { Count: 2 } pair] && ReferenceEquals(pair[1], selfMap));
+    Equal("arguments", "[1L,\"b\"]", Show(Run(vm, "(function () { return arguments })(1, 'b')")));
+    Equal("boxed number", 1.5, Run(vm, "new Number(1.5)"));
+    Equal("boxed boolean", false, Run(vm, "new Boolean(false)"));
+    Equal("boxed string", "{more:1L}", Show(Run(vm, "Object.assign(new String('abc'), { more: 1 })")));
+    Equal("Int8Array", "[104L,-5L]", Show(Run(vm, "new Int8Array([104, -5])")));
+    Equal("Uint16Array view", "[2L,65535L]", Show(Run(vm, "new Uint16Array([1, 2, 65535]).subarray(1)")));
+    Equal("Uint8ClampedArray", new byte[] { 255, 0 }, Run(vm, "new Uint8ClampedArray([300, -1])"));
+    Equal("Float32Array", "0.1", (Run(vm, "new Float32Array([0.1])") as List<object?>)?[0] is float f32 ? f32.ToString("R", CultureInfo.InvariantCulture) : null);
+    Equal("BigUint64Array", "18446744073709551615", (Run(vm, "new BigUint64Array([18446744073709551615n])") as List<object?>)?[0]?.ToString());
+    // bytes Go wrote come back into the memory the script gave, and never past it
+    string Written(string make, string look)
+    {
+        var target = vm.Eval("globalThis.target = " + make);
+        try
+        {
+            vm.WriteBytes(target, [1, 2, 3, 4, 5, 6]);
+            return (string)Run(vm, look)!;
+        }
+        finally
+        {
+            vm.Free(target);
+        }
+    }
+    Equal("written into a view", "0,1,2,3,0", Written("new Uint8Array(5).subarray(1, 4)", "'' + new Uint8Array(target.buffer)"));
+    Equal("written into a DataView", "0,0,1,2,3", Written("new DataView(new ArrayBuffer(5), 2)", "'' + new Uint8Array(target.buffer)"));
+    Equal("written into a DataView that lies about its size", "0,0,0,1,2", Written("Object.defineProperties(new DataView(new ArrayBuffer(5), 2), { byteLength: { value: 1e9 }, byteOffset: { value: 3 } })", "'' + new Uint8Array(target.buffer)"));
+    Equal("an ordinary array stays", "9,9", Written("[9, 9]", "'' + target"));
+    Throws<JsException>("a detached buffer", () => Written("(() => { const b = new ArrayBuffer(4); b.transfer(); return b })()", "''"));
     Equal("getter runs", "{g:5L}", Show(Run(vm, "({get g() { return 5 }})")));
     Equal("sparse array", "[1L,null,3L]", Show(Run(vm, "[1, , 3]")));
     // As goja's Export: an object reached twice is one .NET object, so a cycle stays a cycle (and converts at once).
@@ -186,7 +228,9 @@ using (var vm = new JsVm())
     vm.Set(vm.Global, "m", map);
     Equal("ToJs round trip", "{b:1L,a:[\"x\",bytes[1,2]],d:" + Show(new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc)) + "}", Show(Run(vm, "m")));
     Equal("ToJs date in JS", "2026-01-02T03:04:05.000Z", Run(vm, "m.d.toISOString()"));
-    Equal("ToJs bytes in JS", "Uint8Array 2", Run(vm, "m.a[1].constructor.name + ' ' + m.a[1].length"));
+    Equal("ToJs bytes in JS", "Array 2", Run(vm, "m.a[1].constructor.name + ' ' + m.a[1].length")); // goja's wrapped []byte is an array
+    vm.Set(vm.Global, "big", vm.ToJs(BigInteger.Pow(2, 70)));
+    Equal("ToJs bigint in JS", "bigint 1180591620717411303424", Run(vm, "typeof big + ' ' + big"));
     Equal("ToJs long beyond int32", 1099511627776L * 1024, Run(vm, "makeMap().big * 1024"));
     var parsed = vm.ParseJson("{\"a\":[1,2,{\"b\":\"स्मृति\"}],\"c\":null,\"d\":1.5e300}");
     Equal("JSON round trip", "{\"a\":[1,2,{\"b\":\"स्मृति\"}],\"c\":null,\"d\":1.5e+300}", vm.Stringify(parsed));
@@ -650,8 +694,12 @@ using (var vm = new JsVm())
         Run(vm, work);
         try { Exec(vm, "callIt(fail)"); } catch (InvalidOperationException) { }
         try { Exec(vm, "throw new Error('out')"); } catch (JsException) { }
-        var j = vm.ToJs(new Dictionary<string, object?> { ["a"] = new[] { 1, 2, 3 }, ["b"] = "स्मृति" });
+        Run(vm, "[new Set([1, 'b', [2]]), new Map([['a', { b: 1 }]]), new Number(1), new String('s'), Object(2n ** 70n), Symbol('s'), new Int16Array(3), new DataView(new ArrayBuffer(4)), (function () { return arguments })(1)]");
+        var j = vm.ToJs(new Dictionary<string, object?> { ["a"] = new[] { 1, 2, 3 }, ["b"] = "स्मृति", ["c"] = BigInteger.Pow(2, 70), ["d"] = new byte[] { 1 } });
         vm.Free(j);
+        var target = vm.Eval("new Uint8Array(8).subarray(2)");
+        vm.WriteBytes(target, [1, 2, 3]);
+        vm.Free(target);
     }
     for (var i = 0; i < 50; i++) Round();
     vm.RunGC();

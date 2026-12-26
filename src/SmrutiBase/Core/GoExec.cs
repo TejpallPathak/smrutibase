@@ -457,7 +457,8 @@ internal sealed class GoProcessState
 
     public bool Exited() => Signal == 0;
 
-    public int ExitCode() => OperatingSystem.IsWindows() ? (int)ExitCodeRaw : Signal != 0 ? -1 : (int)ExitCodeRaw;
+    /// <summary>Windows gives 32 bits without a sign: 4294967295 for a program that ended with -1.</summary>
+    public long ExitCode() => OperatingSystem.IsWindows() ? ExitCodeRaw : Signal != 0 ? -1 : (int)ExitCodeRaw;
 
     public bool Success() => ExitCode() == 0;
 
@@ -471,7 +472,7 @@ internal sealed class GoProcessState
         if (Exited())
         {
             var code = ExitCode();
-            if (OperatingSystem.IsWindows() && (uint)code >= 1 << 16) return "exit status 0x" + ((uint)code).ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+            if (OperatingSystem.IsWindows() && code >= 1 << 16) return "exit status 0x" + code.ToString("x", System.Globalization.CultureInfo.InvariantCulture);
             return "exit status " + code.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
         return "signal: " + Posix.SignalName(Signal);
@@ -797,6 +798,13 @@ internal sealed class GoCmd
             var stderr = Stderr is not null && ReferenceEquals(Stderr, Stdout) ? stdout : WriterDescriptor(Stderr);
             var files = new List<GoFile> { stdin, stdout, stderr };
             foreach (var f in ExtraFiles) if (f is not null) files.Add(f);
+            // Go hands on a closed file as no file, and the program runs
+            for (var i = 0; i < files.Count; i++)
+            {
+                if (!files[i].IsClosed) continue;
+                files[i] = GoOs.OpenFile(GoExec.DevNull, i == 0 ? GoOs.ORdonly : GoOs.OWronly, 0);
+                _childIOFiles.Add(files[i]);
+            }
             var env = Environ(out var envErr);
             if (envErr is not null) throw envErr;
             Process = GoProcess.Start(lp, Argv(), Dir, files, env);

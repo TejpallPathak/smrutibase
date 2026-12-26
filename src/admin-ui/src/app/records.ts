@@ -310,11 +310,11 @@ export class Records {
     await this.reloadThenGo(['/collections', c.name]);
   }
 
-  /** Whoever has opened another page while the list was loading stays there. */
+  /** Whoever has opened another page while the list was loading, or is on the way to one, isn't taken back. */
   private async reloadThenGo(to: string[]): Promise<void> {
     const here = this.router.url;
     await this.pb.loadCollections();
-    if (this.router.url === here) await this.router.navigate(to);
+    if (this.router.url === here && !this.router.currentNavigation()) await this.router.navigate(to);
   }
 
   async closeCollectionForm(): Promise<void> {

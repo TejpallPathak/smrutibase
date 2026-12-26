@@ -180,12 +180,7 @@ internal static partial class GoOs
     // The FileInfo of a .NET FileSystemInfo on Unix (link: the target when it is a symbolic link not followed).
     internal static GoFileStat UnixStatOf(FileSystemInfo info, string name, string? link)
     {
-        uint mode = (uint)info.UnixFileMode;
-        uint perm = mode & 0x1FF;
-        uint m = perm;
-        if ((mode & 0x800) != 0) m |= GoFileMode.ModeSetuid;
-        if ((mode & 0x400) != 0) m |= GoFileMode.ModeSetgid;
-        if ((mode & 0x200) != 0) m |= GoFileMode.ModeSticky;
+        var m = GoModeOf(info.UnixFileMode);
         long size;
         if (link is not null)
         {
@@ -209,6 +204,28 @@ internal static partial class GoOs
             UnixSize = size,
             UnixModTime = GoInstant.From(info.LastWriteTimeUtc),
         };
+    }
+
+    /// <summary>The FileInfo of an open file on Unix, whatever its path leads to by now; a pipe has no size.</summary>
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    internal static GoFileStat UnixStatOf(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string name, bool hasSize) => new()
+    {
+        Unix = true,
+        Name = name,
+        UnixMode = GoModeOf(File.GetUnixFileMode(handle)),
+        UnixSize = hasSize ? RandomAccess.GetLength(handle) : 0,
+        UnixModTime = GoInstant.From(File.GetLastWriteTimeUtc(handle)),
+    };
+
+    // the permission, setuid, setgid and sticky bits as Go's FileMode has them
+    static uint GoModeOf(UnixFileMode unix)
+    {
+        var mode = (uint)unix;
+        var m = mode & 0x1FF;
+        if ((mode & 0x800) != 0) m |= GoFileMode.ModeSetuid;
+        if ((mode & 0x400) != 0) m |= GoFileMode.ModeSetgid;
+        if ((mode & 0x200) != 0) m |= GoFileMode.ModeSticky;
+        return m;
     }
 
     /// <summary>The errno behind a .NET exception on Unix; a missing file is ENOTDIR when a file stands where a folder should.</summary>

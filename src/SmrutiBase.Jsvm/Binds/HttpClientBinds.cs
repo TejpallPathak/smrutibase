@@ -46,6 +46,7 @@ internal static class HttpClientBinds
     // The Go errors of the client: the error value's exported fields as goja shows them (JSON.stringify(err.value)).
     internal static readonly JsClass<GoNetError> ErrorClass = new JsClass<GoNetError>("netError")
         .Method("error", 0, (c, e) => c.Vm.NewString(e.Message))
+        .Stringer(e => e.Message)
         .Json(e => e.ShapeJson);
 
     static JsClass<T> GoStruct<T>(JsClass<T> c, Action<JsRuntime, JSValue, object> decorate)

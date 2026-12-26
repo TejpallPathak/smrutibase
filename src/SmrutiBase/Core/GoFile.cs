@@ -202,7 +202,7 @@ internal sealed class GoFile : Stream
     public unsafe int ReadSome(Span<byte> b)
     {
         CheckOpen("read");
-        if (b.Length == 0) return 0;
+        if (b.Length == 0 && !s_windows) return 0; // on Windows Go asks the system all the same
         if (_dirPath is not null) throw Error("read", GoErrno.Of(21));
         if (s_windows)
         {
@@ -239,8 +239,9 @@ internal sealed class GoFile : Stream
     /// <summary>File.ReadAt: the whole buffer from <paramref name="off"/>, io.EOF if the file ends first; the position stays.</summary>
     public int GoReadAt(Span<byte> b, long off)
     {
-        CheckOpen("read");
         if (off < 0) throw Error("readat", new GoNetError("negative offset"));
+        if (b.Length == 0) return 0; // before anything is asked, as Go's loop does
+        CheckOpen("read");
         var saved = Position0();
         var n = 0;
         try
@@ -267,8 +268,9 @@ internal sealed class GoFile : Stream
         if (_dirPath is not null) throw Error("write", GoErrno.Of(9));
         if (s_windows)
         {
+            // nothing to write is a call too: it fails on a file opened to read
             var done = 0;
-            while (done < b.Length)
+            do
             {
                 uint n;
                 fixed (byte* p = b[done..])
@@ -278,6 +280,7 @@ internal sealed class GoFile : Stream
                 done += (int)n;
                 if (n == 0) break;
             }
+            while (done < b.Length);
             return done;
         }
         try
@@ -295,9 +298,10 @@ internal sealed class GoFile : Stream
     /// <summary>File.WriteAt: refused in append mode, the position stays.</summary>
     public int GoWriteAt(ReadOnlySpan<byte> b, long off)
     {
-        CheckOpen("write");
         if (AppendMode) throw new GoNetError("os: invalid use of WriteAt on file opened with O_APPEND");
         if (off < 0) throw Error("writeat", new GoNetError("negative offset"));
+        if (b.Length == 0) return 0; // Go's loop, which Write doesn't have
+        CheckOpen("write");
         var saved = Position0();
         try
         {
@@ -335,8 +339,12 @@ internal sealed class GoFile : Stream
     public long GoSeek(long offset, long whence)
     {
         CheckOpen("seek");
-        // SetFilePointerEx's ERROR_INVALID_PARAMETER, lseek's EINVAL
-        if (whence is < 0 or > 2) throw Error("seek", GoErrno.Of(s_windows ? GoWin.ErrorInvalidParameter : 22));
+        // on Windows Go counts from the beginning for any other number; lseek's EINVAL elsewhere
+        if (whence is < 0 or > 2)
+        {
+            if (!s_windows) throw Error("seek", GoErrno.Of(22));
+            whence = 0;
+        }
         if (_dirPath is null && !s_windows && _stream!.CanSeek)
         {
             var abs = whence switch { 0 => offset, 1 => _stream.Position + offset, _ => _stream.Length + offset };
@@ -361,7 +369,7 @@ internal sealed class GoFile : Stream
     /// <summary>File.Stat.</summary>
     public GoFileStat GoStat()
     {
-        if (s_windows)
+        if (OperatingSystem.IsWindows())
         {
             if (_closed) throw Error("GetFileType", GoErrno.Of(6));
             return GoOs.StatHandle(Name, _handle!);
@@ -369,8 +377,9 @@ internal sealed class GoFile : Stream
         CheckOpen("stat");
         try
         {
-            FileSystemInfo info = _dirPath is not null ? new DirectoryInfo(_dirPath) : new FileInfo(_stream!.Name);
-            return GoOs.UnixStatOf(info, GoFilepath.Base(Name), null);
+            // a file by its handle: it may have another name by now, or none. A folder has only its path here
+            return _dirPath is not null ? GoOs.UnixStatOf(new DirectoryInfo(_dirPath), GoFilepath.Base(Name), null)
+                : GoOs.UnixStatOf(Handle!, GoFilepath.Base(Name), _stream!.CanSeek);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -389,10 +398,11 @@ internal sealed class GoFile : Stream
             return;
         }
         if (_dirPath is not null) throw Error("truncate", GoErrno.Of(22));
-        if (size < 0) throw Error("truncate", GoErrno.Of(22));
+        if (size < 0 || !_stream!.CanWrite) throw Error("truncate", GoErrno.Of(22));
         try
         {
-            _stream!.SetLength(size);
+            // not the stream's SetLength, which moves a position that is past the new end
+            RandomAccess.SetLength(Handle!, size);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -436,7 +446,8 @@ internal sealed class GoFile : Stream
         }
         try
         {
-            File.SetUnixFileMode(_dirPath ?? _stream!.Name, UnixMode(mode));
+            if (_dirPath is not null) File.SetUnixFileMode(_dirPath, UnixMode(mode));
+            else File.SetUnixFileMode(Handle!, UnixMode(mode));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -471,7 +482,7 @@ internal sealed class GoFile : Stream
     {
         var names = new List<string>();
         var infos = new List<GoFileStat>();
-        if (_closed) throw Error("readdir", GoOs.ErrClosed());
+        if (_closed) throw Error("GetFileInformationByHandleEx", GoErrno.Of(6)); // the handle is invalid
         _dirBuf ??= new byte[64 * 1024];
         var wantAll = n <= 0;
         if (wantAll) n = -1;
@@ -535,7 +546,8 @@ internal sealed class GoFile : Stream
 
     (List<string> Names, List<GoFileStat> Infos) ReadDirUnix(int n, bool namesOnly)
     {
-        CheckOpen("readdir");
+        // on a closed file no call is made, and macOS's error then names none
+        if (_closed) throw Error(OperatingSystem.IsMacOS() ? "" : "readdirent", new GoNetError("use of closed file"));
         // the call that fails first: opening the folder's list on macOS, reading it on Linux
         var op = OperatingSystem.IsMacOS() ? "fdopendir" : "readdirent";
         if (_dirPath is null) throw Error(op, GoErrno.Of(20));
