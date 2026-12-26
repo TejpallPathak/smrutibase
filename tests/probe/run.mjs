@@ -3,7 +3,10 @@
 // check SmrutiBase alone and end with exit code 1 when something is wrong. A new probe is picked up by its name:
 // nothing has to be registered.
 //
-//   node tests/probe/run.mjs [--only=dbx,views] [--skip=crons] [--alone=no|only] [--shard=1/3] [--jobs=6] [--list] [--accept]
+//   node tests/probe/run.mjs [--only=dbx,views] [--skip=crons] [--alone=no|only] [--shard=1/3] [--jobs=6] [--list] [--accept] [--out=<folder>]
+//        [--patience=4]   that many times the usual limit, for a busy machine
+//
+// tools/steady.mjs runs it many times on few CPUs, to find what depends on chance.
 //
 // --alone=only runs just the probes that measure time or memory (nothing else should run then), --alone=no the others.
 //
@@ -12,7 +15,7 @@
 // difference that changes fails as a new one does, and one that is gone has to be taken out. --accept writes those files
 // from this run: read their diff before you keep it, and write the reason in expected.mjs.
 // Both outputs of each probe are kept in artifacts/probes/. SMRUTIBASE_EXE and POCKETBASE_EXE pick other builds.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +24,7 @@ import { expected } from './expected.mjs';
 
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const list = (v) => v?.split(',').map((s) => s.trim().replace(/-probe(\.mjs)?$/, ''));
-const dir = join(root, 'tests', 'probe'), known = join(dir, 'known'), out = join(root, 'artifacts', 'probes');
+const dir = join(root, 'tests', 'probe'), known = join(dir, 'known'), out = arg('out') ?? join(root, 'artifacts', 'probes');
 const accept = process.argv.includes('--accept');
 const os = { win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform];
 
@@ -46,14 +49,19 @@ if (process.argv.includes('--list')) {
 mkdirSync(out, { recursive: true });
 
 const running = new Set();
+// A stopped probe can't stop its servers any more: they go with it.
+function stop(p) {
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/t', '/f'], { stdio: 'ignore' });
+  else try { process.kill(-p.pid, 'SIGKILL'); } catch { /* it has just ended */ }
+}
 function run(probe, kind) {
   return new Promise((done) => {
     let text = '', err = '';
     const args = probe.check && probe.args ? probe.args : [kind, ...(probe.args ?? [])];
-    const p = spawn(process.execPath, [join(dir, probe.name + '-probe.mjs'), ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [join(dir, probe.name + '-probe.mjs'), ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     running.add(p);
-    const limit = (probe.limit ?? 180) * 1000;
-    const timer = setTimeout(() => { err += `\nstopped after ${limit / 1000} s`; p.kill(); }, limit);
+    const limit = (probe.limit ?? 180) * 1000 * Number(arg('patience') ?? 1);
+    const timer = setTimeout(() => { err += `\nstopped after ${limit / 1000} s`; stop(p); }, limit);
     p.stdout.on('data', (d) => (text += d));
     p.stderr.on('data', (d) => (err += d));
     p.on('error', (e) => (err += e.message));
@@ -65,7 +73,8 @@ function run(probe, kind) {
     });
   });
 }
-process.on('exit', () => { for (const p of running) p.kill(); });
+process.on('exit', () => { for (const p of running) stop(p); });
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(130));
 
 const sorted = (v) => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, sorted(x)])) : v;
 // The JSON objects and arrays in a line, with their keys sorted: PocketBase writes a Go map's keys in random order.

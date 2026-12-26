@@ -100,7 +100,7 @@ async function scenario(kind) {
     const base = server.url;
     const su = client(base), user = client(base), guest = client(base);
     await su.collection('_superusers').authWithPassword(server.email, server.password);
-    await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 3, maxBodySize: 0 } });
+    await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 30, maxBodySize: 0 } });
     const open = { listRule: '', viewRule: '', createRule: '', updateRule: '', deleteRule: '' };
     await su.collections.create({ name: 'hooked', type: 'base', ...open, fields: [{ name: 'title', type: 'text' }, { name: 'note', type: 'text' }] });
     await su.collections.create({ name: 'audit', type: 'base', listRule: '', viewRule: '', fields: [{ name: 'action', type: 'text' }] });

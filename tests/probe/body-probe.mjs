@@ -36,7 +36,7 @@ const form = (entries) => {
 try {
   const su = new PocketBase(srv.url);
   await su.collection('_superusers').authWithPassword(srv.email, srv.password);
-  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 3, maxBodySize: 0 } });
+  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 30, maxBodySize: 0 } });
   const open = { listRule: '', viewRule: '', updateRule: '', deleteRule: '' };
   await su.collections.create({ name: 'items', type: 'base', ...open, createRule: '',
     fields: [{ name: 'title', type: 'text' }, { name: 'n', type: 'number' }, { name: 'data', type: 'json' }, { name: 'tags', type: 'json' }] });

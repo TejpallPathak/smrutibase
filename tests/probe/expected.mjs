@@ -38,7 +38,7 @@ export const expected = {
   'collections-edit': { seconds: 5, lines: 82 },
   'collections-import': { seconds: 9, lines: 64 },
   complete: { seconds: 1, lines: 121 },
-  'concurrent-sign-ins': { seconds: 8, lines: 8 },
+  'concurrent-sign-ins': { seconds: 8, lines: 10 },
   'concurrent-updates': { check: true, seconds: 9, lines: 36 },
   cors: { seconds: 6, lines: 64 },
   crons: { seconds: 46, lines: 90 },

@@ -9,6 +9,15 @@ namespace SmrutiBase;
 internal sealed class AdminUi
 {
     private static readonly FileExtensionContentTypeProvider ContentTypes = new();
+
+    /// <summary>
+    /// As PocketBase's admin route: only the UI's own scripts run, so nothing stored in a record can, not even in the rich
+    /// text editor's frame, which inherits this. Pictures from other servers aren't loaded: they would tell those servers
+    /// when a superuser looks. The UI's build may have no inline script (angular.json, inlineCritical).
+    /// </summary>
+    private const string ContentSecurityPolicy =
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
     private readonly Assembly _assembly = typeof(AdminUi).Assembly;
     private readonly FrozenDictionary<string, string> _files;
 
@@ -42,6 +51,7 @@ internal sealed class AdminUi
         res.ContentType = ContentTypes.TryGetContentType(path, out var ct) ? ct : "application/octet-stream";
         if (cache) res.Headers.CacheControl = path == "index.html" ? "no-cache" : "public, max-age=31536000, immutable";
         res.Headers.Vary = "Accept-Encoding";
+        if (res.Headers.ContentSecurityPolicy.Count == 0) res.Headers.ContentSecurityPolicy = ContentSecurityPolicy;
         await using var stream = _assembly.GetManifestResourceStream(resource)!;
         if (ctx.Request.Headers.AcceptEncoding.ToString().Contains("br", StringComparison.Ordinal))
         {

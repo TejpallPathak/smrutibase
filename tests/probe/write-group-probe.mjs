@@ -14,7 +14,7 @@ import { Agent, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
-import { exePath, freePort, startServer } from '../lib/servers.mjs';
+import { atOnce, exePath, freePort, startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'sb';
 const agent = new Agent({ keepAlive: true, maxSockets: 128 }); // Windows refuses a connection while 200 others wait to be accepted
@@ -30,7 +30,7 @@ const sender = (base, token) => {
   });
 };
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ': ' + detail : ''}`); if (!ok) process.exitCode = 1; };
-const many = (n, fn) => Promise.all(Array.from({ length: n }, (_, i) => fn(i)));
+const many = (n, fn) => atOnce(n, fn);
 
 let server = await startServer(kind);
 let killedDir;

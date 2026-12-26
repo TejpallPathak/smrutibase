@@ -45,6 +45,9 @@ To test a different SmrutiBase binary, set `SMRUTIBASE_EXE=<path to smrutibase>`
 5. **A failing test is never skipped, loosened or listed as a known difference to make it pass.** A known difference is one somebody decided on, with its reason written beside it.
 6. **A flaky test is a bug.** Fix what is random in it (sort it, mask it, wait for it); don't run it again until it passes. Wait for the event itself, not for a fixed time: `logsStored` (`tests/lib/logs.mjs`) for the request log, `sent` (`tests/lib/smtp.mjs`) for an email, the server's answer to this click in the browser (`saveSettings` in `tests/admin/admin.mjs`), not a text that an earlier click may have left there.
 
+7. **Nothing printed or checked may depend on chance**, such as two requests that happen to meet: make it happen on purpose (a hook that stores the same record first), or leave it out. The job "New and changed tests, many times" runs every new and changed probe, and the admin UI, compat and JS hooks suites when they changed, up to ten times on GitHub's machine (`tools/steady.mjs`). `check.mjs --pr` does the same here with six rounds, on 4, 2 and 1 CPUs in turn. A pass here isn't enough: what never happens on one machine happens on another.
+   What it found on its first day (2026-12-26), as examples: two sign-ins that had to meet, a random password that sometimes began with `-` and became a flag, 500 connections at once where Windows lets 200 wait (use `atOnce` in `tests/lib/servers.mjs`), log entries that a setting deleted, if they were stored by then, files read while the server was still deleting them, and the first of two events that may come in either order. One was a bug in the admin UI (B49).
+
 This holds for the maintainer, for agents, and for every contributor.
 
 ### Which test for which change
@@ -121,7 +124,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the embedded admin UI works, and how its load cost compares with PocketBase's.
 - **What it does:**
   1. **Load cost:** cold loads in new browser contexts, interleaved between the two servers, median of N runs. It measures time to the sign-in form, bytes transferred, and time from sign-in to the collections list.
-  2. **Walk-through:** 41 steps, each checked against the REST API:
+  2. **Walk-through:** 44 steps, each checked against the REST API:
      - sign in
      - open a collection
      - filter
@@ -140,6 +143,7 @@ To see that a new test catches the change, run it once against a build without i
      - auth options on `users`: an identity field without a UNIQUE index is refused, then a `manageRule` and an auth token lifetime save
      - OAuth2 on `users`: a new provider without a client secret is refused, then GitHub saves and `auth-methods` lists it
      - Apple's client secret generator: the server's validation error is shown, then a generated secret fills the secret box and its ES256 signature verifies; Apple saves and `auth-methods` lists it
+     - a saved collection doesn't take you back when you have opened another page meanwhile (B49)
      - settings: an invalid URL is refused, then new values save
      - settings: the batch API is refused while off, enabled on the page, then a batch create works
      - settings: S3 for files and for backups filled in, both test buttons pass, a record file and a backup reach the fake S3 buckets, then S3 is switched off again
@@ -161,6 +165,7 @@ To see that a new test catches the change, run it once against a build without i
      - the SQL console (B37): rows, an error, a change that the API shows, and the earlier queries
      - logs (B37): an entry opens with its data, then every entry is deleted
      - delete a collection (B37): only once its name is typed; one that another collection points to shows the reason
+     - rich text (B48): text typed with styles, a list, a link, a picture and a table is stored as clean HTML; a text nobody changed stays the same to the last character, its scripts don't run, and pasted text is cleaned
      - the installer page (B22), in a signed-out browser: a bad token shows "The installer token is invalid or has expired.", then a static superuser token (from `impersonate`, standing in for the installer's) creates a new superuser and signs in
 
      It also checks that the browser console has no errors.

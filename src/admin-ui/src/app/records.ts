@@ -8,6 +8,7 @@ import { CollectionForm } from './collection-form';
 import { ConfirmName } from './confirm-name';
 import { errorText, Pb } from './pb';
 import { RecordForm } from './record-form';
+import { plainText } from './rich-text-html';
 
 const COLUMNS = 'sb_columns';
 
@@ -223,6 +224,7 @@ export class Records {
   cell(r: RecordModel, f: CollectionField): string {
     const v = r[f.name];
     if (v === null || v === undefined) return '';
+    if (f.type === 'editor') return plainText(String(v)).slice(0, 200);
     return typeof v === 'object' ? JSON.stringify(v) : String(v);
   }
 
@@ -284,8 +286,7 @@ export class Records {
     this.error.set('');
     try {
       await this.pb.client.collections.delete(this.collection()!.id);
-      await this.pb.loadCollections();
-      await this.router.navigate(['/collections']);
+      await this.reloadThenGo(['/collections']);
     } catch (err) {
       this.error.set(errorText(err)); // another collection's relation or view still needs it
     }
@@ -306,8 +307,14 @@ export class Records {
 
   async collectionSaved(c: CollectionModel): Promise<void> {
     this.editingCollection.set(false);
+    await this.reloadThenGo(['/collections', c.name]);
+  }
+
+  /** Whoever has opened another page while the list was loading stays there. */
+  private async reloadThenGo(to: string[]): Promise<void> {
+    const here = this.router.url;
     await this.pb.loadCollections();
-    await this.router.navigate(['/collections', c.name]);
+    if (this.router.url === here) await this.router.navigate(to);
   }
 
   async closeCollectionForm(): Promise<void> {

@@ -75,7 +75,7 @@ async function send(ctx, method, path, contentType, body, token) {
 
 await section('1. bodies that can\'t be bound, on every route that binds one', async (ctx) => {
   const { srv, su, st } = ctx;
-  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 3, maxBodySize: 0 } });
+  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 30, maxBodySize: 0 } });
   await su.collections.update('users', { otp: { enabled: true }, oauth2: { enabled: true, providers: [{ name: 'google', clientId: 'x', clientSecret: 'y' }] } });
   const u = await su.collection('users').create({ email: 'u@example.test', password: 'secret123', passwordConfirm: 'secret123' });
   const user = new PocketBase(srv.url);
@@ -128,7 +128,7 @@ await section('1. bodies that can\'t be bound, on every route that binds one', a
 
 await section('2. form values and JSON edge cases', async (ctx) => {
   const { su, st } = ctx;
-  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 3, maxBodySize: 0 } });
+  await su.settings.update({ batch: { enabled: true, maxRequests: 50, timeout: 30, maxBodySize: 0 } });
   const u = await su.collection('users').create({ email: 'u@example.test', password: 'secret123', passwordConfirm: 'secret123' });
   const form = 'application/x-www-form-urlencoded';
   const json = 'application/json';

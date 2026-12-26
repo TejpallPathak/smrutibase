@@ -476,7 +476,7 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 
 - superuser sign-in
 - a collections list, and a collection editor for fields (each type's options, their order), indexes and rules; view collections with a SQL query box and "Try the query"; for auth collections, `authRule`, `manageRule`, password sign-in with its identity fields, token lifetimes, multi-factor sign-in, the one-time password's lifetime and length, OAuth2 providers (with Apple's client-secret generator) and mapped fields
-- a records table with filter, sort, paging, a column chooser and delete for the ticked records, and a create/edit/duplicate dialog that generates inputs per field type, including a record picker for relations, file uploads with thumbnails and geoPoint (lon/lat); for accounts, the verification and password-reset emails and a sign-in token; view records open read-only
+- a records table with filter, sort, paging, a column chooser and delete for the ticked records, and a create/edit/duplicate dialog that generates inputs per field type, including a record picker for relations, file uploads with thumbnails, geoPoint (lon/lat) and, for editor fields, a rich text editor (2026-12-26, B48); for accounts, the verification and password-reset emails and a sign-in token; view records open read-only
 - an API preview for each collection (2026-12-26, B46): how an app calls it, in JavaScript, Dart and curl, with the collection's own fields, rules and sample answers. Every JavaScript and curl example is run by a probe
 - a collections overview (2026-12-26, B47): a diagram with a line for each relation, and one rule at a time across all collections
 - request logs with filter, errors-only, an hourly chart, each entry's data, and Delete all entries
@@ -492,13 +492,13 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 
 | Admin UI `/_/` | PocketBase | .NET |
 |---|---|---|
-| Cold load to sign-in form | 89–149 ms | 68–86 ms |
-| Sign-in to collections list | 79–86 ms | 73–86 ms |
-| Bytes transferred to sign-in form | 592 KB | 97 KB |
+| Cold load to sign-in form | 89–149 ms | 68–93 ms |
+| Sign-in to collections list | 78–86 ms | 73–88 ms |
+| Bytes transferred to sign-in form | 592 KB | 98 KB |
 | Requests to sign-in form | 14 | 5 |
-| Bytes including the collections list | 646 KB | 127 KB |
+| Bytes including the collections list | 646 KB | 130 KB |
 
-(Ranges are the medians of four separate runs on a quiet PC. The last, 5 loads per server on 2026-12-26 after B46, gave 147 against 86 ms for the cold load, and 81 against 85 ms from sign-in to the collections list. The bytes are from that run too; before B37 they were 93 and 110 KB. The collection editor, the record dialog, the record picker and the API preview load when they are first opened.)
+(Ranges are the medians of five separate runs on a quiet PC. The last, 5 loads per server on 2026-12-26 after B48, gave 149 against 93 ms for the cold load, and 78 against 88 ms from sign-in to the collections list. The bytes are from that run too; before B37 they were 93 and 110 KB. The collection editor, the record dialog, the record picker, the API preview, the collections overview and the rich text editor load when they are first opened.)
 
 **Functional walk-through of the .NET admin UI.** Every action is confirmed through the REST API:
 
@@ -517,6 +517,7 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 | Auth options: an identity field without a UNIQUE index is refused with PocketBase's message, then a `manageRule` and an auth token lifetime save | pass |
 | OAuth2: a new provider without a client secret is refused with PocketBase's message, then GitHub saves and `auth-methods` lists it | pass |
 | OAuth2: Apple's client secret generator shows the server's validation error, then fills in a secret whose ES256 signature verifies; Apple saves and `auth-methods` lists it | pass |
+| A saved collection (B49): whoever opens another page while the list loads stays there | pass |
 | Settings: an invalid URL is refused with PocketBase's message, then valid values save | pass |
 | Backups: restore in the UI; a note added after the backup is gone | pass |
 | Backups: upload, download link, delete | pass |
@@ -539,6 +540,8 @@ The admin UI is an Angular 22 app in `src/admin-ui/`, brotli-compressed and embe
 | SQL console (B37): rows, an error, a change that the API shows, the earlier queries | pass |
 | Logs (B37): an entry opens with its data, then every entry is deleted | pass |
 | Delete a collection (B37): only once its name is typed; one in use shows the reason | pass |
+| Rich text (B48): a heading, bold text, a list in a list, a link, a picture from a collection and a table typed in the editor are stored as clean HTML; an address that would run code is refused | pass |
+| Rich text (B48): a text with unknown markup and scripts is the same to the last character after saving another field, and none of its scripts ran; pasted text loses its styles and scripts; the dialog fits a phone | pass |
 | Browser console errors | none |
 
 The test found and fixed two real bugs:
@@ -902,7 +905,7 @@ Until A3 the ARM rows only proved start-up (`--help`). Since A3 (2026-12-13) the
 | Automatic HTTPS (Let's Encrypt) | yes (`serve domain.com`) | no (behind nginx or Caddy); `serve --https` and domain arguments are refused with an error (2026-12-08) |
 | Superuser CLI | create, upsert, update, delete, OTP | create, upsert, update, delete, otp, ips, with PocketBase's messages and exit codes |
 | Self-update command (`update`) | yes | no: download the new version from the Releases page |
-| Admin UI | full (all of the above) | everything above (section 4; since 2026-12-26 with the API preview, B46, and the relations diagram, B47) but PocketBase's UI extensions, the rich text editor (a text box with HTML) and the map picker (longitude and latitude are typed) |
+| Admin UI | full (all of the above) | everything above (section 4; since 2026-12-26 with the API preview, B46, the relations diagram, B47, and the rich text editor, B48) but PocketBase's UI extensions and the map picker (longitude and latitude are typed) |
 
 **Known differences of the JavaScript hooks:**
 

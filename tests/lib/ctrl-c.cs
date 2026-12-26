@@ -31,10 +31,15 @@ if (args is ["start", var exe, .. var rest])
 if (args is ["send", var target, var which and ("c" or "break")] && uint.TryParse(target, out var pid))
 {
     FreeConsole();
-    if (!AttachConsole(pid))
+    // On a busy machine the new console isn't ready yet when the program in it already answers.
+    for (var tries = 1; !AttachConsole(pid); tries++)
     {
-        Console.Error.WriteLine($"AttachConsole({pid}) failed: error {Marshal.GetLastPInvokeError()}");
-        return 1;
+        if (tries == 100)
+        {
+            Console.Error.WriteLine($"AttachConsole({pid}) failed: error {Marshal.GetLastPInvokeError()}");
+            return 1;
+        }
+        Thread.Sleep(100);
     }
     ConsoleCtrlHandler ignore = _ => true;
     SetConsoleCtrlRoutine(ignore, true);

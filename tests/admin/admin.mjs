@@ -9,7 +9,7 @@ import { generateKeyPairSync, verify } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { startS3 } from '../lib/s3.mjs';
-import { label, setupSchema, startServer } from '../lib/servers.mjs';
+import { label, makePng, setupSchema, startServer } from '../lib/servers.mjs';
 import { mailParts, startSmtp } from '../lib/smtp.mjs';
 
 const arg = (name, fallback) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? fallback;
@@ -530,6 +530,30 @@ try {
     const apple = methods.oauth2?.providers?.find((p) => p.name === 'apple');
     if (!apple?.authURL.includes('client_id=com.example.web')) throw new Error(`auth-methods: ${JSON.stringify(methods.oauth2).slice(0, 200)}`);
     return `"${message.slice(0, 60)}", then a secret that verifies (${claims.exp - claims.iat} s); auth-methods lists ${apple.displayName}`;
+  });
+  await step('a saved collection: whoever has gone to another page meanwhile stays there', async () => {
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'notes' }).click();
+    await page.locator('h1', { hasText: 'notes' }).waitFor();
+    await page.click('button:has-text("Edit collection")');
+    // the list of collections, which the page loads after the save, waits until the settings page is open
+    let release;
+    const held = new Promise((r) => { release = r; }), isList = (url) => url.pathname === '/api/collections';
+    await page.route(isList, async (route) => { await held; await route.continue(); });
+    try {
+      await page.click('button:has-text("Save collection")');
+      await page.locator('button:has-text("Save collection")').waitFor({ state: 'detached' });
+      await page.click('nav[aria-label=System] a:has-text("Settings")');
+      await page.locator('h1', { hasText: 'Settings' }).waitFor();
+      const list = page.waitForResponse((r) => isList(new URL(r.url())));
+      release();
+      await (await list).finished();
+      await page.waitForTimeout(300); // time for a jump that must not happen
+    } finally {
+      release();
+      await page.unroute(isList);
+    }
+    if (!page.url().endsWith('/settings')) throw new Error(`the page went to ${new URL(page.url()).hash}`);
+    return 'the settings page stays open';
   });
   await step('settings: validation error, then save', async () => {
     await page.click('nav[aria-label=System] a:has-text("Settings")');
@@ -1110,6 +1134,136 @@ try {
     const reason = await page.locator('p.error[role=alert]').innerText();
     for (const name of ['ui_source', 'ui_target']) await s.api(`/api/collections/${name}`, { method: 'DELETE' });
     return `deleted; one in use answers "${reason.slice(0, 90)}"`;
+  });
+  await step('rich text: typed with styles, a list, a link, a table and a picture, stored as clean HTML', async () => {
+    const articles = await (await s.api('/api/collections', { method: 'POST', body: JSON.stringify({ name: 'articles', type: 'base', fields: [
+      { name: 'title', type: 'text' }, { name: 'body', type: 'editor', convertURLs: true }, { name: 'pictures', type: 'file', maxSelect: 5, maxSize: 5000000, mimeTypes: ['image/png'], thumbs: ['100x100'] }] }) })).json();
+    if (!articles.id) throw new Error(JSON.stringify(articles));
+    const form = new FormData();
+    form.append('title', 'a picture');
+    form.append('pictures', new Blob([await makePng(60, 40)], { type: 'image/png' }), 'red.png');
+    const picture = await (await fetch(`${s.url}/api/collections/articles/records`, { method: 'POST', headers: { authorization: s.token }, body: form })).json();
+    await page.goto(`${s.url}/_/#/collections/articles`);
+    await page.reload();
+    await page.locator('h1', { hasText: 'articles' }).waitFor();
+    await page.click('button:has-text("New record")');
+    const dialog = page.locator('dialog[open]'), tool = (name) => dialog.locator(`[role=toolbar] button[aria-label="${name}"]`);
+    const text = page.frameLocator('dialog[open] iframe').locator('body[contenteditable=true]'), panel = dialog.locator('.panel');
+    const write = (words) => page.keyboard.type(words);
+    await dialog.locator('input[name=title]').fill('written here');
+    await text.click();
+    await write('Title');
+    await dialog.locator('select[aria-label=Style]').selectOption('h2');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await write('one ');
+    await page.keyboard.press('ControlOrMeta+b');
+    await write('two');
+    await dialog.locator('[role=toolbar] button[aria-label=Bold][aria-pressed=true]').waitFor({ timeout: 5000 });
+    await tool('Bold').click();
+    await page.keyboard.press('Enter');
+    await write('item');
+    await tool('Bullet list').click();
+    await page.keyboard.press('Enter'); // the caret stayed at the end of the line
+    await write('inner');
+    await tool('More indent').click();
+    await page.keyboard.press('Enter');
+    await tool('Less indent').click();
+    await page.keyboard.press('Enter'); // out of the list
+    // an address: one that would run code is refused; Enter sets the link and doesn't save the record; Escape closes only the row
+    await tool('Link').click();
+    await panel.locator('input[aria-label=Address]').fill('javascript:alert(1)');
+    await page.keyboard.press('Enter');
+    await dialog.locator('[role=alert]', { hasText: 'Type an address' }).waitFor({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'detached', timeout: 5000 });
+    await tool('Link').click();
+    await panel.locator('input[aria-label=Address]').fill('example.com/x');
+    await panel.locator('label', { hasText: 'in a new tab' }).click();
+    await panel.locator('input[aria-label=Address]').press('Enter');
+    await panel.waitFor({ state: 'detached', timeout: 5000 });
+    // a picture of a collection, by its thumbnail
+    await tool('Picture, video or sound').click();
+    await panel.locator('input[aria-label=Description]').fill('Red "one"');
+    await panel.locator('select[aria-label="From a collection"]').selectOption('articles');
+    await panel.locator('.media button').click();
+    await page.frameLocator('dialog[open] iframe').locator('img').waitFor({ timeout: 5000 });
+    await tool('Table').click();
+    await panel.locator('label', { hasText: 'Rows' }).locator('input').fill('1');
+    await panel.locator('label', { hasText: 'Columns' }).locator('input').fill('1');
+    await panel.locator('button', { hasText: 'Insert' }).click();
+    await write('a1'); // the caret is in the first cell
+    await panel.locator('button', { hasText: 'Add a row' }).click();
+    await write('a2');
+    await panel.locator('button', { hasText: 'Add a column' }).click();
+    await tool('Undo').click();
+    await dialog.locator('button[type=submit]').click();
+    await dialog.waitFor({ state: 'detached', timeout: 10_000 });
+    const { body } = (await (await s.api(`/api/collections/articles/records?filter=${encodeURIComponent("title = 'written here'")}`)).json()).items[0];
+    const expected = '<h2>Title</h2><p>one <b>two</b></p><ul><li>item<ul><li>inner</li></ul></li></ul>'
+      + `<p><a href="https://example.com/x" target="_blank" rel="noopener">https://example.com/x</a><img src="/api/files/${picture.collectionId}/${picture.id}/${picture.pictures[0]}" alt="Red &quot;one&quot;"></p>`
+      + '<table border="1" style="border-collapse: collapse; width: 100%;"><tbody><tr><td>a1</td></tr><tr><td>a2</td></tr></tbody></table>';
+    if (body.replaceAll('&nbsp;', ' ') !== expected) throw new Error(`stored: ${body}`);
+    // the table of records shows the words
+    await page.locator('tbody td', { hasText: /^Title one two item inner/ }).waitFor({ timeout: 5000 });
+    return `${body.length} characters`;
+  });
+  await step("rich text: what nobody changed stays as it was, a stored script doesn't run, pasted text is cleaned", async () => {
+    const policy = (await fetch(`${s.url}/_/`)).headers.get('content-security-policy') ?? '';
+    if (!/script-src 'self';/.test(policy) || /script-src[^;]*unsafe/.test(policy)) throw new Error(`the page's Content-Security-Policy: ${policy}`);
+    const errorsBefore = consoleErrors.length;
+    const ran = "top.document.title='it ran';parent.document.title='it ran'";
+    const stored = `<div class="card" data-x="1"><custom-tag y>kept</custom-tag><!-- note --><pre>  a\n b</pre></div>\r\n<p>end<br></p><img src="x" onerror="${ran}">`
+      + `<svg onload="${ran}"></svg><script>${ran}</script><a href="javascript:${ran}">link</a><details open ontoggle="${ran}">more</details><iframe srcdoc="<script>${ran}</script>"></iframe>`;
+    const add = async (title, body) => (await (await s.api('/api/collections/articles/records', { method: 'POST', body: JSON.stringify({ title, body }) })).json()).id;
+    const read = async (id) => (await (await s.api(`/api/collections/articles/records/${id}`)).json()).body;
+    const [odd, whole, empty] = [await add('odd', stored), await add('whole page', '<!doctype html><html><head><title>t</title></head><body><p>x</p></body></html>'), await add('empty', '')];
+    await page.reload();
+    const dialog = page.locator('dialog[open]'), text = page.frameLocator('dialog[open] iframe').locator('body[contenteditable=true]');
+    const open = async (id) => { await page.locator('tbody tr', { hasText: id }).click(); await dialog.waitFor(); };
+    const save = async () => { await dialog.locator('button[type=submit]').click(); await dialog.waitFor({ state: 'detached', timeout: 10_000 }); };
+    await open(odd);
+    await text.locator('details[open]').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300); // time for a script that must not run
+    await dialog.locator('input[name=title]').fill('odd, with a new title');
+    await save();
+    if (await read(odd) !== stored) throw new Error(`the text changed: ${await read(odd)}`);
+    if (/it ran/.test(await page.title())) throw new Error('a script of the stored text ran');
+    // a whole page can only be edited as HTML: the frame would drop its head
+    await open(whole);
+    await dialog.locator('textarea[name=body]').waitFor({ timeout: 5000 });
+    await dialog.locator('button[aria-label=HTML][aria-disabled=true]').waitFor({ timeout: 5000 });
+    await dialog.locator('textarea[name=body]').fill('<!doctype html><html><head></head><body>y</body></html>');
+    await save();
+    if (await read(whole) !== '<!doctype html><html><head></head><body>y</body></html>') throw new Error(`the page became ${await read(whole)}`);
+    await open(empty);
+    await text.click();
+    await text.evaluate((body, html) => {
+      const data = new DataTransfer();
+      data.setData('text/html', html);
+      body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }, `<style>p{color:red}</style><p class="MsoNormal" style="color:red" onclick="${ran}">Pasted <span style="font-weight:700">bold</span><o:p></o:p></p><script>${ran}</script><p><a href="javascript:${ran}">a</a><!-- c --></p>`);
+    await save();
+    const pasted = (await read(empty)).replaceAll('&nbsp;', ' ');
+    if (pasted !== '<p>Pasted <strong>bold</strong></p><p><a>a</a></p>') throw new Error(`pasted: ${pasted}`);
+    // on a phone, the dialog and the buttons fit the screen
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 800 });
+    try {
+      await open(empty);
+      await text.waitFor();
+      const box = await dialog.boundingBox(), wide = await dialog.evaluate((d) => d.scrollWidth - d.clientWidth);
+      if (box.x < 0 || box.x + box.width > 390 || wide > 0) throw new Error(`the dialog is ${box.width} px wide on a screen of 390, and its content ${wide} px wider`);
+      await dialog.locator('button', { hasText: 'Cancel' }).click();
+    } finally {
+      await page.setViewportSize(size);
+    }
+    // the browser says what it blocked: the scripts, and the picture that isn't there
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/Blocked script execution|Content Security Policy|status of 404/.test(m)));
+    await s.api('/api/collections/articles', { method: 'DELETE' });
+    await page.goto(`${s.url}/_/#/collections`);
+    await page.reload();
+    return 'the odd text is the same to the last character';
   });
   await step('installer page: a bad token is refused, a static token creates a superuser and signs in', async () => {
     // The server opens #/pbinstall/{token} on its first start with a 30-minute token of its installer superuser; here a

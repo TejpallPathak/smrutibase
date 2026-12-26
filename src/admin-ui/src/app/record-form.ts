@@ -1,15 +1,16 @@
-import { Component, ElementRef, inject, input, OnInit, output, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, inject, input, OnInit, output, signal, viewChild, viewChildren } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CollectionField, CollectionModel, RecordModel } from 'pocketbase';
 import { errorText, Pb } from './pb';
 import { RecordPicker } from './record-picker';
+import { RichText } from './rich-text';
 
 /** Create/edit form generated from the collection's fields, shown in a native modal dialog. */
 @Component({
   selector: 'sb-record-form',
-  imports: [FormsModule, RecordPicker],
+  imports: [FormsModule, RecordPicker, RichText],
   template: `
-    <dialog #dialog aria-labelledby="record-form-title" (cancel)="cancelled.emit()" (close)="cancelled.emit()">
+    <dialog #dialog [class.wide]="hasText" aria-labelledby="record-form-title" (cancel)="cancelled.emit()" (close)="cancelled.emit()">
       <form class="form" (ngSubmit)="save()">
         <h2 id="record-form-title">{{ readOnly() ? current()!.id : current() ? 'Edit ' + current()!.id : 'New record' }} <span class="muted">in {{ collection().name }}</span></h2>
         <fieldset class="plain" [disabled]="readOnly()">
@@ -20,7 +21,11 @@ import { RecordPicker } from './record-picker';
               @case ('bool') { <input type="checkbox" [id]="'rf-' + f.name" [name]="f.name" [attr.name]="f.name" [(ngModel)]="values[f.name]" /> }
               @case ('number') { <input type="number" step="any" [id]="'rf-' + f.name" [name]="f.name" [attr.name]="f.name" [(ngModel)]="values[f.name]" /> }
               @case ('json') { <textarea [id]="'rf-' + f.name" spellcheck="false" [name]="f.name" [attr.name]="f.name" rows="4" [(ngModel)]="values[f.name]"></textarea> }
-              @case ('editor') { <textarea [id]="'rf-' + f.name" [name]="f.name" [attr.name]="f.name" rows="6" [(ngModel)]="values[f.name]"></textarea> }
+              @case ('editor') {
+                @defer (on immediate) {
+                  <sb-rich-text #rich [name]="f.name" [start]="values[f.name]" [readOnly]="readOnly()" [convertUrls]="!!f['convertURLs']" />
+                } @error { <textarea [id]="'rf-' + f.name" [name]="f.name" [attr.name]="f.name" rows="6" [(ngModel)]="values[f.name]"></textarea> }
+              }
               @case ('select') {
                 <select [id]="'rf-' + f.name" [name]="f.name" [attr.name]="f.name" [multiple]="(f['maxSelect'] ?? 1) > 1" [(ngModel)]="values[f.name]">
                   @if ((f['maxSelect'] ?? 1) <= 1) { <option value="">—</option> }
@@ -99,6 +104,7 @@ import { RecordPicker } from './record-picker';
   `,
   styles: `
     dialog { width: min(40rem, 95vw); border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; background: var(--bg); color: var(--fg); }
+    dialog.wide { width: min(63rem, 95vw); }
     dialog::backdrop { background: rgb(0 0 0 / .4); }
     .form { display: grid; gap: .75rem; }
     h2 { margin: 0; font-size: 1.1rem; }
@@ -129,6 +135,7 @@ export class RecordForm implements OnInit {
   readonly saved = output<void>();
   readonly cancelled = output<void>();
   private readonly dialog = viewChild.required<ElementRef<HTMLDialogElement>>('dialog');
+  private readonly rich = viewChildren<RichText>('rich');
 
   readonly busy = signal(false);
   readonly error = signal('');
@@ -142,6 +149,7 @@ export class RecordForm implements OnInit {
   // A file token for the protected files' thumbnails; a click on a file asks for a new one, as they last 3 minutes.
   readonly fileToken = signal('');
   editable: CollectionField[] = [];
+  hasText = false;
   values: Record<string, any> = {};
   password = '';
   passwordConfirm = '';
@@ -151,6 +159,7 @@ export class RecordForm implements OnInit {
   ngOnInit(): void {
     const skip = new Set(['id', 'password', 'tokenKey', 'created', 'updated']);
     this.editable = this.collection().fields.filter((f) => !skip.has(f.name) && f.type !== 'autodate');
+    this.hasText = this.editable.some((f) => f.type === 'editor');
     const r = this.record();
     this.current.set(r);
     if (r && this.editable.some((f) => f.type === 'file' && f['protected'])) void this.pb.client.files.getToken().then((t) => this.fileToken.set(t), () => undefined);
@@ -257,6 +266,7 @@ export class RecordForm implements OnInit {
     this.busy.set(true);
     this.error.set('');
     try {
+      for (const text of this.rich()) this.values[text.name()] = text.read();
       const body: Record<string, any> = {};
       for (const f of this.editable) {
         if (f.type === 'file') continue;
