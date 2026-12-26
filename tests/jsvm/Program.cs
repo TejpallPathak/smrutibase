@@ -196,6 +196,33 @@ using (var vm = new JsVm())
 }
 
 // ---- Strings both ways --------------------------------------------------------------------------------------------
+// ---- the time zone of a date (tools/quickjs/glue.c): Windows' rules for some places, asked in 2026 -----------------------
+
+{
+    // bias, standard bias, daylight bias, then the changes to standard and to daylight time: month, weekday, week, h, m, s
+    int[] pacific = [480, 0, -60, 11, 0, 1, 2, 0, 0, 3, 0, 2, 2, 0, 0];
+    int[] berlin = [-60, 0, -60, 10, 0, 5, 3, 0, 0, 3, 0, 5, 2, 0, 0];
+    int[] sydney = [-600, 0, -60, 4, 0, 1, 3, 0, 0, 10, 0, 1, 2, 0, 0];
+    int[] kolkata = [-330, 0, -60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    string Offsets(int[] zone, params string[] times) => string.Join(" ", times.Select(t =>
+        Native.sb_js_zone_offset(DateTimeOffset.Parse(t, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal).ToUnixTimeMilliseconds(), 2026, zone)));
+    Equal("zone: summer and winter", "480 420 480 420", Offsets(pacific, "2026-01-15", "2026-07-15", "2026-12-15", "2001-05-01T07:00:00Z"));
+    Equal("zone: the hours of the change", "480 420 420 480", Offsets(pacific, "2026-03-08T09:59:59.999Z", "2026-03-08T10:00:00Z", "2026-11-01T08:59:59.999Z", "2026-11-01T09:00:00Z"));
+    Equal("zone: the last week of a month", "-60 -120 -120 -60", Offsets(berlin, "2026-03-29T00:59:59Z", "2026-03-29T01:00:00Z", "2026-10-25T00:59:59Z", "2026-10-25T01:00:00Z"));
+    Equal("zone: south of the equator", "-660 -660 -600 -600 -660 -660", Offsets(sydney, "2026-01-01", "2026-04-04T15:59:59Z", "2026-04-04T16:00:00Z", "2026-10-03T15:59:59Z", "2026-10-03T16:00:00Z", "2026-12-31T23:59:59Z"));
+    Equal("zone: 100 years on each side", "480 420 420 480 480", Offsets(pacific, "1925-07-01", "1926-07-01", "2125-07-01", "2126-07-01", "0001-01-01"));
+    Equal("zone: before 1970", "480 420 480 480", Offsets(pacific, "1969-12-31T23:59:59.999Z", "1969-07-01", "1969-01-01", "1960-02-29"));
+    Equal("zone: no summer time", "-330 -330 -330", Offsets(kolkata, "2026-01-15", "2026-07-15", "1900-01-01"));
+}
+
+using (var vm = new JsVm())
+{
+    // this computer's own zone, whatever it is: every month of this year
+    var year = DateTime.Now.Year;
+    var expected = string.Join(",", Enumerable.Range(1, 12).Select(m => -(int)TimeZoneInfo.Local.GetUtcOffset(new DateTime(year, m, 15, 12, 0, 0, DateTimeKind.Local)).TotalMinutes));
+    Equal("zone: this computer's", expected, Run(vm, $"Array.from({{ length: 12 }}, (_, m) => new Date({year}, m, 15, 12).getTimezoneOffset()).join()"));
+}
+
 using (var vm = new JsVm())
 {
     string[] samples = ["", "plain ascii", "é café", "स्मृति", "emoji 😀 pair", "a\0b", new string('x', 100_000), "ÿĀ", "\uD800 lone high", "lone low \uDC00", "end \uD83D"];

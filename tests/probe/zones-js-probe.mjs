@@ -1,7 +1,8 @@
 // Time zones in a hook (new Timezone, DateTime with a zone, time.in, zone, zoneBounds, isDST), as Go reads its zone files.
 // The zones are made here and given to both servers as a ZONEINFO archive and as a folder, so the lines are the same on
 // every system: past changes, the rule for the years after the last change (every form of the TZ text), zones without
-// changes, and broken files. One line per zone and moment; run it with pb and sb and diff the two outputs:
+// changes, and broken files; then JavaScript's own dates in the computer's zone (only a computer with summer time shows
+// much there: GitHub's Windows ARM64 machines have US Pacific time). One line per zone and moment; run it with pb and sb and diff the two outputs:
 //   node tests/probe/zones-js-probe.mjs pb > pb.txt; node tests/probe/zones-js-probe.mjs sb > sb.txt
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,6 +90,14 @@ routerAdd("POST", "/zones", (e) => {
     } catch (err) { out.push(name + " throws " + err) }
   }
   return e.json(200, out)
+})
+routerAdd("GET", "/here", (e) => {
+  const out = []
+  for (const year of [1975, 2001, 2026, 2050]) for (let month = 0; month < 12; month++) {
+    const local = new Date(year, month, 1, 12, 30), utc = new Date(Date.UTC(year, month, 1, 12, 30))
+    out.push(local.toISOString() + " " + local.getTimezoneOffset() + " " + utc.getDate() + "." + utc.getHours() + ":" + utc.getMinutes() + " " + new Date(year + "-0" + (month % 9 + 1) + "-20T08:00:00").getTime())
+  }
+  return e.json(200, out)
 })`);
 
 const names = [...Object.keys(zones), 'Test/None', '', 'UTC', '../Test/Middle', '/Test/Middle', 'Test\\Middle', 'test/middle', 'Test'];
@@ -99,7 +108,8 @@ try {
       const wanted = source === 'archive' ? names : ['Test/Middle', 'Test/Fixed', 'Test/South', 'Broken/Text', 'Broken/Empty', 'Test/None', 'Test', '../Test/Middle'];
       const answer = await (await fetch(server.url + '/zones', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ names: wanted }) })).json();
       if (!Array.isArray(answer)) throw new Error(source + ': ' + JSON.stringify(answer));
-      return answer.map((l) => `${source}: ${l}`);
+      const here = source === 'archive' ? await (await fetch(server.url + '/here')).json() : [];
+      return [...answer.map((l) => `${source}: ${l}`), ...here.map((l) => `the computer's zone: ${l}`)];
     } finally { await server.stop(); }
   }));
   for (const lines of parts) for (const l of lines) console.log(l);

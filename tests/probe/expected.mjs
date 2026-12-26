@@ -147,5 +147,5 @@ export const expected = {
   'vm-memory': { check: true, seconds: 30, args: ['sb', '4000', '--most=30'] },
   'webp-thumbs': { seconds: 28, lines: 540, ignore: [/^(pb|sb): first requests/] },
   'write-group': { check: true, seconds: 15, lines: 9 },
-  'zones-js': { seconds: 7, lines: 2297 },
+  'zones-js': { seconds: 7, lines: 2345 },
 };

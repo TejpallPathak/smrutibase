@@ -365,7 +365,7 @@ To see that a new test catches the change, run it once against a build without i
      - promise jobs, use from many threads one after another, use from a second thread refused, 8 VMs in parallel, and a leak check over 3,000 rounds (objects, strings, atoms, allocations and handles)
   4. Prints the stack table (the JS stack each kind of thread gets and the recursion depth it reaches) and a timing table.
 - **Run:** `node tests/jsvm/jsvm.mjs` (`--rid=<rid>` to build for another target where the compiler allows it; `--quickjs-lib=<path>` to use a library built elsewhere, as the distro containers do; `--no-build` to run the last build again)
-- **Pass:** the last line reads `jsvm: all checks passed (257 checks)`.
+- **Pass:** the last line reads `jsvm: all checks passed (265 checks)`.
 - **Last result:** 233/233 on Windows x64 (2026-12-25), with 0 IL/AOT warnings. In CI it passes on Linux x64 and ARM64, Windows ARM64 and macOS, and the distro builds pass on Ubuntu 20.04 and 24.04, Debian 11, AlmaLinux 8, Fedora and two Alpine versions. With the server's 16 MB thread stacks, JavaScript recursed 15,634 levels on Fedora, 22,929 on Alpine and 3,710 on Windows, where MSVC gives the interpreter loop larger stack frames.
 
 ### 4f. JavaScript hooks: `tests/jshooks/`
@@ -450,7 +450,7 @@ To see that a new test catches the change, run it once against a build without i
   - `values-js-probe.mjs` (B43, 2026-12-25: large whole numbers, and the values of records and query rows in templates, 409 lines)
   - `file-types-probe.mjs` (B44, 2026-12-25: the detected type of 2,214 files made by the probe)
   - `api-preview-probe.mjs` (B46, 2026-12-26: the examples and sample answers of the admin UI's API preview, for 12 kinds of collection. It needs `curl`. A third argument names one collection, and a line with `WRONG` says what isn't true)
-  - `zones-js-probe.mjs` (B44, 2026-12-25: time zones from an archive and a folder made by the probe, 2,297 lines)
+  - `zones-js-probe.mjs` (B44, 2026-12-25: time zones from an archive and a folder made by the probe, and JavaScript's dates in the computer's own zone, 2,345 lines)
   - `bytes-js-probe.mjs` (B44, 2026-12-25: bytes that aren't valid text, and BMP thumbnails, 370 lines)
   - `exports-js-probe.mjs` (B55, 2026-12-26: 94 kinds of JavaScript values given to 16 places that take any value: an answer, text, each kind of field, the store, the log, a query, a template)
   - `buffers-js-probe.mjs` (B55, 2026-12-26: 24 kinds of buffers given to every method that reads into one or writes one, 408 lines)

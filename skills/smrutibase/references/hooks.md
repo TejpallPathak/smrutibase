@@ -101,4 +101,5 @@ cronAdd("deleteFinishedNotes", "0 3 * * *", () => {
 - Deep recursion ends with a RangeError after a few thousand calls.
 - In version 0.1.1 and older, a `Set`, a `Map` or a typed array reached `e.json`, a JSON field and the store as an empty or an odd object. Give them an array there: `[...set]`, `Object.fromEntries(map)`.
 - In version 0.1.1 and older, `unmarshal(data, model)` left a `DynamicModel` and an `arrayOf(...)` empty, and an object given to a part of a collection or of the settings (`collection.passwordAuth = { enabled: false }`) was ignored. Set the values one by one there: `collection.passwordAuth.enabled = false`.
+- In version 0.1.1 and older, on a Windows computer with summer time, JavaScript's local dates (`new Date(2026, 6, 1)`, `getHours()`) can be an hour off for days in the other half of the year. Use UTC there: `Date.UTC(...)`, `getUTCHours()`, or `new DateTime(...)`.
 - The full list is in section 8 of https://github.com/TejpallPathak/smrutibase/blob/main/docs/RESULTS.md.

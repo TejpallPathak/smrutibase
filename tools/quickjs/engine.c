@@ -21,6 +21,8 @@
  *
  * sb_js_set_host_equal: how two objects for Go values are compared (below).
  *
+ * sb_zone_at: the time zone of a date on Windows (below).
+ *
  * MIT license, Copyright (c) 2026 Tejpal Pathak (LICENSE).
  */
 #include "quickjs.h"
@@ -40,9 +42,41 @@ static bool sb_same_value(JSContext *ctx, JSValueConst a, JSValueConst b);
 #define SB_EQ_JS_EQ_SAME_VALUE(ctx, a, b, mode) sb_same_value(ctx, a, b)
 #define SB_EQ_JS_EQ_SAME_VALUE_ZERO(ctx, a, b, mode) sb_strict_eq(ctx, a, b, true)
 
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <windows.h>
+
+/*
+ * On Windows the engine's getTimezoneOffset(time) asks GetTimeZoneInformation, which only knows whether it is daylight time
+ * now: in winter every date in summer is an hour off, and the other way round. This macro puts sb_zone_at there, with the
+ * function's own argument, and gives it the offset at that time (glue.c), as goja has it from Go.
+ */
+int sb_js_zone_offset(int64_t ms, int this_year, const int *zone);
+
+static DWORD sb_zone_at(int64_t time, TIME_ZONE_INFORMATION *t)
+{
+    SYSTEMTIME now, *s = &t->StandardDate, *d = &t->DaylightDate;
+    DWORD r = GetTimeZoneInformation(t);
+    if (r == TIME_ZONE_ID_INVALID)
+        return r;
+    GetSystemTime(&now);
+    {
+        const int zone[] = {
+            t->Bias, t->StandardBias, t->DaylightBias,
+            s->wMonth, s->wDayOfWeek, s->wDay, s->wHour, s->wMinute, s->wSecond,
+            d->wMonth, d->wDayOfWeek, d->wDay, d->wHour, d->wMinute, d->wSecond,
+        };
+        t->Bias = sb_js_zone_offset(time, now.wYear, zone);
+    }
+    return TIME_ZONE_ID_STANDARD;
+}
+#define GetTimeZoneInformation(t) sb_zone_at(time, t)
+#endif
+
 #include "quickjs-amalgam.c"
 
 #undef js_strict_eq2
+#undef GetTimeZoneInformation
 
 #if defined(_WIN32)
 #define SB_ENGINE_EXPORT
