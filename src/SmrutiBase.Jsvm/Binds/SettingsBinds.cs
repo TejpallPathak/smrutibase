@@ -11,15 +11,15 @@ namespace SmrutiBase.Jsvm.Binds;
 internal static class SettingsBinds
 {
     internal static readonly JsClass<AppSettings> SettingsClass = new JsClass<AppSettings>("Settings")
-        .Value("smtp", s => s.Smtp)
-        .Value("backups", s => s.Backups)
-        .Value("s3", s => s.S3)
-        .Value("meta", s => s.Meta)
-        .Value("rateLimits", s => s.RateLimits)
-        .Value("trustedProxy", s => s.TrustedProxy)
-        .Value("batch", s => s.Batch)
-        .Value("logs", s => s.Logs)
-        .List("superuserIPs", SliceKind.Strings, s => s.SuperuserIPs, (s, v) => s.SuperuserIPs = Strings(v))
+        .Part("smtp", "core.SMTPConfig", s => s.Smtp)
+        .Part("backups", "core.BackupsConfig", s => s.Backups)
+        .Part("s3", "core.S3Config", s => s.S3)
+        .Part("meta", "core.MetaConfig", s => s.Meta)
+        .Part("rateLimits", "core.RateLimitsConfig", s => s.RateLimits)
+        .Part("trustedProxy", "core.TrustedProxyConfig", s => s.TrustedProxy)
+        .Part("batch", "core.BatchConfig", s => s.Batch)
+        .Part("logs", "core.LogsConfig", s => s.Logs)
+        .Words("superuserIPs", s => s.SuperuserIPs, (s, v) => s.SuperuserIPs = v)
         .Method("isNew", 0, (c, s) => JSValue.Bool(s.IsNew))
         .Action("markAsNew", 0, (c, s) => s.MarkAsNew())
         .Action("markAsNotNew", 0, (c, s) => s.MarkAsNotNew())
@@ -58,14 +58,14 @@ internal static class SettingsBinds
     internal static JSValue Throw(ErrorTree errors) => errors.IsEmpty ? JSValue.Undefined : throw new ValidationException(errors);
 
     internal static readonly JsClass<SmtpSettings> SmtpClass = new JsClass<SmtpSettings>("SMTPConfig")
-        .Value("enabled", x => x.Enabled, (x, v) => x.Enabled = GoCast.ToBool(v))
-        .Value("port", x => x.Port, (x, v) => x.Port = GoCast.ToInt64(v))
-        .Value("host", x => x.Host, (x, v) => x.Host = GoCast.ToString(v))
-        .Value("username", x => x.Username, (x, v) => x.Username = GoCast.ToString(v))
-        .Value("password", x => x.Password, (x, v) => x.Password = GoCast.ToString(v))
-        .Value("authMethod", x => x.AuthMethod, (x, v) => x.AuthMethod = GoCast.ToString(v))
-        .Value("tls", x => x.Tls, (x, v) => x.Tls = GoCast.ToBool(v))
-        .Value("localName", x => x.LocalName, (x, v) => x.LocalName = GoCast.ToString(v))
+        .Flag("enabled", x => x.Enabled, (x, v) => x.Enabled = v)
+        .Whole("port", x => x.Port, (x, v) => x.Port = v)
+        .Text("host", x => x.Host, (x, v) => x.Host = v)
+        .Text("username", x => x.Username, (x, v) => x.Username = v)
+        .Text("password", x => x.Password, (x, v) => x.Password = v)
+        .Text("authMethod", x => x.AuthMethod, (x, v) => x.AuthMethod = v)
+        .Flag("tls", x => x.Tls, (x, v) => x.Tls = v)
+        .Text("localName", x => x.LocalName, (x, v) => x.LocalName = v)
         .JsonFields()
         .MarshalJson(x => GoJsonWriter.Text(w =>
         {
@@ -83,37 +83,37 @@ internal static class SettingsBinds
         .Method("validate", 0, (_, x) => Check("smtp", s => s.Smtp = x));
 
     internal static readonly JsClass<S3Settings> S3Class = new JsClass<S3Settings>("S3Config")
-        .Value("enabled", x => x.Enabled, (x, v) => x.Enabled = GoCast.ToBool(v))
-        .Value("bucket", x => x.Bucket, (x, v) => x.Bucket = GoCast.ToString(v))
-        .Value("region", x => x.Region, (x, v) => x.Region = GoCast.ToString(v))
-        .Value("endpoint", x => x.Endpoint, (x, v) => x.Endpoint = GoCast.ToString(v))
-        .Value("accessKey", x => x.AccessKey, (x, v) => x.AccessKey = GoCast.ToString(v))
-        .Value("secret", x => x.Secret, (x, v) => x.Secret = GoCast.ToString(v))
-        .Value("forcePathStyle", x => x.ForcePathStyle, (x, v) => x.ForcePathStyle = GoCast.ToBool(v))
+        .Flag("enabled", x => x.Enabled, (x, v) => x.Enabled = v)
+        .Text("bucket", x => x.Bucket, (x, v) => x.Bucket = v)
+        .Text("region", x => x.Region, (x, v) => x.Region = v)
+        .Text("endpoint", x => x.Endpoint, (x, v) => x.Endpoint = v)
+        .Text("accessKey", x => x.AccessKey, (x, v) => x.AccessKey = v)
+        .Text("secret", x => x.Secret, (x, v) => x.Secret = v)
+        .Flag("forcePathStyle", x => x.ForcePathStyle, (x, v) => x.ForcePathStyle = v)
         .JsonFields()
         .Method("validate", 0, (_, x) => Check("s3", s => s.S3 = x));
 
     internal static readonly JsClass<BackupsSettings> BackupsClass = new JsClass<BackupsSettings>("BackupsConfig")
-        .Value("cron", x => x.Cron, (x, v) => x.Cron = GoCast.ToString(v))
-        .Value("cronMaxKeep", x => x.CronMaxKeep, (x, v) => x.CronMaxKeep = GoCast.ToInt64(v))
-        .Value("s3", x => x.S3)
+        .Text("cron", x => x.Cron, (x, v) => x.Cron = v)
+        .Whole("cronMaxKeep", x => x.CronMaxKeep, (x, v) => x.CronMaxKeep = v)
+        .Part("s3", "core.S3Config", x => x.S3)
         .JsonFields()
         .Method("validate", 0, (_, x) => Check("backups", s => s.Backups = x));
 
     internal static readonly JsClass<MetaSettings> MetaClass = new JsClass<MetaSettings>("MetaConfig")
-        .Value("accentColor", x => x.AccentColor, (x, v) => x.AccentColor = GoCast.ToString(v))
-        .Value("appName", x => x.AppName, (x, v) => x.AppName = GoCast.ToString(v))
-        .Value("appURL", x => x.AppUrl, (x, v) => x.AppUrl = GoCast.ToString(v))
-        .Value("senderName", x => x.SenderName, (x, v) => x.SenderName = GoCast.ToString(v))
-        .Value("senderAddress", x => x.SenderAddress, (x, v) => x.SenderAddress = GoCast.ToString(v))
-        .Value("hideControls", x => x.HideControls, (x, v) => x.HideControls = GoCast.ToBool(v))
+        .Text("accentColor", x => x.AccentColor, (x, v) => x.AccentColor = v)
+        .Text("appName", x => x.AppName, (x, v) => x.AppName = v)
+        .Text("appURL", x => x.AppUrl, (x, v) => x.AppUrl = v)
+        .Text("senderName", x => x.SenderName, (x, v) => x.SenderName = v)
+        .Text("senderAddress", x => x.SenderAddress, (x, v) => x.SenderAddress = v)
+        .Flag("hideControls", x => x.HideControls, (x, v) => x.HideControls = v)
         .JsonFields()
         .Method("validate", 0, (_, x) => Check("meta", s => s.Meta = x));
 
     internal static readonly JsClass<RateLimitsSettings> RateLimitsClass = new JsClass<RateLimitsSettings>("RateLimitsConfig")
-        .List("rules", SliceKind.Of("core.RateLimitRule", v => v is null ? new RateLimitRule() : RuleOf(v), () => new RateLimitRule()), x => x.Rules, (x, v) => x.Rules = Rules(v))
-        .List("excludedIPs", SliceKind.Strings, x => x.ExcludedIPs, (x, v) => x.ExcludedIPs = Strings(v))
-        .Value("enabled", x => x.Enabled, (x, v) => x.Enabled = GoCast.ToBool(v))
+        .Parts("rules", "core.RateLimitRule", x => x.Rules, (x, v) => x.Rules = v)
+        .Words("excludedIPs", x => x.ExcludedIPs, (x, v) => x.ExcludedIPs = v)
+        .Flag("enabled", x => x.Enabled, (x, v) => x.Enabled = v)
         .JsonFields()
         .Method("findRateLimitRule", 2, (c, x) =>
         {
@@ -125,10 +125,10 @@ internal static class SettingsBinds
 
     /// <summary>A rate limit rule; its string form is its JSON, as PocketBase's RateLimitRule.String().</summary>
     internal static readonly JsClass<RateLimitRule> RateLimitRuleClass = new JsClass<RateLimitRule>("RateLimitRule")
-        .Value("label", x => x.Label, (x, v) => x.Label = GoCast.ToString(v))
-        .Value("audience", x => x.Audience, (x, v) => x.Audience = GoCast.ToString(v))
-        .Value("duration", x => x.Duration, (x, v) => x.Duration = GoCast.ToInt64(v))
-        .Value("maxRequests", x => x.MaxRequests, (x, v) => x.MaxRequests = GoCast.ToInt64(v))
+        .Text("label", x => x.Label, (x, v) => x.Label = v)
+        .Text("audience", x => x.Audience, (x, v) => x.Audience = v)
+        .Whole("duration", x => x.Duration, (x, v) => x.Duration = v)
+        .Whole("maxRequests", x => x.MaxRequests, (x, v) => x.MaxRequests = v)
         .Method("durationTime", 0, (c, x) => c.Return(new GoDurationValue(x.Duration * 1_000_000_000)))
         .Method("string", 0, (c, x) => c.Vm.NewString(RuleJson(x)))
         .Method("validate", 0, (_, x) =>
@@ -141,25 +141,25 @@ internal static class SettingsBinds
         .Stringer(RuleJson);
 
     internal static readonly JsClass<TrustedProxySettings> TrustedProxyClass = new JsClass<TrustedProxySettings>("TrustedProxyConfig")
-        .List("headers", SliceKind.Strings, x => x.Headers, (x, v) => x.Headers = Strings(v))
-        .Value("useLeftmostIP", x => x.UseLeftmostIP, (x, v) => x.UseLeftmostIP = GoCast.ToBool(v))
+        .Words("headers", x => x.Headers, (x, v) => x.Headers = v)
+        .Flag("useLeftmostIP", x => x.UseLeftmostIP, (x, v) => x.UseLeftmostIP = v)
         .JsonFields()
         .Method("validate", 0, (_, x) => Check("trustedProxy", s => s.TrustedProxy = x));
 
     internal static readonly JsClass<BatchSettings> BatchClass = new JsClass<BatchSettings>("BatchConfig")
-        .Value("enabled", x => x.Enabled, (x, v) => x.Enabled = GoCast.ToBool(v))
-        .Value("maxRequests", x => x.MaxRequests, (x, v) => x.MaxRequests = GoCast.ToInt64(v))
-        .Value("timeout", x => x.Timeout, (x, v) => x.Timeout = GoCast.ToInt64(v))
-        .Value("maxBodySize", x => x.MaxBodySize, (x, v) => x.MaxBodySize = GoCast.ToInt64(v))
+        .Flag("enabled", x => x.Enabled, (x, v) => x.Enabled = v)
+        .Whole("maxRequests", x => x.MaxRequests, (x, v) => x.MaxRequests = v)
+        .Whole("timeout", x => x.Timeout, (x, v) => x.Timeout = v)
+        .Whole("maxBodySize", x => x.MaxBodySize, (x, v) => x.MaxBodySize = v)
         .JsonFields()
         .Method("validate", 0, (_, x) => Check("batch", s => s.Batch = x));
 
     internal static readonly JsClass<LogsSettings> LogsClass = new JsClass<LogsSettings>("LogsConfig")
-        .Value("maxDataSize", x => x.MaxDataSize, (x, v) => x.MaxDataSize = GoCast.ToInt64(v))
-        .Value("maxDays", x => x.MaxDays, (x, v) => x.MaxDays = GoCast.ToInt64(v))
-        .Value("minLevel", x => x.MinLevel, (x, v) => x.MinLevel = GoCast.ToInt64(v))
-        .Value("logIP", x => x.LogIP, (x, v) => x.LogIP = GoCast.ToBool(v))
-        .Value("logAuthId", x => x.LogAuthId, (x, v) => x.LogAuthId = GoCast.ToBool(v))
+        .Whole("maxDataSize", x => x.MaxDataSize, (x, v) => x.MaxDataSize = v)
+        .Whole("maxDays", x => x.MaxDays, (x, v) => x.MaxDays = v)
+        .Whole("minLevel", x => x.MinLevel, (x, v) => x.MinLevel = v)
+        .Flag("logIP", x => x.LogIP, (x, v) => x.LogIP = v)
+        .Flag("logAuthId", x => x.LogAuthId, (x, v) => x.LogAuthId = v)
         .JsonFields()
         .Method("validate", 0, (_, x) => Check("logs", s => s.Logs = x));
 
@@ -170,30 +170,4 @@ internal static class SettingsBinds
     static string? Json(AppSettings s) => GoJsonWriter.Text(w => SettingsJson.Write(w, s, secrets: false));
 
     static string RuleJson(RateLimitRule r) => r.ToString();
-
-    static List<string> Strings(object? v) => v is System.Collections.IEnumerable items and not string
-        ? items.Cast<object?>().Select(GoCast.ToString).ToList()
-        : [];
-
-    static List<RateLimitRule> Rules(object? v)
-    {
-        var result = new List<RateLimitRule>();
-        if (v is not System.Collections.IEnumerable items || v is string) return result;
-        foreach (var item in items) result.Add(RuleOf(item) ?? throw new JsErrorException(JsErrorKind.TypeError, "expects rate limit rules"));
-        return result;
-    }
-
-    // A copy of a rule, or one made from a plain object's fields; null for anything else
-    static RateLimitRule? RuleOf(object? item) => item switch
-    {
-        RateLimitRule r => new RateLimitRule { Label = r.Label, Audience = r.Audience, Duration = r.Duration, MaxRequests = r.MaxRequests },
-        Dictionary<string, object?> map => new RateLimitRule
-        {
-            Label = map.TryGetValue("label", out var l) ? GoCast.ToString(l) : "",
-            Audience = map.TryGetValue("audience", out var a) ? GoCast.ToString(a) : "",
-            Duration = map.TryGetValue("duration", out var d) ? GoCast.ToInt64(d) : 0,
-            MaxRequests = map.TryGetValue("maxRequests", out var m) ? GoCast.ToInt64(m) : 0,
-        },
-        _ => null,
-    };
 }

@@ -519,7 +519,13 @@ internal static class DbxBinds
     // is "not an array or iterable" and any other value can't be converted.
     static void ForEachElement(JsVm vm, JSValue v, int index, string type, Action<JSValue, int> each)
     {
-        if (!v.IsObject) throw Param(index, "could not convert " + SecurityBinds.GoString(vm, v) + " to " + type);
+        if (EachElement(vm, v, type, each) is { } error) throw Param(index, error);
+    }
+
+    /// <summary>The same for a field: goja's words when the value is no list, or null.</summary>
+    internal static string? EachElement(JsVm vm, JSValue v, string type, Action<JSValue, int> each)
+    {
+        if (!v.IsObject) return "could not convert " + SecurityBinds.GoString(vm, v) + " to " + type;
         var array = v;
         var owned = false;
         if (!vm.IsArray(v))
@@ -534,7 +540,7 @@ internal static class DbxBinds
                 vm.Free(helper);
             }
             owned = true;
-            if (array.IsNull) throw Param(index, "cannot convert " + SecurityBinds.GoString(vm, v) + " to " + type + ": not an array or iterable");
+            if (array.IsNull) return "cannot convert " + SecurityBinds.GoString(vm, v) + " to " + type + ": not an array or iterable";
         }
         try
         {
@@ -556,6 +562,7 @@ internal static class DbxBinds
         {
             if (owned) vm.Free(array);
         }
+        return null;
     }
 
     static string ElementError(JsVm vm, JSValue item, string type, int i) =>
@@ -720,16 +727,19 @@ internal static class DbxBinds
 
     // all() and column(): the slice the array stands for is filled, then the array shows it (also after an error,
     // as Go's slice keeps what was appended).
-    internal static JSValue Fill(JsCall c, Action<object?> fill)
+    internal static JSValue Fill(JsCall c, Action<object?> fill) => Fill(c, 0, fill);
+
+    /// <summary>As <see cref="Fill(JsCall, Action{object})"/> for another argument than the first.</summary>
+    internal static JSValue Fill(JsCall c, int index, Action<object?> fill)
     {
-        var target = c.Any(0);
+        var target = c.Any(index);
         try
         {
             fill(target);
         }
         finally
         {
-            if (target is GoSlice slice && c.Vm.IsArray(c[0])) JsRuntime.Of(c.Vm).FillArray(c[0], slice.Items);
+            if (target is GoSlice slice && c.Vm.IsArray(c[index])) JsRuntime.Of(c.Vm).FillArray(c[index], slice.Items);
         }
         return JSValue.Undefined;
     }

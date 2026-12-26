@@ -22,7 +22,7 @@ internal static class GoStr
     public static string ToText(string s) => IsAscii(s) ? s : GoUtf8.Decode(Bytes(s));
 
     /// <summary>strconv.Quote (Go's %q) of a byte string.</summary>
-    public static string Quote(string s) => GoJsonV1.QuoteBytes(Bytes(s));
+    public static string Quote(string s) => FromText(GoJsonV1.QuoteBytes(Bytes(s)));
 
     public static bool IsAscii(string s)
     {

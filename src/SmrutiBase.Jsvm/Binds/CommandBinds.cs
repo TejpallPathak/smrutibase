@@ -70,30 +70,13 @@ internal static class CommandBinds
     internal static string Str(JsCall c, int index) => OsBinds.Str(c.Vm, c.Args, index);
 
     /// <summary>A Go <c>[]string</c> from an array (null and undefined: none), or why it isn't one.</summary>
-    internal static List<string>? Strings(JsVm vm, JSValue v, out string? error)
+    internal static List<string>? Strings(JsVm vm, JSValue v, out string? error, string type = "[]string")
     {
         error = null;
         if (v.IsNullish) return null;
-        if (!vm.IsArray(v))
-        {
-            error = "could not convert " + SecurityBinds.GoString(vm, v) + " to []string";
-            return null;
-        }
         var list = new List<string>();
-        var n = vm.Length(v);
-        for (uint i = 0; i < n; i++)
-        {
-            var item = vm.GetIndex(v, i);
-            try
-            {
-                list.Add(item.IsNullish ? "" : SecurityBinds.GoString(vm, item));
-            }
-            finally
-            {
-                vm.Free(item);
-            }
-        }
-        return list;
+        error = DbxBinds.EachElement(vm, v, type, (item, _) => list.Add(item.IsNullish ? "" : SecurityBinds.GoString(vm, item)));
+        return error is null ? list : null;
     }
 
     /// <summary>A <c>[]string</c> parameter.</summary>
@@ -166,7 +149,7 @@ internal static class CommandBinds
 
     static string FuncType(bool error) => "func(*cobra.Command, []string)" + (error ? " error" : "");
 
-    static GoField Hook(string name, bool error, Func<GoCommand, GoCommandFunc?> get, Action<GoCommand, GoCommandFunc?> set) => new(name,
+    static GoField Hook(string name, bool error, Func<GoCommand, GoCommandFunc?> get, Action<GoCommand, GoCommandFunc?> set, string? type = null) => new(name,
         (vm, s) => get(C(s)) is not { } f ? JSValue.Null : Function(vm, FuncStub, 2, (c, _) =>
         {
             var command = CommandArg(c, 0);
@@ -174,7 +157,7 @@ internal static class CommandBinds
             ThreadPump.Run(() => f(command, args));
             return JSValue.Undefined;
         }),
-        (vm, s, v) => FieldFunction(vm, v, FuncType(error), f => set(C(s), f is null ? null : error
+        (vm, s, v) => FieldFunction(vm, v, type ?? FuncType(error), f => set(C(s), f is null ? null : error
             ? (command, args) =>
             {
                 f.CallForError(command, args.ToList());
@@ -293,7 +276,7 @@ internal static class CommandBinds
     static readonly JsClass<GoCommandGroup> GroupClass = Struct<GoCommandGroup>(new("cobra.Group", GroupFields, []));
 
     // a struct field set from a plain object: its fields go into the struct there is, as goja converts it
-    static GoField StructField(string name, Func<GoCommand, object> get, GoField[] fields) =>
+    static GoField StructField(string name, string type, Func<GoCommand, object> get, GoField[] fields) =>
         new(name, (vm, s) => vm.ToJs(get(C(s))), (vm, s, v) =>
         {
             if (vm.GetHost(v) is { } host && host.GetType() == get(C(s)).GetType())
@@ -306,7 +289,7 @@ internal static class CommandBinds
                 }
             }
             else if (v.IsObject) SetFields(vm, v, get(C(s)), fields);
-            else if (!v.IsNullish) FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to struct");
+            else if (!v.IsNullish) FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to " + type);
         });
 
     static readonly GoType CommandType = new("cobra.Command",
@@ -321,15 +304,14 @@ internal static class CommandBinds
         Words("validArgs", c => c.ValidArgs, (c, v) => c.ValidArgs = v),
         new("validArgsFunction", (vm, s) => CompletionValue(vm, C(s).ValidArgsFunction),
             (vm, s, v) => FieldFunction(vm, v, CompletionType, f => C(s).ValidArgsFunction = Completion(f))),
-        Hook("args", true, c => c.CheckArgs, (c, f) => c.CheckArgs = f),
+        Hook("args", true, c => c.CheckArgs, (c, f) => c.CheckArgs = f, "cobra.PositionalArgs"),
         Words("argAliases", c => c.ArgAliases, (c, v) => c.ArgAliases = v),
         TextField("bashCompletionFunction", c => c.BashCompletionFunction, (c, v) => c.BashCompletionFunction = v),
         TextField("deprecated", c => c.Deprecated, (c, v) => c.Deprecated = v),
         new("annotations", (vm, s) => MailBinds.NewMapView(JsRuntime.Of(vm), C(s).Annotations), (vm, s, v) =>
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (v.IsObject && JsConvert.Export(vm, v) is Dictionary<string, object?> given)
-                foreach (var (key, value) in given) map[key] = GoCast.ToString(value);
+            if (v.IsObject) vm.ForEachEntry(v, (key, value) => map[SecurityBinds.GoString(vm, key)] = value.IsNullish ? "" : SecurityBinds.GoString(vm, value));
             else if (!v.IsNullish)
             {
                 FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]string");
@@ -348,8 +330,8 @@ internal static class CommandBinds
         Hook("postRunE", true, c => c.PostRunE, (c, f) => c.PostRunE = f),
         Hook("persistentPostRun", false, c => c.PersistentPostRun, (c, f) => c.PersistentPostRun = f),
         Hook("persistentPostRunE", true, c => c.PersistentPostRunE, (c, f) => c.PersistentPostRunE = f),
-        StructField("fParseErrWhitelist", c => c.FlagErrors, FlagBinds.AllowlistFields),
-        StructField("completionOptions", c => c.CompletionOptions, OptionFields),
+        StructField("fParseErrWhitelist", "cobra.FParseErrWhitelist", c => c.FlagErrors, FlagBinds.AllowlistFields),
+        StructField("completionOptions", "cobra.CompletionOptions", c => c.CompletionOptions, OptionFields),
         Switch("traverseChildren", c => c.TraverseChildren, (c, v) => c.TraverseChildren = v),
         Switch("hidden", c => c.Hidden, (c, v) => c.Hidden = v),
         Switch("silenceErrors", c => c.SilenceErrors, (c, v) => c.SilenceErrors = v),

@@ -123,6 +123,14 @@ internal sealed record GoTcpAddr(NetIp Ip, int Port)
         return new GoTcpAddr(new NetIp(bytes, is4, zone), ep.Port);
     }
 
+    /// <summary>
+    /// Where a connection to <paramref name="ep"/> goes: Windows can't connect to 0.0.0.0 or [::], and Go takes 127.0.0.1
+    /// for them there (net.internetSocket). Elsewhere the system does the like.
+    /// </summary>
+    public static System.Net.IPEndPoint DialTarget(System.Net.IPEndPoint ep) =>
+        OperatingSystem.IsWindows() && (ep.Address.Equals(System.Net.IPAddress.Any) || ep.Address.Equals(System.Net.IPAddress.IPv6Any))
+            ? new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, ep.Port) : ep;
+
     /// <summary>The IP bytes goja shows: Go keeps a resolved IPv4 address as 4 bytes, a parsed literal as 16.</summary>
     public bool FourBytes { get; init; }
 

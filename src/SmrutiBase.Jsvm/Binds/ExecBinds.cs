@@ -406,31 +406,9 @@ internal static class ExecBinds
     // a []string field: an array's items as strings (nullish items are ""); nullish is a nil slice
     static void SetStrings(JsVm vm, JSValue v, Action<List<string>?> set)
     {
-        if (v.IsNullish)
-        {
-            set(null);
-            return;
-        }
-        if (!vm.IsArray(v))
-        {
-            FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to []string");
-            return;
-        }
-        var n = vm.Length(v);
-        var list = new List<string>((int)Math.Min(n, 1024));
-        for (uint i = 0; i < n; i++)
-        {
-            var item = vm.GetIndex(v, i);
-            try
-            {
-                list.Add(item.IsNullish ? "" : SecurityBinds.GoString(vm, item));
-            }
-            finally
-            {
-                vm.Free(item);
-            }
-        }
-        set(list);
+        var list = CommandBinds.Strings(vm, v, out var error);
+        if (error is null) set(list);
+        else FilesystemBinds.Fail(vm, error);
     }
 
     static JSValue WriterValue(JsVm vm, Stream? s) => s is GoWriterStream w ? vm.ToJs(w.Original) : vm.ToJs(s);

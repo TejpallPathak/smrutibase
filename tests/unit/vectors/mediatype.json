@@ -1,0 +1,743 @@
+{
+ "source": "Go 1.27.5, src/mime/mediatype_test.go",
+ "parse": [
+  {
+   "in": "form-data; name=\"foo\"",
+   "type": "form-data",
+   "params": {
+    "name": "foo"
+   }
+  },
+  {
+   "in": " form-data ; name=foo",
+   "type": "form-data",
+   "params": {
+    "name": "foo"
+   }
+  },
+  {
+   "in": "FORM-DATA;name=\"foo\"",
+   "type": "form-data",
+   "params": {
+    "name": "foo"
+   }
+  },
+  {
+   "in": " FORM-DATA ; name=\"foo\"",
+   "type": "form-data",
+   "params": {
+    "name": "foo"
+   }
+  },
+  {
+   "in": " FORM-DATA ; name=\"foo\"",
+   "type": "form-data",
+   "params": {
+    "name": "foo"
+   }
+  },
+  {
+   "in": "form-data; key=value;  blah=\"value\";name=\"foo\" ",
+   "type": "form-data",
+   "params": {
+    "key": "value",
+    "blah": "value",
+    "name": "foo"
+   }
+  },
+  {
+   "in": "foo; key=val1; key=the-key-appears-again-which-is-bogus",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "application/x-stuff; title*=us-ascii'en-us'This%20is%20%2A%2A%2Afun%2A%2A%2A",
+   "type": "application/x-stuff",
+   "params": {
+    "title": "This is ***fun***"
+   }
+  },
+  {
+   "in": "message/external-body; access-type=URL; URL*0=\"ftp://\";URL*1=\"cs.utk.edu/pub/moore/bulk-mailer/bulk-mailer.tar\"",
+   "type": "message/external-body",
+   "params": {
+    "access-type": "URL",
+    "url": "ftp://cs.utk.edu/pub/moore/bulk-mailer/bulk-mailer.tar"
+   }
+  },
+  {
+   "in": "application/x-stuff; title*0*=us-ascii'en'This%20is%20even%20more%20; title*1*=%2A%2A%2Afun%2A%2A%2A%20; title*2=\"isn't it!\"",
+   "type": "application/x-stuff",
+   "params": {
+    "title": "This is even more ***fun*** isn't it!"
+   }
+  },
+  {
+   "in": "attachment",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "ATTACHMENT",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename=\"foo.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"0000000000111111111122222\"",
+   "type": "attachment",
+   "params": {
+    "filename": "0000000000111111111122222"
+   }
+  },
+  {
+   "in": "attachment; filename=\"00000000001111111111222222222233333\"",
+   "type": "attachment",
+   "params": {
+    "filename": "00000000001111111111222222222233333"
+   }
+  },
+  {
+   "in": "attachment; filename=\"f\\oo.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "f\\oo.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"\\\"quoting\\\" tested.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "\"quoting\" tested.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"Here's a semicolon;.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "Here's a semicolon;.html"
+   }
+  },
+  {
+   "in": "attachment; foo=\"bar\"; filename=\"foo.html\"",
+   "type": "attachment",
+   "params": {
+    "foo": "bar",
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; foo=\"\\\"\\\\\";filename=\"foo.html\"",
+   "type": "attachment",
+   "params": {
+    "foo": "\"\\",
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; FILENAME=\"foo.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; filename=foo.html",
+   "type": "attachment",
+   "params": {
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; filename=foo.html ;",
+   "type": "attachment",
+   "params": {
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; filename='foo.html'",
+   "type": "attachment",
+   "params": {
+    "filename": "'foo.html'"
+   }
+  },
+  {
+   "in": "attachment; filename=\"foo-ä.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"foo-Ã¤.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-Ã¤.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"foo-%41.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-%41.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"50%.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "50%.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"foo-%\\41.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-%\\41.html"
+   }
+  },
+  {
+   "in": "attachment; name=\"foo-%41.html\"",
+   "type": "attachment",
+   "params": {
+    "name": "foo-%41.html"
+   }
+  },
+  {
+   "in": "attachment; name=\"ä-%41.html\"",
+   "type": "attachment",
+   "params": {
+    "name": "ä-%41.html"
+   }
+  },
+  {
+   "in": "attachment; filename=\"foo-%c3%a4-%e2%82%ac.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-%c3%a4-%e2%82%ac.html"
+   }
+  },
+  {
+   "in": "attachment; filename =\"foo.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "filename=foo.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "x=y; filename=foo.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "\"foo; filename=bar;baz\"; filename=qux",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "filename=foo.html, filename=bar.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "; filename=foo.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": ": inline; attachment; filename=foo.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "inline; attachment; filename=foo.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; inline; filename=foo.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename=\"foo.html\".txt",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename=\"bar",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename=foo\"bar;baz\"qux",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename=foo.html, attachment; filename=bar.html",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; foo=foo filename=bar",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename=bar foo=foo",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment filename=bar",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "filename=foo.html; attachment",
+   "type": "",
+   "params": {}
+  },
+  {
+   "in": "attachment; xfilename=foo.html",
+   "type": "attachment",
+   "params": {
+    "xfilename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; creation-date=\"Wed, 12 Feb 1997 16:29:51 -0500\"",
+   "type": "attachment",
+   "params": {
+    "creation-date": "Wed, 12 Feb 1997 16:29:51 -0500"
+   }
+  },
+  {
+   "in": "attachment; modification-date=\"Wed, 12 Feb 1997 16:29:51 -0500\"",
+   "type": "attachment",
+   "params": {
+    "modification-date": "Wed, 12 Feb 1997 16:29:51 -0500"
+   }
+  },
+  {
+   "in": "foobar",
+   "type": "foobar",
+   "params": {}
+  },
+  {
+   "in": "attachment; example=\"filename=example.txt\"",
+   "type": "attachment",
+   "params": {
+    "example": "filename=example.txt"
+   }
+  },
+  {
+   "in": "attachment; filename*=UTF-8''foo-%c3%a4-%e2%82%ac.html",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä-€.html"
+   }
+  },
+  {
+   "in": "attachment; filename*=''foo-%c3%a4-%e2%82%ac.html",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename*=UTF-8''foo-a%cc%88.html",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename*= UTF-8''foo-%c3%a4.html",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename* =UTF-8''foo-%c3%a4.html",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename*=\"UTF-8''foo-%c3%a4.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename*=\"foo%20bar.html\"",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename*=UTF-8'foo-%c3%a4.html",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename*=UTF-8''foo%",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename*=UTF-8''f%oo.html",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename*=UTF-8''A-%2541.html",
+   "type": "attachment",
+   "params": {
+    "filename": "A-%41.html"
+   }
+  },
+  {
+   "in": "attachment; filename*0=\"foo.\"; filename*1=\"html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "attachment; filename*0*=UTF-8''foo-%c3%a4; filename*1=\".html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename*0=\"foo\"; filename*01=\"bar\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo"
+   }
+  },
+  {
+   "in": "attachment; filename*0=\"foo\"; filename*2=\"bar\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo"
+   }
+  },
+  {
+   "in": "attachment; filename*1=\"foo.\"; filename*2=\"html\"",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; filename*1=\"bar\"; filename*0=\"foo\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foobar"
+   }
+  },
+  {
+   "in": "attachment; filename=\"foo-ae.html\"; filename*=UTF-8''foo-%c3%a4.html",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename*=UTF-8''foo-%c3%a4.html; filename=\"foo-ae.html\"",
+   "type": "attachment",
+   "params": {
+    "filename": "foo-ä.html"
+   }
+  },
+  {
+   "in": "attachment; filename*0*=ISO-8859-15''euro-sign%3d%a4; filename*=ISO-8859-1''currency-sign%3d%a4",
+   "type": "attachment",
+   "params": {}
+  },
+  {
+   "in": "attachment; foobar=x; filename=\"foo.html\"",
+   "type": "attachment",
+   "params": {
+    "foobar": "x",
+    "filename": "foo.html"
+   }
+  },
+  {
+   "in": "form-data; firstname=\"Брэд\"; lastname=\"Фицпатрик\"",
+   "type": "form-data",
+   "params": {
+    "firstname": "Брэд",
+    "lastname": "Фицпатрик"
+   }
+  },
+  {
+   "in": "foo; bar=\"\"",
+   "type": "foo",
+   "params": {
+    "bar": ""
+   }
+  },
+  {
+   "in": "form-data; name=\"file\"; filename=\"C:\\dev\\go\\robots.txt\"",
+   "type": "form-data",
+   "params": {
+    "name": "file",
+    "filename": "C:\\dev\\go\\robots.txt"
+   }
+  },
+  {
+   "in": "form-data; name=\"file\"; filename=\"C:\\新建文件夹\\中文第二次测试.mp4\"",
+   "type": "form-data",
+   "params": {
+    "name": "file",
+    "filename": "C:\\新建文件夹\\中文第二次测试.mp4"
+   }
+  },
+  {
+   "in": "message/external-body; access-type=URL;\n\t\tURL*0=\"ftp://\";\n\t\tURL*1=\"cs.utk.edu/pub/moore/bulk-mailer/bulk-mailer.tar\";",
+   "type": "message/external-body",
+   "params": {
+    "access-type": "URL",
+    "url": "ftp://cs.utk.edu/pub/moore/bulk-mailer/bulk-mailer.tar"
+   }
+  },
+  {
+   "in": "text; charset=utf-8; charset=utf-8; format=fixed",
+   "type": "text",
+   "params": {
+    "charset": "utf-8",
+    "format": "fixed"
+   }
+  },
+  {
+   "in": "text; charset=utf-8; format=flowed; charset=utf-8",
+   "type": "text",
+   "params": {
+    "charset": "utf-8",
+    "format": "flowed"
+   }
+  },
+  {
+   "in": "attachment; filename={file}.png",
+   "type": "attachment",
+   "params": {
+    "filename": "{file}.png"
+   }
+  }
+ ],
+ "bad": [
+  {
+   "in": "bogus ;=========",
+   "type": "bogus",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "application/pdf; x-mac-type=\"3F3F3F3F\"; x-mac-creator=\"3F3F3F3F\" name=\"a.pdf\";",
+   "type": "application/pdf",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "bogus/<script>alert</script>",
+   "type": "",
+   "error": "mime: expected token after slash"
+  },
+  {
+   "in": "bogus/bogus<script>alert</script>",
+   "type": "",
+   "error": "mime: unexpected content after media subtype"
+  },
+  {
+   "in": "\"attachment\"",
+   "type": "attachment",
+   "error": "mime: no media type"
+  },
+  {
+   "in": "attachment; filename=foo,bar.html",
+   "type": "attachment",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "attachment; ;filename=foo",
+   "type": "attachment",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "attachment; filename=foo bar.html",
+   "type": "attachment",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "attachment; filename=\"foo.html\"; filename=\"bar.html\"",
+   "type": "attachment",
+   "error": "mime: duplicate parameter name"
+  },
+  {
+   "in": "attachment; filename=foo[1](2).html",
+   "type": "attachment",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "attachment; filename=foo-ä.html",
+   "type": "attachment",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "attachment; filename=foo-Ã¤.html",
+   "type": "attachment",
+   "error": "mime: invalid media parameter"
+  },
+  {
+   "in": "attachment; filename *=UTF-8''foo-%c3%a4.html",
+   "type": "attachment",
+   "error": "mime: invalid media parameter"
+  }
+ ],
+ "format": [
+  {
+   "type": "noslash",
+   "params": {
+    "X": "Y"
+   },
+   "want": "noslash; x=Y"
+  },
+  {
+   "type": "foo bar/baz",
+   "params": {},
+   "want": ""
+  },
+  {
+   "type": "foo/bar baz",
+   "params": {},
+   "want": ""
+  },
+  {
+   "type": "attachment",
+   "params": {
+    "filename": "ĄĄŽŽČČŠŠ"
+   },
+   "want": "attachment; filename*=utf-8''%C4%84%C4%84%C5%BD%C5%BD%C4%8C%C4%8C%C5%A0%C5%A0"
+  },
+  {
+   "type": "attachment",
+   "params": {
+    "filename": "ÁÁÊÊÇÇÎÎ"
+   },
+   "want": "attachment; filename*=utf-8''%C3%81%C3%81%C3%8A%C3%8A%C3%87%C3%87%C3%8E%C3%8E"
+  },
+  {
+   "type": "attachment",
+   "params": {
+    "filename": "数据统计.png"
+   },
+   "want": "attachment; filename*=utf-8''%E6%95%B0%E6%8D%AE%E7%BB%9F%E8%AE%A1.png"
+  },
+  {
+   "type": "foo/BAR",
+   "params": {},
+   "want": "foo/bar"
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "X": "Y"
+   },
+   "want": "foo/bar; x=Y"
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "space": "With space"
+   },
+   "want": "foo/bar; space=\"With space\""
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "quote": "With \"quote"
+   },
+   "want": "foo/bar; quote=\"With \\\"quote\""
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "bslash": "With \\backslash"
+   },
+   "want": "foo/bar; bslash=\"With \\\\backslash\""
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "both": "With \\backslash and \"quote"
+   },
+   "want": "foo/bar; both=\"With \\\\backslash and \\\"quote\""
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "": "empty attribute"
+   },
+   "want": ""
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "bad attribute": "baz"
+   },
+   "want": ""
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "nonascii": "not an ascii character: ä"
+   },
+   "want": "foo/bar; nonascii*=utf-8''not%20an%20ascii%20character%3A%20%C3%A4"
+  },
+  {
+   "type": "foo/BAR",
+   "params": {
+    "ctl": "newline: \n nil: \u0000"
+   },
+   "want": "foo/bar; ctl*=utf-8''newline%3A%20%0A%20nil%3A%20%00"
+  },
+  {
+   "type": "foo/bar",
+   "params": {
+    "a": "av",
+    "b": "bv",
+    "c": "cv"
+   },
+   "want": "foo/bar; a=av; b=bv; c=cv"
+  },
+  {
+   "type": "foo/bar",
+   "params": {
+    "0": "'",
+    "9": "'"
+   },
+   "want": "foo/bar; 0='; 9='"
+  },
+  {
+   "type": "foo",
+   "params": {
+    "bar": ""
+   },
+   "want": "foo; bar=\"\""
+  }
+ ]
+}

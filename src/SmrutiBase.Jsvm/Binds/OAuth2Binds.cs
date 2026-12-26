@@ -61,7 +61,7 @@ internal static class OAuth2Binds
         new("accessToken", (vm, s) => vm.NewString(((Token)s).AccessToken), (vm, s, v) => ((Token)s).AccessToken = JsConvert.String(vm, v)),
         new("tokenType", (vm, s) => vm.NewString(((Token)s).TokenType), (vm, s, v) => ((Token)s).TokenType = JsConvert.String(vm, v)),
         new("refreshToken", (vm, s) => vm.NewString(((Token)s).RefreshToken), (vm, s, v) => ((Token)s).RefreshToken = JsConvert.String(vm, v)),
-        new("expiry", (vm, s) => vm.ToJs(((Token)s).Expiry), (vm, s, v) => ((Token)s).Expiry = TimeBinds.TimeArg(vm, [v], 0)),
+        new("expiry", (vm, s) => vm.ToJs(((Token)s).Expiry), (vm, s, v) => TimeBinds.SetTime(vm, v, ((Token)s).Expiry, t => ((Token)s).Expiry = t)),
         new("expiresIn", (vm, s) => vm.ToJs(((Token)s).ExpiresIn), (vm, s, v) => ((Token)s).ExpiresIn = JsConvert.Int(vm, v)),
     ],
     [

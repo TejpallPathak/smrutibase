@@ -114,6 +114,7 @@ internal sealed class GoHeader
     static bool TryReceivedKey(string k, out string key)
     {
         key = k;
+        if (k.Length == 0) return false;
         var noCanon = false;
         foreach (var c in k)
         {
@@ -198,7 +199,7 @@ internal sealed class GoHeader
         var n = 0;
         while (true)
         {
-            var c = await r.PeekByteAsync(ct);
+            var c = await r.PeekByteQuietlyAsync(ct);
             if (c is not (' ' or '\t')) return n;
             await r.ReadByteAsync(ct);
             n++;
@@ -398,7 +399,6 @@ internal sealed class GoCookie
     static string SanitizeValue(string v, bool quoted)
     {
         v = Sanitize(v, ValidValueByte);
-        if (v.Length == 0) return v;
         return v.Contains(' ') || v.Contains(',') || quoted ? "\"" + v + "\"" : v;
     }
 

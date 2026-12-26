@@ -185,14 +185,7 @@ internal sealed class JsRuntime : IDisposable
         }
         try
         {
-            foreach (var m in c.Members)
-            {
-                // a Go field or method can't be deleted or replaced (tools/quickjs/engine.c tells members by it); what the
-                // binding adds for JavaScript's own conversions isn't one
-                var member = m.Name is not ("toJSON" or "toString" or "valueOf");
-                if (m.Function is { } f) Vm.Define(proto, m.Name, Vm.NewFunction(m.FunctionName ?? m.Name, m.Length, f), enumerable: false, writable: !member, configurable: !member);
-                else Vm.DefineAccessor(proto, m.Name, m.Getter, m.Setter, configurable: !member);
-            }
+            DefineMembers(proto, c);
         }
         catch
         {
@@ -201,6 +194,18 @@ internal sealed class JsRuntime : IDisposable
         }
         _prototypes[c] = proto;
         return proto;
+    }
+
+    void DefineMembers(JSValue proto, JsClass c)
+    {
+        foreach (var m in c.Members)
+        {
+            // a Go field or method can't be deleted or replaced (tools/quickjs/engine.c tells members by it); what the
+            // binding adds for JavaScript's own conversions isn't one
+            var member = m.Name is not ("toJSON" or "toString" or "valueOf");
+            if (m.Function is { } f) Vm.Define(proto, m.Name, Vm.NewFunction(m.FunctionName ?? m.Name, m.Length, f), enumerable: false, writable: !member, configurable: !member);
+            else Vm.DefineAccessor(proto, m.Name, m.Getter, m.Setter, configurable: !member);
+        }
     }
 
     JSValue ArrayPrototype()
@@ -218,12 +223,32 @@ internal sealed class JsRuntime : IDisposable
         return _arrayProto;
     }
 
-    /// <summary>A new host object for <paramref name="target"/> whose prototype is <paramref name="prototype"/>, for constructors.</summary>
-    public JSValue NewInstance(object target, JSValue prototype)
+    /// <summary>
+    /// A new host object for <paramref name="target"/> whose prototype is <paramref name="prototype"/>, for the constructor
+    /// of <paramref name="made"/>. A target of a more special class (<c>new Field({ type: "number" })</c>) has that class's
+    /// members too.
+    /// </summary>
+    public JSValue NewInstance(object target, JSValue prototype, JsClass made)
     {
         var c = JsClass.Find(target.GetType());
-        if (c?.Variant?.Invoke(target) is { } variant) c = variant;
-        var obj = NewHostObject(c, target, prototype);
+        if (c?.Variant?.Invoke(target) is not { } variant) variant = null;
+        c = variant ?? c;
+        JSValue obj;
+        if (c?.Slice is { } slice) obj = Binds.LiveViews.NewList(Vm, target, slice, prototype);
+        else if (variant is null || variant == made) obj = NewHostObject(c, target, prototype);
+        else
+        {
+            var proto = Vm.NewGoPrototype(prototype, Binds.GoKeys.Of(variant));
+            try
+            {
+                DefineMembers(proto, variant);
+                obj = NewHostObject(variant, target, proto);
+            }
+            finally
+            {
+                Vm.Free(proto);
+            }
+        }
         if (c?.Decorate is { } decorate) Decorated(obj, target, decorate);
         return obj;
     }

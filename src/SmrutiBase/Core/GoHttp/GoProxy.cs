@@ -20,7 +20,7 @@ internal static class GoProxy
     static string EnvAny(params string[] names)
     {
         foreach (var n in names)
-            if (Environment.GetEnvironmentVariable(n) is { Length: > 0 } v) return GoStr.FromText(v);
+            if (Environment.GetEnvironmentVariable(n) is { Length: > 0 } v) return v;
         return "";
     }
 
@@ -28,13 +28,13 @@ internal static class GoProxy
     {
         var c = new Config
         {
-            Http = ParseProxy(EnvAny("HTTP_PROXY", "http_proxy")),
-            Https = ParseProxy(EnvAny("HTTPS_PROXY", "https_proxy")),
+            Http = ParseProxy(GoStr.FromText(EnvAny("HTTP_PROXY", "http_proxy"))),
+            Https = ParseProxy(GoStr.FromText(EnvAny("HTTPS_PROXY", "https_proxy"))),
             Cgi = Environment.GetEnvironmentVariable("REQUEST_METHOD") is { Length: > 0 },
         };
         foreach (var raw in EnvAny("NO_PROXY", "no_proxy").Split(','))
         {
-            var p = raw.Trim().ToLowerInvariant();
+            var p = GoStr.FromText(raw.Trim().ToLowerInvariant());
             if (p.Length == 0) continue;
             if (p == "*")
             {

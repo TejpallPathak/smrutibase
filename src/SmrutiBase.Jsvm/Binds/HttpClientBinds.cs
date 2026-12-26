@@ -41,7 +41,12 @@ internal static class HttpClientBinds
 
     internal static readonly JsClass<SendResult> ResultClass = GoStruct(new JsClass<SendResult>("sendResult"), DecorateResult);
 
-    internal static readonly JsClass<GoCookie> CookieClass = GoStruct(new JsClass<GoCookie>("Cookie"), DecorateCookie);
+    internal static readonly JsClass<GoCookie> CookieClass = GoStruct(new JsClass<GoCookie>("Cookie"), DecorateCookie).Stringer(c => GoStr.ToText(c.ToString()));
+
+    /// <summary>An http.SameSite, a Go int with a name of its own.</summary>
+    sealed record SameSiteValue(long Value);
+
+    static readonly JsClass<SameSiteValue> SameSiteClass = GoStructs.Number<SameSiteValue>(new("http.SameSite", [], []), s => s.Value, null);
 
     // The Go errors of the client: the error value's exported fields as goja shows them (JSON.stringify(err.value)).
     internal static readonly JsClass<GoNetError> ErrorClass = new JsClass<GoNetError>("netError")
@@ -62,6 +67,7 @@ internal static class HttpClientBinds
         GC.KeepAlive(FormDataClass);
         GC.KeepAlive(ResultClass);
         GC.KeepAlive(CookieClass);
+        GC.KeepAlive(SameSiteClass);
         GC.KeepAlive(ErrorClass);
     }
 
@@ -434,7 +440,7 @@ internal static class HttpClientBinds
             "maxAge" => vm.ToJs(c.MaxAge),
             "secure" => JSValue.Bool(c.Secure),
             "httpOnly" => JSValue.Bool(c.HttpOnly),
-            "sameSite" => vm.ToJs(c.SameSite),
+            "sameSite" => vm.ToJs(new SameSiteValue(c.SameSite)),
             "partitioned" => JSValue.Bool(c.Partitioned),
             "raw" => vm.NewString(GoStr.ToText(c.Raw)),
             _ => MailBinds.Cached(JsRuntime.Of(vm), self, name, () => vm.ToJs(c.Unparsed.ConvertAll(GoStr.ToText))),
@@ -452,12 +458,8 @@ internal static class HttpClientBinds
             case "path": c.Path = GoStr.FromText(Str(vm, v)); break;
             case "domain": c.Domain = GoStr.FromText(Str(vm, v)); break;
             case "expires":
-                if (vm.GetHost(v) is GoTime time)
-                {
-                    c.Expires = time;
-                    MailBinds.Uncache(JsRuntime.Of(vm), self, name);
-                }
-                else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to time.Time");
+                TimeBinds.SetTime(vm, v, c.Expires, t => c.Expires = t);
+                MailBinds.Uncache(JsRuntime.Of(vm), self, name);
                 break;
             case "rawExpires": c.RawExpires = GoStr.FromText(Str(vm, v)); break;
             case "maxAge": c.MaxAge = JsConvert.Int(vm, v); break;
@@ -467,14 +469,13 @@ internal static class HttpClientBinds
             case "partitioned": c.Partitioned = vm.ToBoolean(v); break;
             case "raw": c.Raw = GoStr.FromText(Str(vm, v)); break;
             default:
-                if (v.IsNullish) c.Unparsed = [];
-                else if (JsConvert.Export(vm, v) is List<object?> items)
-                    c.Unparsed = items.ConvertAll(x => GoStr.FromText(GoCast.ToString(x)));
-                else
+                var items = CommandBinds.Strings(vm, v, out var error);
+                if (error is not null)
                 {
-                    Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to []string");
+                    Fail(vm, error);
                     return;
                 }
+                c.Unparsed = (items ?? []).ConvertAll(GoStr.FromText);
                 MailBinds.Uncache(JsRuntime.Of(vm), self, name);
                 break;
         }

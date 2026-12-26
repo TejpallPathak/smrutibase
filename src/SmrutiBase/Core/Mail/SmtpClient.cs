@@ -435,10 +435,11 @@ internal static class SmtpTransport
         MailException? first = null;
         foreach (var address in addresses)
         {
-            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            var target = GoHttp.GoTcpAddr.DialTarget(new IPEndPoint(address, (int)port));
+            var socket = new Socket(target.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try
             {
-                await socket.ConnectAsync(address, (int)port);
+                await socket.ConnectAsync(target);
                 return new(new NetworkStream(socket, ownsSocket: true), $"{Address(socket.LocalEndPoint)}->{Address(socket.RemoteEndPoint)}");
             }
             catch (SocketException ex)
@@ -476,9 +477,13 @@ internal static class SmtpTransport
     public static async Task<SmtpSocket> HandshakeAsync(SmtpSocket socket, string serverName)
     {
         if (S3.S3Client.TlsProblem.Value is { } problem) throw new MailException(problem);
-        var errors = SslPolicyErrors.None;
+        string? refused = null;
         var head = new RecordHeaderStream(socket.Stream);
-        var ssl = new SslStream(head, leaveInnerStreamOpen: false, (_, _, _, e) => (errors = e) == SslPolicyErrors.None);
+        var ssl = new SslStream(head, leaveInnerStreamOpen: false, (_, certificate, chain, e) =>
+        {
+            if (e != SslPolicyErrors.None) refused = GoHttp.GoTls.CertificateError(certificate, chain, e, serverName);
+            return e == SslPolicyErrors.None;
+        });
         try
         {
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = serverName });
@@ -488,10 +493,8 @@ internal static class SmtpTransport
         {
             await ssl.DisposeAsync();
             if (head.GoHeaderError() is { } headerError) throw new MailException("tls: " + headerError);
-            if (errors.HasFlag(SslPolicyErrors.RemoteCertificateNameMismatch))
-                throw new MailException($"tls: failed to verify certificate: x509: certificate is not valid for {serverName}");
-            if (errors != SslPolicyErrors.None)
-                throw new MailException("tls: failed to verify certificate: x509: certificate signed by unknown authority");
+            if (refused is not null) throw new MailException("tls: failed to verify certificate: " + refused);
+            if (head.AlertError() is { } alert) throw new MailException("remote error: " + alert);
             for (var e = (Exception?)ex; e is not null; e = e.InnerException)
                 if (e is SocketException) throw new MailException(GoIoError(e, "read", socket.Route, tls: true));
             // the server went away before its first record was whole
@@ -501,24 +504,28 @@ internal static class SmtpTransport
     }
 
     /// <summary>
-    /// Passes everything through and keeps the first 5 bytes read (a TLS record header), so a server that doesn't answer
-    /// with TLS gets crypto/tls's words instead of .NET's.
+    /// Passes everything through and keeps the first bytes read (a TLS record's header, and an alert's two bytes), so a
+    /// server that doesn't answer with TLS, or refuses it, gets crypto/tls's words instead of .NET's.
     /// </summary>
     internal sealed class RecordHeaderStream(Stream inner) : Stream
     {
-        private readonly byte[] _head = new byte[5];
+        private const int Header = 5;
+        private readonly byte[] _head = new byte[Header + 2];
         private int _length;
 
-        /// <summary>How many of the five there are.</summary>
-        public int Kept => _length;
+        /// <summary>How many bytes of the header there are.</summary>
+        public int Kept => Math.Min(_length, Header);
+
+        /// <summary>"tls: handshake failure" and the like, when the server refuses the handshake.</summary>
+        public string? AlertError() => GoHttp.GoTls.AlertError(_head.AsSpan(0, _length));
 
         /// <summary>The first five bytes are "HTTP/" (net/http's check for a plain HTTP server behind an https URL).</summary>
-        public bool StartsWithHttp() => _length == _head.Length && _head.AsSpan().SequenceEqual("HTTP/"u8);
+        public bool StartsWithHttp() => _head.AsSpan().StartsWith("HTTP/"u8);
 
         /// <summary>Go's checks on the first record header (conn.go readRecordOrCCS), or null when it passes or is incomplete.</summary>
         public string? GoHeaderError()
         {
-            if (_length < _head.Length) return null;
+            if (_length < Header) return null;
             if (_head[0] == 0x80) return "unsupported SSLv2 handshake received";
             var version = (_head[1] << 8) | _head[2];
             return (_head[0] != 21 && _head[0] != 22) || version >= 0x1000 ? "first record does not look like a TLS handshake" : null;

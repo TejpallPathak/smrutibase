@@ -28,6 +28,19 @@ const read = async (file) => dir
   ? readFileSync(join(dir, file))
   : Buffer.from(await (await fetch(`https://raw.githubusercontent.com/spf13/cobra/${COBRA_TAG}/${file}`)).arrayBuffer());
 
+// A Go string from its opening backquote on: a raw string has no backquote in it, so a template that needs one is made
+// of pieces, `...` + "...`..." + `...`.
+function goString(text, at) {
+  let value = '';
+  for (;;) {
+    const quote = text[at], end = quote === '`' ? text.indexOf('`', at + 1) : at + /^"(?:[^"\\\n]|\\.)*"/.exec(text.slice(at))[0].length - 1;
+    value += quote === '`' ? text.slice(at + 1, end) : JSON.parse(text.slice(at, end + 1));
+    const next = /^\s*\+\s*(?=[`"])/.exec(text.slice(end + 1));
+    if (!next) return value;
+    at = end + 1 + next[0].length;
+  }
+}
+
 const members = [];
 for (const [file, [sha256, templates]] of Object.entries(FILES)) {
   const src = await read(file);
@@ -37,8 +50,7 @@ for (const [file, [sha256, templates]] of Object.entries(FILES)) {
   for (const [name, before] of templates) {
     const start = text.indexOf(before + '`');
     if (start < 0) throw new Error(`${file}: no template ${name}`);
-    const from = start + before.length + 1;
-    const body = text.slice(from, text.indexOf('`', from));
+    const body = goString(text, start + before.length);
     if (body.length < 50 || body.includes('"""')) throw new Error(`${file}: unexpected template ${name}`);
     // a raw string literal: its text starts after the first line break and ends before the last one
     members.push(`    public const string ${name} = """\n${body}\n""";`);

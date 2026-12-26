@@ -37,46 +37,46 @@ internal static class EventBinds
         .Value("result", e => e.Result);
 
     internal static readonly JsClass<RecordsListResult> RecordsListResultClass = new JsClass<RecordsListResult>("Result")
-        .Value("page", r => (long)r.Page, (r, v) => r.Page = (int)GoCast.ToInt64(v))
-        .Value("perPage", r => (long)r.PerPage, (r, v) => r.PerPage = (int)GoCast.ToInt64(v))
-        .Value("totalItems", r => r.TotalItems, (r, v) => r.TotalItems = GoCast.ToInt64(v))
-        .Value("totalPages", r => r.TotalPages, (r, v) => r.TotalPages = GoCast.ToInt64(v))
+        .Whole("page", r => (long)r.Page, (r, v) => r.Page = (int)v)
+        .Whole("perPage", r => (long)r.PerPage, (r, v) => r.PerPage = (int)v)
+        .Whole("totalItems", r => r.TotalItems, (r, v) => r.TotalItems = v)
+        .Whole("totalPages", r => r.TotalPages, (r, v) => r.TotalPages = v)
         .List("items", RecordList, r => r.Items, (r, v) => r.Items = Records(v));
 
     internal static readonly JsClass<RecordAuthRequestEvent> RecordAuthRequestClass = new JsClass<RecordAuthRequestEvent>("RecordAuthRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
-        .Value("token", e => e.Token, (e, v) => e.Token = GoCast.ToString(v))
+        .Text("token", e => e.Token, (e, v) => e.Token = v)
         .Value("meta", e => Plain(e.Meta), (e, v) => e.Meta = Node(v))
-        .Value("authMethod", e => e.AuthMethod, (e, v) => e.AuthMethod = GoCast.ToString(v));
+        .Text("authMethod", e => e.AuthMethod, (e, v) => e.AuthMethod = v);
 
     internal static readonly JsClass<RecordAuthWithPasswordRequestEvent> AuthWithPasswordClass = new JsClass<RecordAuthWithPasswordRequestEvent>("RecordAuthWithPasswordRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
         .Value("record", e => e.Record, (e, v) => e.Record = ArgOrNull<Rec>(v))
-        .Value("identity", e => e.Identity, (e, v) => e.Identity = GoCast.ToString(v))
-        .Value("identityField", e => e.IdentityField, (e, v) => e.IdentityField = GoCast.ToString(v))
-        .Value("password", e => e.Password, (e, v) => e.Password = GoCast.ToString(v));
+        .Text("identity", e => e.Identity, (e, v) => e.Identity = v)
+        .Text("identityField", e => e.IdentityField, (e, v) => e.IdentityField = v)
+        .Text("password", e => e.Password, (e, v) => e.Password = v);
 
     internal static readonly JsClass<RecordAuthWithOAuth2RequestEvent> AuthWithOAuth2Class = new JsClass<RecordAuthWithOAuth2RequestEvent>("RecordAuthWithOAuth2RequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
-        .Value("providerName", e => e.ProviderName, (e, v) => e.ProviderName = GoCast.ToString(v))
+        .Text("providerName", e => e.ProviderName, (e, v) => e.ProviderName = v)
         .Value("oAuth2User", e => e.OAuth2User)
         .Value("record", e => e.Record, (e, v) => e.Record = ArgOrNull<Rec>(v))
         .Value("createData", e => Plain(e.CreateData), (e, v) => e.CreateData = Node(v) as JsonObject)
-        .Value("isNewRecord", e => e.IsNewRecord, (e, v) => e.IsNewRecord = GoCast.ToBool(v))
+        .Flag("isNewRecord", e => e.IsNewRecord, (e, v) => e.IsNewRecord = v)
         .Value("providerClient", e => e.ProviderClient, (e, v) => e.ProviderClient = v as OAuth2.Provider);
 
     internal static readonly JsClass<OAuth2User> OAuth2UserClass = new JsClass<OAuth2User>("AuthUser")
-        .Value("id", u => u.Id, (u, v) => u.Id = GoCast.ToString(v))
-        .Value("name", u => u.Name, (u, v) => u.Name = GoCast.ToString(v))
-        .Value("username", u => u.Username, (u, v) => u.Username = GoCast.ToString(v))
-        .Value("email", u => u.Email, (u, v) => u.Email = GoCast.ToString(v))
-        .Value("avatarURL", u => u.AvatarUrl, (u, v) => u.AvatarUrl = GoCast.ToString(v))
-        .Value("accessToken", u => u.AccessToken, (u, v) => u.AccessToken = GoCast.ToString(v))
-        .Value("refreshToken", u => u.RefreshToken, (u, v) => u.RefreshToken = GoCast.ToString(v))
+        .Text("id", u => u.Id, (u, v) => u.Id = v)
+        .Text("name", u => u.Name, (u, v) => u.Name = v)
+        .Text("username", u => u.Username, (u, v) => u.Username = v)
+        .Text("email", u => u.Email, (u, v) => u.Email = v)
+        .Text("avatarURL", u => u.AvatarUrl, (u, v) => u.AvatarUrl = v)
+        .Text("accessToken", u => u.AccessToken, (u, v) => u.AccessToken = v)
+        .Text("refreshToken", u => u.RefreshToken, (u, v) => u.RefreshToken = v)
         .Value("expiry", u => GoDate.ParseDateTime(u.Expiry), (u, v) => u.Expiry = GoDate.Format(GoDate.ParseDateTime(v)))
         .Value("rawUser", u => u.RawUser.ValueKind == JsonValueKind.Undefined ? null : GoCast.Plain(u.RawUser))
-        .Value("avatarUrl", u => u.LegacyAvatarUrl, (u, v) => u.LegacyAvatarUrl = GoCast.ToString(v))
+        .Text("avatarUrl", u => u.LegacyAvatarUrl, (u, v) => u.LegacyAvatarUrl = v)
         .MarshalJson(UserJson)
         .Json(UserJson);
 
@@ -100,7 +100,7 @@ internal static class EventBinds
     internal static readonly JsClass<RecordCreateOTPRequestEvent> CreateOtpClass = new JsClass<RecordCreateOTPRequestEvent>("RecordCreateOTPRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
         .Value("record", e => e.Record, (e, v) => e.Record = ArgOrNull<Rec>(v))
-        .Value("password", e => e.Password, (e, v) => e.Password = GoCast.ToString(v));
+        .Text("password", e => e.Password, (e, v) => e.Password = v);
 
     internal static readonly JsClass<RecordAuthWithOTPRequestEvent> AuthWithOtpClass = new JsClass<RecordAuthWithOTPRequestEvent>("RecordAuthWithOTPRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
@@ -112,20 +112,20 @@ internal static class EventBinds
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v));
 
     internal static readonly JsClass<RecordRequestEmailChangeRequestEvent> RequestEmailChangeClass = new JsClass<RecordRequestEmailChangeRequestEvent>("RecordRequestEmailChangeRequestEvent", EmailFlowClass)
-        .Value("newEmail", e => e.NewEmail, (e, v) => e.NewEmail = GoCast.ToString(v));
+        .Text("newEmail", e => e.NewEmail, (e, v) => e.NewEmail = v);
 
     internal static readonly JsClass<RecordConfirmEmailChangeRequestEvent> ConfirmEmailChangeClass = new JsClass<RecordConfirmEmailChangeRequestEvent>("RecordConfirmEmailChangeRequestEvent", EmailFlowClass)
-        .Value("newEmail", e => e.NewEmail, (e, v) => e.NewEmail = GoCast.ToString(v));
+        .Text("newEmail", e => e.NewEmail, (e, v) => e.NewEmail = v);
 
     internal static readonly JsClass<CollectionsListRequestEvent> CollectionsListClass = new JsClass<CollectionsListRequestEvent>("CollectionsListRequestEvent", Base)
         .List("collections", CollectionList, e => e.Collections, (e, v) => e.Collections = e.Result.Items = Collections(v))
         .Value("result", e => e.Result);
 
     internal static readonly JsClass<CollectionsListResult> CollectionsListResultClass = new JsClass<CollectionsListResult>("CollectionsResult")
-        .Value("page", r => (long)r.Page, (r, v) => r.Page = (int)GoCast.ToInt64(v))
-        .Value("perPage", r => (long)r.PerPage, (r, v) => r.PerPage = (int)GoCast.ToInt64(v))
-        .Value("totalItems", r => r.TotalItems, (r, v) => r.TotalItems = GoCast.ToInt64(v))
-        .Value("totalPages", r => r.TotalPages, (r, v) => r.TotalPages = GoCast.ToInt64(v))
+        .Whole("page", r => (long)r.Page, (r, v) => r.Page = (int)v)
+        .Whole("perPage", r => (long)r.PerPage, (r, v) => r.PerPage = (int)v)
+        .Whole("totalItems", r => r.TotalItems, (r, v) => r.TotalItems = v)
+        .Whole("totalPages", r => r.TotalPages, (r, v) => r.TotalPages = v)
         .List("items", CollectionList, r => r.Items, (r, v) => r.Items = Collections(v));
 
     internal static readonly JsClass<CollectionRequestEvent> CollectionRequestClass = new JsClass<CollectionRequestEvent>("CollectionRequestEvent", Base)
@@ -133,7 +133,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<CollectionsImportRequestEvent> CollectionsImportClass = new JsClass<CollectionsImportRequestEvent>("CollectionsImportRequestEvent", Base)
         .Value("collectionsData", e => e.CollectionsData, (e, v) => e.CollectionsData = Maps(v))
-        .Value("deleteMissing", e => e.DeleteMissing, (e, v) => e.DeleteMissing = GoCast.ToBool(v));
+        .Flag("deleteMissing", e => e.DeleteMissing, (e, v) => e.DeleteMissing = v);
 
     internal static readonly JsClass<SettingsListRequestEvent> SettingsListClass = new JsClass<SettingsListRequestEvent>("SettingsListRequestEvent", Base)
         .Value("settings", e => e.Settings, (e, v) => e.Settings = Arg<AppSettings>(v));
@@ -144,14 +144,14 @@ internal static class EventBinds
 
     internal static readonly JsClass<FileTokenRequestEvent> FileTokenClass = new JsClass<FileTokenRequestEvent>("FileTokenRequestEvent", Base)
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
-        .Value("token", e => e.Token, (e, v) => e.Token = GoCast.ToString(v));
+        .Text("token", e => e.Token, (e, v) => e.Token = v);
 
     internal static readonly JsClass<FileDownloadRequestEvent> FileDownloadClass = new JsClass<FileDownloadRequestEvent>("FileDownloadRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
         .Value("fileField", e => e.FileField, (e, v) => e.FileField = Arg<Field>(v))
-        .Value("servedPath", e => e.ServedPath, (e, v) => e.ServedPath = GoCast.ToString(v))
-        .Value("servedName", e => e.ServedName, (e, v) => e.ServedName = GoCast.ToString(v))
+        .Text("servedPath", e => e.ServedPath, (e, v) => e.ServedPath = v)
+        .Text("servedName", e => e.ServedName, (e, v) => e.ServedName = v)
         .Value("thumbError", e => e.ThumbError);
 
     internal static readonly JsClass<RealtimeConnectRequestEvent> RealtimeConnectClass = new JsClass<RealtimeConnectRequestEvent>("RealtimeConnectRequestEvent", Base)
@@ -164,7 +164,7 @@ internal static class EventBinds
         .Value("client", e => e.Client, (e, v) => e.Client = Arg<RealtimeClient>(v));
 
     internal static readonly JsClass<RealtimeMessage> MessageClass = new JsClass<RealtimeMessage>("Message")
-        .Value("name", m => m.Name, (m, v) => m.Name = GoCast.ToString(v))
+        .Text("name", m => m.Name, (m, v) => m.Name = v)
         // Go's []byte: a script gets an array of the bytes, and can set a string or bytes
         .Property("data", (vm, m) => vm.NewByteSlice(m.Data), (vm, m, v) =>
         {
@@ -186,8 +186,8 @@ internal static class EventBinds
         .Value("batch", e => e.Batch);
 
     internal static readonly JsClass<InternalRequest> InternalRequestClass = new JsClass<InternalRequest>("InternalRequest")
-        .Value("method", r => r.Method, (r, v) => r.Method = GoCast.ToString(v))
-        .Value("url", r => r.Url, (r, v) => r.Url = GoCast.ToString(v))
+        .Text("method", r => r.Method, (r, v) => r.Method = v)
+        .Text("url", r => r.Url, (r, v) => r.Url = v)
         .Value("headers", r => r.Headers, (r, v) => r.Headers = v is Dictionary<string, object?> map
             ? map.ToDictionary(p => p.Key, p => GoCast.ToString(p.Value), StringComparer.Ordinal) : new(StringComparer.Ordinal))
         .Value("body", r => Plain(r.Body), (r, v) => r.Body = Node(v) as JsonObject)
@@ -202,7 +202,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<ModelEvent> ModelEventClass = new JsClass<ModelEvent>("ModelEvent", CoreBinds.EventClass)
         .Value("model", e => e.Model)
-        .Value("type", e => e.Type, (e, v) => e.Type = GoCast.ToString(v));
+        .Text("type", e => e.Type, (e, v) => e.Type = v);
 
     internal static readonly JsClass<ModelErrorEvent> ModelErrorEventClass = new JsClass<ModelErrorEvent>("ModelErrorEvent", ModelEventClass)
         .Embedded("modelEvent", () => ModelEventClass)
@@ -210,7 +210,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<RecordEvent> RecordEventClass = new JsClass<RecordEvent>("RecordEvent", CoreBinds.EventClass)
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
-        .Value("type", e => e.Type, (e, v) => e.Type = GoCast.ToString(v));
+        .Text("type", e => e.Type, (e, v) => e.Type = v);
 
     internal static readonly JsClass<RecordErrorEvent> RecordErrorEventClass = new JsClass<RecordErrorEvent>("RecordErrorEvent", RecordEventClass)
         .Embedded("recordEvent", () => RecordEventClass)
@@ -218,7 +218,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<CollectionEvent> CollectionEventClass = new JsClass<CollectionEvent>("CollectionEvent", CoreBinds.EventClass)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
-        .Value("type", e => e.Type, (e, v) => e.Type = GoCast.ToString(v));
+        .Text("type", e => e.Type, (e, v) => e.Type = v);
 
     internal static readonly JsClass<CollectionErrorEvent> CollectionErrorEventClass = new JsClass<CollectionErrorEvent>("CollectionErrorEvent", CollectionEventClass)
         .Embedded("collectionEvent", () => CollectionEventClass)
@@ -236,10 +236,10 @@ internal static class EventBinds
     internal static readonly JsClass<SettingsReloadEvent> SettingsReloadClass = new("SettingsReloadEvent", CoreBinds.EventClass);
 
     internal static readonly JsClass<TerminateEvent> TerminateClass = new JsClass<TerminateEvent>("TerminateEvent", CoreBinds.EventClass)
-        .Value("isRestart", e => e.IsRestart, (e, v) => e.IsRestart = GoCast.ToBool(v));
+        .Flag("isRestart", e => e.IsRestart, (e, v) => e.IsRestart = v);
 
     internal static readonly JsClass<BackupEvent> BackupClass = new JsClass<BackupEvent>("BackupEvent", CoreBinds.EventClass)
-        .Value("name", e => e.Name, (e, v) => e.Name = GoCast.ToString(v))
+        .Text("name", e => e.Name, (e, v) => e.Name = v)
         .List("exclude", SliceKind.Strings, e => e.Exclude, (e, v) => e.Exclude = v is System.Collections.IEnumerable items and not string ? items.Cast<object?>().Select(GoCast.ToString).ToList() : []);
 
     internal static readonly JsClass<MailerEvent> MailerClass = new JsClass<MailerEvent>("MailerEvent", CoreBinds.EventClass)

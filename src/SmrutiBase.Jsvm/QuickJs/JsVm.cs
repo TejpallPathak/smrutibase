@@ -826,6 +826,60 @@ internal sealed unsafe class JsVm : IDisposable
         return p;
     }
 
+    /// <summary>
+    /// The entries of an object that goja makes a Go map of (exportToMap): a Map's pairs, a Set's values with undefined for
+    /// a value, any other object's own enumerable names. What is in a Map or a Set comes from the engine, not from the
+    /// script's iterators.
+    /// </summary>
+    public void ForEachEntry(JSValue value, Action<JSValue, JSValue> each)
+    {
+        int kind;
+        var inside = Native.sb_js_export(_ctx, value, &kind);
+        if (inside.IsException) ThrowPending();
+        try
+        {
+            if (kind == 2)
+            {
+                var isMap = Native.JS_IsMap(value) != 0;
+                var n = Length(inside);
+                for (uint i = 0; i < n; i++)
+                {
+                    var item = GetIndex(inside, i);
+                    var (key, entry) = isMap ? (GetIndex(item, 0), GetIndex(item, 1)) : (Dup(item), JSValue.Undefined);
+                    try
+                    {
+                        each(key, entry);
+                    }
+                    finally
+                    {
+                        Free(entry);
+                        Free(key);
+                        Free(item);
+                    }
+                }
+                return;
+            }
+        }
+        finally
+        {
+            Free(inside);
+        }
+        foreach (var name in Keys(value))
+        {
+            var key = NewString(name);
+            var entry = Get(value, name);
+            try
+            {
+                each(key, entry);
+            }
+            finally
+            {
+                Free(entry);
+                Free(key);
+            }
+        }
+    }
+
     public bool IsPromise(JSValue value) => value.IsObject && Native.JS_IsPromise(value) != 0;
 
     /// <summary>A JavaScript object that carries <paramref name="target"/> (owned), with Object.prototype as its prototype.</summary>
@@ -1445,6 +1499,9 @@ internal sealed unsafe class JsVm : IDisposable
     {
         if (value.Kind == JSValue.TagInt) return value.AsInt32;
         if (value.Kind == JSValue.TagFloat64) return value.AsFloat64;
+        // goja's words
+        if (value.IsSymbol) throw new Runtime.JsErrorException(JsErrorKind.TypeError, "Cannot convert a Symbol value to a number");
+        if (value.IsBigInt) throw new Runtime.JsErrorException(JsErrorKind.TypeError, "Cannot convert a BigInt value to a number");
         Enter();
         try
         {

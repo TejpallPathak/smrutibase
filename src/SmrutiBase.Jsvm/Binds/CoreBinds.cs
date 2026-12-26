@@ -353,12 +353,12 @@ internal static class CoreBinds
             var ctor = vm.NewConstructor(functionName ?? name, length, (v, newTarget, args) =>
             {
                 var instance = factory(v, args);
-                if (instance is null) return JSValue.Null;
                 if (!newTarget.IsObject) return v.ToJs(instance);
                 var p = v.Get(newTarget, "prototype");
                 try
                 {
-                    return JsRuntime.Of(v).NewInstance(instance, p.IsObject ? p : proto);
+                    // a Go constructor that gives nothing leaves JavaScript's new, empty object
+                    return instance is null ? v.NewObject(p.IsObject ? p : proto) : JsRuntime.Of(v).NewInstance(instance, p.IsObject ? p : proto, cls);
                 }
                 finally
                 {
