@@ -211,6 +211,13 @@ internal static class GoCast
     internal static long Truncate(double d, bool? nearest = null) =>
         (nearest ?? s_nearest) || d is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)d : long.MinValue;
 
+    /// <summary>
+    /// Go's uint8(f) of a float64, which goes by way of an int32: as <see cref="Truncate"/>, a number that doesn't fit one is
+    /// the smallest on x64 (so the byte is 0) and the nearest on ARM64 (255).
+    /// </summary>
+    internal static byte ToByte(double d, bool? nearest = null) =>
+        unchecked((byte)((nearest ?? s_nearest) || d is > -2147483649.0 and < 2147483648.0 ? (int)d : int.MinValue));
+
     private static readonly bool s_nearest = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.Arm64;
 
     /// <summary>cast.ToStringSlice (nil on error).</summary>

@@ -55,8 +55,8 @@ export function start(args, cpus) {
 
 export const finish = (p) => new Promise((done) => {
   let text = '';
-  p.stdout.on('data', (d) => (text += d));
-  p.stderr.on('data', (d) => (text += d));
+  p.stdout.setEncoding('utf8').on('data', (d) => (text += d));
+  p.stderr.setEncoding('utf8').on('data', (d) => (text += d));
   p.on('error', (e) => (text += e.message));
   p.on('close', (code) => done({ code, text }));
 });

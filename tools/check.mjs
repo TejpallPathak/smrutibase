@@ -86,8 +86,8 @@ if ('pr' in args) {
     const t = performance.now();
     let out = '';
     const p = spawn(cmd, cmdArgs, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (out += d));
+    p.stdout.setEncoding('utf8').on('data', (d) => (out += d));
+    p.stderr.setEncoding('utf8').on('data', (d) => (out += d));
     p.on('error', (err) => (out += err.message));
     p.on('close', (code) => {
       writeFileSync(join(logs, `${name}.log`), out);

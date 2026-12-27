@@ -48,8 +48,8 @@ const serve = async (data, value, fn, { server = kind, extra = [] } = {}) => {
   const port = await freePort(), url = `http://127.0.0.1:${port}`;
   const proc = spawn(exePath(server), ['serve', `--http=127.0.0.1:${port}`, ...flags(data), '--encryptionEnv=TEST_ENC', ...extra], { stdio: ['ignore', 'pipe', 'pipe'], env: envOf(value) });
   let text = '';
-  proc.stdout.on('data', (d) => (text += d));
-  proc.stderr.on('data', (d) => (text += d));
+  proc.stdout.setEncoding('utf8').on('data', (d) => (text += d));
+  proc.stderr.setEncoding('utf8').on('data', (d) => (text += d));
   const closed = new Promise((r) => proc.once('close', r));
   try {
     for (const t = performance.now(); ;) {

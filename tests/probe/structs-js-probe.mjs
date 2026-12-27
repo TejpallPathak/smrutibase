@@ -89,6 +89,9 @@ for (const [k, v] of Object.entries(kinds)) {
 }
 for (const s of ['+7', '++7', '0x10', '0X1f', '0b11', '0o7', '1_0', '0x_1', '7.9', '.5', '-.5', '+.5', '7.', '7.a', '-7', ' 7', '300', '9223372036854775808', '18446744073709551615', '18446744073709551616', '007', '08', '1e2', '.', '-', '+', '-0', '0']) add(`toBytes of the text ${s}`, `return T(() => toBytes([${JSON.stringify(s)}]))`);
 
+// a byte of a number that is too large depends on the CPU
+for (const n of ['255.9', '300.5', '2147483647.5', '2147483903.5', '4294967297', '4294967297.5', '9.3e18', '1e20', 'NaN', 'Infinity', '-0.5']) add(`toBytes of the number ${n}`, `return T(() => toBytes([${n}]))`);
+
 // a message's lists and maps, one put in the place of another
 for (const code of ['m.headers = new Map([["A", 1]]); return m.headers', 'm.headers = m.headers; return m.headers', 'const n = new MailerMessage({ headers: m.headers, to: m.to, from: m.from }); return [n.headers, n.to, n.from]', 'm.from = m.to[0]; m.from.name = "f"; return [m.from, m.to]', 'm.cc = m.to; m.cc.push({ address: "x@example.test" }); return [m.cc, m.to]', 'm.to.length = 2; return m.to', 'm.to.length = 0; return m.to', 'm.to.push(null); return m.to', 'm.to.push(5); return m.to', 'm.to[3] = { address: "z@example.test" }; return m.to', 'Object.assign(m.headers, { D: 1, E: null }); return m.headers', 'delete m.headers.A; return Object.keys(m.headers)', 'return { ...m.headers }', 'return Object.defineProperty(m.headers, "B", { value: 5 })', 'm.headers = { D: new DateTime("2024-01-02 03:04:05Z") }; return typeof m.headers.D'])
   add(`message: ${code}`, `const m = new MailerMessage({ from: { address: "a@example.test" }, to: [{ address: "b@example.test" }], headers: { A: "1" } }); return T(() => { ${code} })`);

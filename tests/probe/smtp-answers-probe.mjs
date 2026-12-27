@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TLSSocket, createSecureContext } from 'node:tls';
+import { anyDnsServer } from '../lib/dns.mjs';
 import { startServer } from '../lib/servers.mjs';
 import { makeCertificate } from '../lib/x509.mjs';
 
@@ -81,7 +82,7 @@ const api = async (method, path, body, token) => {
   const text = await res.text();
   try { return { status: res.status, json: JSON.parse(text) }; } catch { return { status: res.status, text }; }
 };
-const quiet = (text) => text.replaceAll(`:${port}`, ':PORT').replace(/127\.0\.0\.1:\d+->/g, '127.0.0.1:N->');
+const quiet = (text) => anyDnsServer(text).replaceAll(`:${port}`, ':PORT').replace(/127\.0\.0\.1:\d+->/g, '127.0.0.1:N->');
 async function play(name, steps, send) {
   script = steps;
   got = [];

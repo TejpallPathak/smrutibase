@@ -23,6 +23,22 @@ public class GoCastTests
         Assert.Equal(arm64, GoCast.Truncate(value, nearest: true));
     }
 
+    // Go's uint8(f), by way of an int32 (tests/probe/structs-js-probe.mjs, "toBytes of the number")
+    [Theory]
+    [InlineData(255.9, 255, 255)]
+    [InlineData(300.5, 44, 44)]
+    [InlineData(2147483647.5, 255, 255)]
+    [InlineData(2147483903.5, 0, 255)]
+    [InlineData(4294967297.5, 0, 255)]
+    [InlineData(1e20, 0, 255)]
+    [InlineData(double.PositiveInfinity, 0, 255)]
+    [InlineData(double.NaN, 0, 0)]
+    public void A_byte_of_a_number_that_does_not_fit_is_what_the_CPU_makes_of_it(double value, int x64, int arm64)
+    {
+        Assert.Equal(x64, GoCast.ToByte(value, nearest: false));
+        Assert.Equal(arm64, GoCast.ToByte(value, nearest: true));
+    }
+
     // PocketBase's own answers for record.getStringSlice of a text field
     [Theory]
     [InlineData("a", "a")]

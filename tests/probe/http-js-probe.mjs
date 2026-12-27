@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import zlib from 'node:zlib';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { anyDnsServer } from '../lib/dns.mjs';
 import { startServer } from '../lib/servers.mjs';
 
 const kind = process.argv[2] ?? 'pb';
@@ -329,7 +330,7 @@ const withProxy = {
   NO_PROXY: 'skip.test,.skipdomain.test',
 };
 
-const maskText = (s, port) => s.replaceAll(String(tport), '<tport>').replaceAll(String(port), '<port>').replace(/[0-9a-f]{60}/g, '<boundary>');
+const maskText = (s, port) => anyDnsServer(s).replaceAll(String(tport), '<tport>').replaceAll(String(port), '<port>').replace(/[0-9a-f]{60}/g, '<boundary>');
 function printRequests(port) {
   for (const r of log.splice(0)) {
     console.log(`  > ${r.method} ${maskText(r.url, port)}`);

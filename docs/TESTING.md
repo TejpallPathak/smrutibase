@@ -461,7 +461,7 @@ To see that a new test catches the change, run it once against a build without i
   - `flags-js-probe.mjs` (B58, 2026-12-27: every flag type of a hook's console commands, and the completion scripts, 7,218 lines)
   - `models-js-probe.mjs` (B59, 2026-12-27: values of every kind put into fields, collections, settings and records, and `unmarshal` into each of them, 8,559 lines)
   - `go-templates-js-probe.mjs` (B61, 2026-12-27: `$template` with the templates, values and formats of Go's own tests, 8,400 lines)
-  - `structs-js-probe.mjs` (B62, 2026-12-27: values of every kind put into the Go objects a script makes, and the methods it can't replace, 1,760 lines)
+  - `structs-js-probe.mjs` (B62, 2026-12-27: values of every kind put into the Go objects a script makes, and the methods it can't replace, 1,771 lines)
   - `smtp-answers-probe.mjs` (B54, 2026-12-26: about 230 answers of mail servers: odd, refused, cut short, with broken encryption, 1,413 lines)
   - `concurrent-sign-ins-probe.mjs` (B45, 2026-12-25: first sign-ins of one user at the same moment, and a hook that throws while the device is stored, 8 lines)
   - `form-body-probe.mjs` (B19, 2026-12-22: form bodies on the settings, collections and batch routes, 143 lines)

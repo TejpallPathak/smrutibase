@@ -62,8 +62,8 @@ function run(probe, kind) {
     running.add(p);
     const limit = (probe.limit ?? 180) * 1000 * Number(arg('patience') ?? 1);
     const timer = setTimeout(() => { err += `\nstopped after ${limit / 1000} s`; stop(p); }, limit);
-    p.stdout.on('data', (d) => (text += d));
-    p.stderr.on('data', (d) => (err += d));
+    p.stdout.setEncoding('utf8').on('data', (d) => (text += d));
+    p.stderr.setEncoding('utf8').on('data', (d) => (err += d));
     p.on('error', (e) => (err += e.message));
     p.on('close', (code) => {
       clearTimeout(timer);

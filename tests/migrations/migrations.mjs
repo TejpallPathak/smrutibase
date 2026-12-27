@@ -61,8 +61,8 @@ async function scenario(kind, { exe = exePath(kind), js = kind === 'pb' } = {}) 
     const port = await freePort();
     const proc = spawn(exe, ['serve', `--http=127.0.0.1:${port}`, ...flags(data, migs)], { stdio: ['ignore', 'pipe', 'pipe'], env: env(cases) });
     let stdout = '', stderr = '';
-    proc.stdout.on('data', (d) => (stdout += d));
-    proc.stderr.on('data', (d) => (stderr += d));
+    proc.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    proc.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
     const closed = new Promise((r) => proc.once('close', (code) => r(code)));
     let exitCode = null;
     closed.then((code) => (exitCode = code));
@@ -230,8 +230,8 @@ async function automigrate(kind) {
     const port = await freePort();
     let printed = '';
     server = spawn(exePath(kind), ['serve', `--http=127.0.0.1:${port}`, ...args(data, migs)], { stdio: ['ignore', 'pipe', 'pipe'] });
-    server.stdout.on('data', (d) => (printed += d));
-    server.stderr.on('data', (d) => (printed += d));
+    server.stdout.setEncoding('utf8').on('data', (d) => (printed += d));
+    server.stderr.setEncoding('utf8').on('data', (d) => (printed += d));
     const url = `http://127.0.0.1:${port}`;
     for (const t = performance.now(); ;) {
       try { if ((await fetch(url + '/api/health')).ok) break; } catch { /* not listening yet */ }

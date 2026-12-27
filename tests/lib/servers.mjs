@@ -96,8 +96,8 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
 
   let output = '', stdout = '', stderr = '';
   const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
-  proc.stdout.on('data', (d) => { output += d; stdout += d; });
-  proc.stderr.on('data', (d) => { output += d; stderr += d; });
+  proc.stdout.setEncoding('utf8').on('data', (d) => { output += d; stdout += d; });
+  proc.stderr.setEncoding('utf8').on('data', (d) => { output += d; stderr += d; });
   const url = `http://127.0.0.1:${port}`;
   const started = performance.now();
   for (;;) {

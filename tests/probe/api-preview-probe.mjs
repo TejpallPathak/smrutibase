@@ -158,7 +158,7 @@ async function lane(names) {
           if (real.includes('-N')) {
             stream = spawn('curl', ['-sS', ...real]);
             let text = '';
-            known.CLIENT_ID = await new Promise((done, fail) => { stream.on('error', fail); stream.stdout.on('data', (d) => { text += d; const m = /"clientId":"([^"]+)"/.exec(text); if (m) done(m[1]); }); });
+            known.CLIENT_ID = await new Promise((done, fail) => { stream.on('error', fail); stream.stdout.setEncoding('utf8').on('data', (d) => { text += d; const m = /"clientId":"([^"]+)"/.exec(text); if (m) done(m[1]); }); });
             statuses.push('connected');
             continue;
           }

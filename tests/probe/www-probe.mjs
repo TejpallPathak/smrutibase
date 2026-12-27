@@ -8,7 +8,7 @@ const srv = await startServer(process.argv[2], { port, extraArgs: [`--http=local
 const ask = (host, path, method = 'GET') => new Promise((done, fail) => {
   request({ host: '127.0.0.1', port, path, method, headers: { host } }, (res) => {
     let text = '';
-    res.on('data', (d) => { text += d; }).on('end', () => done(`${res.statusCode} ${res.headers.location ?? '-'} ${res.headers['content-type'] ?? '-'} ${res.headers['x-frame-options'] ?? '-'} ${JSON.stringify(text.slice(0, 60))}`));
+    res.setEncoding('utf8').on('data', (d) => { text += d; }).on('end', () => done(`${res.statusCode} ${res.headers.location ?? '-'} ${res.headers['content-type'] ?? '-'} ${res.headers['x-frame-options'] ?? '-'} ${JSON.stringify(text.slice(0, 60))}`));
   }).on('error', fail).end();
 });
 try {

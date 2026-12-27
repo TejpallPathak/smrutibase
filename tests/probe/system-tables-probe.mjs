@@ -47,8 +47,8 @@ async function serve(dir) {
   const port = await freePort();
   const proc = spawn(exe, ['serve', `--http=127.0.0.1:${port}`, `--dir=${dir}`, `--migrationsDir=${join(dir, 'none')}`, '--automigrate=false'], { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
-  proc.stdout.on('data', (d) => { out += d; });
-  proc.stderr.on('data', (d) => { out += d; });
+  proc.stdout.setEncoding('utf8').on('data', (d) => { out += d; });
+  proc.stderr.setEncoding('utf8').on('data', (d) => { out += d; });
   const stop = () => new Promise((ok) => {
     running.delete(stop);
     if (proc.exitCode !== null) return ok();

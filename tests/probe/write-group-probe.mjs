@@ -24,7 +24,7 @@ const sender = (base, token) => {
     const data = body === undefined ? undefined : JSON.stringify(body);
     const req = request({ host: url.hostname, port: url.port, method, path, agent, headers: { authorization: token, ...(data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : {}) } }, (res) => {
       let text = '';
-      res.on('data', (d) => (text += d)).on('end', () => { let json; try { json = JSON.parse(text); } catch { json = null; } done({ status: res.statusCode, json }); }).on('error', () => done({ status: 0 }));
+      res.setEncoding('utf8').on('data', (d) => (text += d)).on('end', () => { let json; try { json = JSON.parse(text); } catch { json = null; } done({ status: res.statusCode, json }); }).on('error', () => done({ status: 0 }));
     });
     req.on('error', () => done({ status: 0 })).end(data);
   });

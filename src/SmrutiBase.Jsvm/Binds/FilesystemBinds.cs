@@ -631,7 +631,7 @@ internal static class FilesystemBinds
                 case null: r[i] = 0; break;
                 case bool b: r[i] = b ? (byte)1 : (byte)0; break;
                 case long l when l >= 0: r[i] = unchecked((byte)l); break;
-                case double d when d >= 0: r[i] = unchecked((byte)(d < 9.2233720368547758E18 ? (long)d : 0)); break;
+                case double d when !(d < 0): r[i] = GoCast.ToByte(d); break;
                 case string s:
                     if (ParseUint(s) is not { } u) return null;
                     r[i] = unchecked((byte)u);
