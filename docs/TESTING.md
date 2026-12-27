@@ -412,7 +412,7 @@ To see that a new test catches the change, run it once against a build without i
   - The NuGet package holds the 5 static SQLite libraries, and the sample published from it in AlmaLinux 8 passes its 12 checks (`tests/sample/sample.mjs --no-build`).
   - Linux and Windows archives must be one file (`tools/release/pack-archive.mjs` refuses a shared library beside the program).
 - **Run:** a dry run at Actions > Release > Run workflow (no release is made), or a tag `vX.Y.Z` on `main` (`docs/RELEASING.md`). About 15 minutes either way.
-- **Last result:** a complete build of version 0.1.1 ([dry run of 2026-12-24](https://github.com/TejpallPathak/smrutibase/actions/runs/51532950734)): all 6 platforms, the package, the sample and the checksums passed.
+- **Last result:** a complete build of version 0.2.0 ([dry run of 2026-12-27](https://github.com/TejpallPathak/smrutibase/actions/runs/52076517183)): all 6 platforms, the package, the sample and the checksums passed.
 - **Locally (Windows):**
   - `node tools/release/smoke-binary.mjs --exe=artifacts/smrutibase-win-x64/smrutibase.exe --expect-version=<v>`;
   - `node tools/release/pack-archive.mjs --rid=win-x64 --version=<v> --from=artifacts/smrutibase-win-x64 --out=<folder>`.
