@@ -484,10 +484,10 @@ internal static class FilesystemBinds
     public static void Bind(JsRuntime rt)
     {
         var vm = rt.Vm;
-        rt.SetGlobal("readerToString", vm.NewFunction("readerToString", 2, (v, _, a) =>
+        rt.SetGlobal("readerToString", vm.NewFunction(GoFuncs.Core + "func1", 2, (v, _, a) =>
             v.NewString(GoUtf8.Decode(ReadAll(Reader(v, a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1)))))));
-        rt.SetGlobal("toBytes", vm.NewFunction("toBytes", 2, (v, _, a) => ByteArray(v, ToBytes(v, JsVm.Arg(a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1))))));
-        rt.SetGlobal("toString", vm.NewFunction("toString", 2, (v, _, a) => v.NewString(ToText(v, JsVm.Arg(a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1))))));
+        rt.SetGlobal("toBytes", vm.NewFunction(GoFuncs.Core + "func2", 2, (v, _, a) => ByteArray(v, ToBytes(v, JsVm.Arg(a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1))))));
+        rt.SetGlobal("toString", vm.NewFunction(GoFuncs.Core + "func3", 2, (v, _, a) => v.NewString(ToText(v, JsVm.Arg(a, 0), SecurityBinds.GoInt64(v, JsVm.Arg(a, 1))))));
 
         var fs = vm.NewObject();
         try

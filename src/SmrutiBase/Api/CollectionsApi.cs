@@ -146,7 +146,7 @@ internal static class CollectionsApi
                 total = (long)count.ExecuteScalar()!;
             }
         }
-        catch (Exception ex) when (ex is FilterException or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception ex) when (ex is FilterException or StoredValueException or Microsoft.Data.Sqlite.SqliteException)
         {
             throw ApiException.BadRequest();
         }

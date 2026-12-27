@@ -159,7 +159,7 @@ internal static partial class RecordsApi
             items = s.Records.Query(c, query, perPage, (page - 1) * perPage);
             total = skipTotal ? -1 : s.Records.Count(c, query);
         }
-        catch (Exception ex) when (ex is FilterException or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception ex) when (ex is FilterException or StoredValueException or Microsoft.Data.Sqlite.SqliteException)
         {
             // PocketBase hides filter, sort and query errors behind a generic message; the request log keeps the error.
             throw new ApiException(400, ApiException.Generic) { Details = ex.Message };
@@ -336,7 +336,7 @@ internal static partial class RecordsApi
             }
             found = s.Records.Query(c, q, 1, 0);
         }
-        catch (Exception ex) when (ex is FilterException or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception ex) when (ex is FilterException or StoredValueException or Microsoft.Data.Sqlite.SqliteException)
         {
             throw ApiException.NotFound();
         }
@@ -432,7 +432,7 @@ internal static partial class RecordsApi
                 {
                     bool ok;
                     try { ok = s.Records.MatchesRule(rec, c.CreateRule, info, s.Collections); }
-                    catch (Exception ex) when (ex is FilterException or Microsoft.Data.Sqlite.SqliteException) { ok = false; }
+                    catch (Exception ex) when (ex is FilterException or StoredValueException or Microsoft.Data.Sqlite.SqliteException) { ok = false; }
                     if (!ok) throw ApiException.BadRequest("Failed to create record.");
                 }
                 manage = AuthAccess.HasManageAccessNew(s, rec, info);

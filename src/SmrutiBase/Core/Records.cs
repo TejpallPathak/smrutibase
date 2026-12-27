@@ -269,7 +269,7 @@ public sealed partial class Rec : IModel
         var values = new object?[c.Columns.Length];
         if (!c.IsView)
         {
-            for (var i = 0; i < values.Length; i++) values[i] = r.IsDBNull(i) ? null : r.GetValue(i);
+            for (var i = 0; i < values.Length; i++) values[i] = r.IsDBNull(i) ? null : StoredValues.Of(c.Columns[i], r.GetValue(i));
             var rec = new Rec(c, values);
             rec.TrackChanges();
             return rec;
@@ -304,40 +304,8 @@ public sealed partial class Rec : IModel
         return -1;
     }
 
-    /// <summary>
-    /// A view column as PocketBase loads it: every value is read as a nullable string (Go's database/sql conversion)
-    /// and then parsed by the field, since a view column can hold anything the query computes.
-    /// </summary>
-    private static object? ViewValue(Field f, object? raw)
-    {
-        var s = raw switch
-        {
-            null => null,
-            string str => str,
-            long l => l.ToString(CultureInfo.InvariantCulture),
-            double d => GoFloat.G(d),
-            byte[] b => System.Text.Encoding.UTF8.GetString(b),
-            _ => Convert.ToString(raw, CultureInfo.InvariantCulture),
-        };
-        switch (f.Type)
-        {
-            case "number": // cast.ToFloat64: "3.000" -> 3, anything unparsable -> 0
-                return s is not null && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) ? n : 0d;
-            case "bool": // strconv.ParseBool
-                return s is "1" or "t" or "T" or "true" or "TRUE" or "True" ? 1L : 0L;
-            case "json":
-                return JsonFieldValue(s);
-            case "geoPoint":
-                if (string.IsNullOrEmpty(s)) return GeoPoint.ZeroText;
-                using (var doc = Json.Parse(JsonSerializerString(s))) return GeoPoint.Scan(doc.RootElement);
-        }
-        if (f.IsMulti)
-        {
-            if (string.IsNullOrEmpty(s)) return "[]";
-            return s[0] == '[' && IsValidJson(s) ? s : Json.Write(w => { w.WriteStartArray(); w.WriteStringValue(s); w.WriteEndArray(); });
-        }
-        return s ?? "";
-    }
+    // A view's column, or one of a script's query: as a stored one, but the value has to be there, for a view has no defaults.
+    private static object? ViewValue(Field f, object? raw) => StoredValues.Of(f, raw) ?? EmptyValue(f);
 
     /// <summary>
     /// PocketBase's JSONField.PrepareValue for a string: null/true/false, numbers, quoted strings, arrays and objects
@@ -351,8 +319,6 @@ public sealed partial class Rec : IModel
         if ((char.IsAsciiDigit(s[0]) || s[0] is '-' or '"' or '[' or '{') && IsValidJson(s)) return s;
         return Json.Write(w => w.WriteStringValue(s));
     }
-
-    private static string JsonSerializerString(string s) => Json.Write(w => w.WriteStringValue(s));
 
     internal static bool IsValidJson(string s)
     {
@@ -371,21 +337,19 @@ public sealed partial class Rec : IModel
     public static Rec New(Collection c)
     {
         var values = new object?[c.Columns.Length];
-        for (var i = 0; i < values.Length; i++)
-        {
-            var f = c.Columns[i];
-            values[i] = f.Type switch
-            {
-                "number" => 0d,
-                "bool" => 0L,
-                "json" => null,
-                "geoPoint" => GeoPoint.ZeroText,
-                _ when f.IsMulti => "[]",
-                _ => "",
-            };
-        }
+        for (var i = 0; i < values.Length; i++) values[i] = EmptyValue(c.Columns[i]);
         return new Rec(c, values) { IsNew = true };
     }
+
+    private static object? EmptyValue(Field f) => f.Type switch
+    {
+        "number" => 0d,
+        "bool" => 0L,
+        "json" => null,
+        "geoPoint" => GeoPoint.ZeroText,
+        _ when f.IsMulti => "[]",
+        _ => "",
+    };
 
     internal IEnumerable<string> FileNames()
     {
@@ -856,7 +820,17 @@ internal static class RecordJson
         {
             case "number":
                 if (v is long l) w.WriteNumber(key, l);
-                else w.WriteNumber(key, v is double d ? d : Convert.ToDouble(v ?? 0, CultureInfo.InvariantCulture));
+                else if (v is double d)
+                {
+                    // where .NET would write an exponent (1E+15, 1E-05) and Go writes the digits, or its own exponent (1e+21)
+                    if (Math.Abs(d) is var abs && double.IsFinite(d) && (abs >= 1e15 || (abs < 1e-4 && abs != 0)))
+                    {
+                        w.WritePropertyName(key);
+                        w.WriteRawValue(GoFloat.Json(d), skipInputValidation: true);
+                    }
+                    else w.WriteNumber(key, d);
+                }
+                else w.WriteNumber(key, Convert.ToDouble(v ?? 0, CultureInfo.InvariantCulture));
                 return;
             case "bool":
                 w.WriteBoolean(key, v is long b ? b != 0 : v is true);

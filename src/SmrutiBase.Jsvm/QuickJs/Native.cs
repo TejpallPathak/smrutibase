@@ -223,6 +223,8 @@ internal static unsafe partial class Native
     [LibraryImport(Lib)] public static partial int sb_js_caller_throws(nint ctx);
     /// <summary>What goja's Export makes of an object that isn't a plain one (owned), and of which kind it is (engine.c).</summary>
     [LibraryImport(Lib)] public static partial JSValue sb_js_export(nint ctx, JSValue value, int* kind);
+    /// <summary>The handle of the .NET function behind a function that every VM may call, or 0; the object it is bound to is owned (engine.c).</summary>
+    [LibraryImport(Lib)] public static partial nint sb_js_host_function(nint ctx, JSValue f, JSValue* self, int* magic, int* length);
     [LibraryImport(Lib)] public static partial void sb_js_set_host_equal(delegate* unmanaged[Cdecl]<nint, JSValue, void> finalizer, delegate* unmanaged[Cdecl]<nint, nint, int> equal);
     [LibraryImport(Lib)] public static partial void* sb_js_go_struct_exotic();
     [LibraryImport(Lib)] public static partial void* sb_js_go_object_exotic();

@@ -26,7 +26,7 @@ Every number below comes from a script in this repo, and you can reproduce it ([
 
 | Question | Result | How it was measured |
 |---|---|---|
-| Does an app using the PocketBase SDK get the same answers? | **487 of 487** SDK steps give identical responses and the same status codes (Windows x64, 2026-12-23) | `tests/compat`, official PocketBase JS SDK |
+| Does an app using the PocketBase SDK get the same answers? | **488 of 488** SDK steps give identical responses and the same status codes (Windows x64, 2026-12-28) | `tests/compat`, official PocketBase JS SDK |
 | Do real frontends work? | Plain HTML, Angular 22, React 19, Vue 3 and Svelte 5 each pass all 16 steps, same-origin and cross-origin (CORS) | `tests/frontends`, headless Chrome/Edge |
 | Is it fast? | As fast as or faster than PocketBase on **12 of 13** request paths: creates and updates **3.8x**, single records 1.6x to 2.2x, lists 3.8x to 28x and file downloads 1.3x faster, with less CPU per request on all of them (up to 7.1x). The bare health check is about the same, and bcrypt sign-in is slower (1.22x) | `tests/bench`, Windows 11, 28 logical CPUs, 5 interleaved rounds, medians (2026-12-23) |
 | What if many users update one record at once? | Nothing is lost: 500 simultaneous `likes+` count 500, and 20 simultaneous uploads keep 20 files. PocketBase 0.43.3 counted 18 and kept 1 in the same test | `tests/probe/concurrent-updates-probe.mjs` (2026-12-23) |

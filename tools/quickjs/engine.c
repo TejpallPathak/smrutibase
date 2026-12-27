@@ -444,6 +444,30 @@ SB_ENGINE_EXPORT int sb_js_set_go_keys(JSContext *ctx, JSValueConst proto, const
     return 0;
 }
 
+/* A host function that every VM may call: what JS_NewCClosure got for it (opaque), and its magic number, which is 0 for a
+ * function of this VM only. A method that was read from a Go object is bound to it: that object, or undefined. */
+SB_ENGINE_EXPORT void *sb_js_host_function(JSContext *ctx, JSValueConst f, JSValue *self, int *magic, int *length)
+{
+    *self = JS_UNDEFINED;
+    *magic = *length = 0;
+    if (JS_VALUE_GET_TAG(f) != JS_TAG_OBJECT)
+        return NULL;
+    JSObject *p = JS_VALUE_GET_OBJ(f);
+    JSBoundFunction *b = p->class_id == JS_CLASS_BOUND_FUNCTION ? p->u.bound_function : NULL;
+    if (b) {
+        if (b->argc != 0 || JS_VALUE_GET_TAG(b->func_obj) != JS_TAG_OBJECT)
+            return NULL;
+        p = JS_VALUE_GET_OBJ(b->func_obj);
+    }
+    if (p->class_id != JS_CLASS_C_CLOSURE || p->u.c_closure_record->magic == 0)
+        return NULL;
+    if (b)
+        *self = js_dup(b->this_val);
+    *magic = p->u.c_closure_record->magic;
+    *length = p->u.c_closure_record->length;
+    return p->u.c_closure_record->opaque;
+}
+
 /* What goja's Export makes of an object that isn't a plain one. Set *kind to
  *   1 and give the value inside a boxed number, boolean, symbol or BigInt;
  *   2 and give a new array: a Set's values, or a Map's [key, value] pairs (read from the engine's own list, so a

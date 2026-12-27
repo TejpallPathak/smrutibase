@@ -82,7 +82,7 @@ internal static class HookBinds
             var tags = c.Any(0) is List<object?> list ? list.ConvertAll(GoCast.ToString) : [];
             return JSValue.Bool(h.Tags.Length == 0 || tags.Exists(t => Array.IndexOf(h.Tags, t) >= 0));
         })
-        .Action("trigger", 1, Trigger)
+        .Action("trigger", 2, Trigger)
         .Json(_ => "{}");
 
     // hook.TaggedHook, which embeds the hook

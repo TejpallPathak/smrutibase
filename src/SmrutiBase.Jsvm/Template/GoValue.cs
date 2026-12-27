@@ -137,6 +137,8 @@ internal interface IGoHostResolver
 {
     /// <summary>The value's Go type, approximated where the binding doesn't know it.</summary>
     GoTType TypeOf(object host);
+    /// <summary>The object whose methods a value has that isn't one itself (a time.Month, a json field's value), or null.</summary>
+    object? HostOf(GoValue value);
     /// <summary>A method by its Go name (upper case first), or null.</summary>
     GoFunc? Method(object host, string goName);
     /// <summary>A field by its Go name, or false.</summary>
@@ -204,6 +206,7 @@ internal sealed class GoValue
         DateTime dt => new(GoTType.Time, GoTime.From(dt)),
         GoTime t => new(GoTType.Time, t),
         QuickJs.JsFunctionMarker => new(GoTType.JsFunc, new GoFunc(GoTType.JsFunc, null)),
+        QuickJs.HostFunction f => Binds.GoFuncs.ValueOf(f),
         GoValue v => v,
         _ when hosts is not null && hosts.TryValue(o, out var hv) => hv,
         _ => hosts is null ? new(new GoTType("*" + o.GetType().Name, GoKind.Pointer), o) : new(hosts.TypeOf(o), o),

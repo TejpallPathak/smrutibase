@@ -361,8 +361,8 @@ internal static class AppBinds
     static void Records(JsClass<SmrutiApp> cls) => cls
         .Method("countRecords", 2, (c, app) => JSValue.Number(Count(c, DbxBinds.RecordQuery(app, c.Any(0)), 1)))
         .Method("findAllRecords", 2, (c, app) => c.Return(All(Filtered(c, DbxBinds.RecordQuery(app, c.Any(0)), 1))))
-        .Method("findRecordById", 2, FindRecordById)
-        .Method("findRecordsByIds", 2, FindRecordsByIds)
+        .Method("findRecordById", 3, FindRecordById)
+        .Method("findRecordsByIds", 3, FindRecordsByIds)
         .Method("findAuthRecordByToken", 2, (c, app) => c.Return(FindAuthRecordByToken(app, c.String(0), c.Strings(1))))
         .Method("findRecordByViewFile", 3, (c, app) =>
         {

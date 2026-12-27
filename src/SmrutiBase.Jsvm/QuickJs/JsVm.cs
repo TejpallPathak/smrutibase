@@ -742,15 +742,18 @@ internal sealed unsafe class JsVm : IDisposable
     /// <summary>The argument at <paramref name="index"/>, or undefined when the call passed fewer.</summary>
     public static JSValue Arg(ReadOnlySpan<JSValue> args, int index) => index < args.Length ? args[index] : JSValue.Undefined;
 
-    /// <summary>A JavaScript function that calls <paramref name="function"/> (owned).</summary>
-    public JSValue NewFunction(string name, int length, JsHostFunction function)
+    /// <summary>
+    /// A JavaScript function that calls <paramref name="function"/> (owned). <paramref name="method"/>: a method of a bound
+    /// class, whose body is the same in every VM.
+    /// </summary>
+    public JSValue NewFunction(string name, int length, JsHostFunction function, bool method = false)
     {
         var handle = GCHandle.Alloc(function);
         Interlocked.Increment(ref s_liveHandles);
         using var z = new Utf8Z(name, stackalloc byte[128]);
         JSValue f;
         fixed (byte* n = z.Bytes)
-            f = Native.JS_NewCClosure(_ctx, &CallHost, n, &FreeClosure, length, 0, GCHandle.ToIntPtr(handle));
+            f = Native.JS_NewCClosure(_ctx, &CallHost, n, &FreeClosure, length, method ? HostFunction.Method : Binds.GoFuncs.NumberOf(name), GCHandle.ToIntPtr(handle));
         // On failure the handle is left alone: QuickJS-ng may already have called FreeClosure for it.
         if (f.IsException) ThrowPending();
         return f;
@@ -1718,12 +1721,33 @@ internal sealed unsafe class JsVm : IDisposable
     /// </summary>
     public object? Export(JSValue value, bool markFunctions) => ToNet(value, markFunctions, localDates: true);
 
-    object? ToNet(JSValue value, bool markFunctions, bool localDates)
+    /// <summary>As <see cref="Export"/> marking functions, but one of the bindings is a <see cref="HostFunction"/>, for a template that may call it.</summary>
+    public object? ExportWithFunctions(JSValue value) => ToNet(value, markFunctions: true, localDates: true, hostFunctions: true);
+
+    HostFunction? HostFunctionOf(JSValue f)
+    {
+        JSValue self;
+        int signature, length;
+        var handle = Native.sb_js_host_function(_ctx, f, &self, &signature, &length);
+        if (handle == 0) return null;
+        try
+        {
+            var target = GetHost(self);
+            if (signature == HostFunction.Method && target is null) return null; // read from the class, not from an object
+            return new HostFunction((JsHostFunction)GCHandle.FromIntPtr(handle).Target!, signature, length, target);
+        }
+        finally
+        {
+            Free(self);
+        }
+    }
+
+    object? ToNet(JSValue value, bool markFunctions, bool localDates, bool hostFunctions = false)
     {
         Enter();
         try
         {
-            return ToNetCore(value, markFunctions, localDates);
+            return ToNetCore(value, (markFunctions ? 1 : 0) | (localDates ? 2 : 0) | (hostFunctions ? 4 : 0));
         }
         finally
         {
@@ -1836,9 +1860,8 @@ internal sealed unsafe class JsVm : IDisposable
     // once (objectExportCtx): a value reached twice is the same .NET object, and a cycle stays a cycle, which Go's
     // JSON encoder then reports ("encountered a cycle via map[string]interface {}"). Every array and object copied is
     // kept referenced until the end, so a getter's temporary object can't be freed and its address reused by another.
-    object? ToNetCore(JSValue value, bool markFunctions, bool localDates)
+    object? ToNetCore(JSValue value, int flags)
     {
-        var flags = (markFunctions ? 1 : 0) | (localDates ? 2 : 0);
         var open = new List<OpenValue>();
         var kept = new List<JSValue>();
         var seen = new Dictionary<ulong, object>();
@@ -1913,7 +1936,7 @@ internal sealed unsafe class JsVm : IDisposable
 
     // One value: scalars and the objects that aren't copied member by member are converted at once; an array or a
     // plain object becomes an empty List or Dictionary that is added to the open values (or the one copied before).
-    // flags: 1 marks functions, 2 gives Dates as local times.
+    // flags: 1 marks functions, 2 gives Dates as local times, 4 gives the bindings' own functions.
     object? ToNetOne(JSValue v, List<OpenValue> open, Dictionary<ulong, object> seen, List<JSValue> kept, int flags)
     {
         switch (v.Kind)
@@ -1930,7 +1953,7 @@ internal sealed unsafe class JsVm : IDisposable
             default: return null;
         }
         if (GetHost(v) is { } host) return host;
-        if (Native.JS_IsFunction(_ctx, v) != 0) return (flags & 1) != 0 ? JsFunctionMarker.Instance : null;
+        if (Native.JS_IsFunction(_ctx, v) != 0) return (flags & 4) != 0 && HostFunctionOf(v) is { } f ? f : (flags & 1) != 0 ? JsFunctionMarker.Instance : null;
         if (Native.JS_IsDate(v) != 0)
         {
             double ms;

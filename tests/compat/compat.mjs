@@ -535,6 +535,16 @@ async function scenario(kind) {
       editor: await fieldTry('editor', ['0123456789', '01234567890', 'éééééé']),
     }));
     await step(r, 'field checks: date limits', () => fieldTry('date', ['2019-12-31 23:59:59.999Z', '2020-01-01 00:00:00.000Z', '2020-12-31 12:00:00.001Z', '']));
+    // SQLite keeps a json field's 5 as the integer 5, not as the text that was sent
+    await step(r, 'json fields: every kind of value is read back', async () => {
+      await su.collections.create({ name: 'jsons', type: 'base', fields: [{ name: 'data', type: 'json' }, { name: 'title', type: 'text' }] });
+      const jsons = su.collection('jsons'), seen = [];
+      for (const data of [5, -1.5, 0, 1e21, true, false, null, 'text', '', '7', [1, 'a', null], [], { a: { b: 1 } }, {}]) {
+        const made = await jsons.create({ data }), one = await jsons.getOne(made.id), list = await jsons.getFullList({ filter: `id='${made.id}'` });
+        seen.push([made.data, one.data, list[0].data, (await jsons.update(made.id, { title: 'x' })).data]);
+      }
+      return seen;
+    });
     await step(r, 'field checks: json size', () => fieldTry('json', [{ a: 1 }, { a: 12345 }, 'abcdefgh', 'abcdefghi', 1234567890]));
     await step(r, 'field checks: id change', async () => {
       const rec = await su.collection('fchk').create({ id: 'fchkrecord00001' });

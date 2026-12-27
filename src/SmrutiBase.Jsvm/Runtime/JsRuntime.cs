@@ -203,7 +203,7 @@ internal sealed class JsRuntime : IDisposable
             // a Go field or method can't be deleted or replaced (tools/quickjs/engine.c tells members by it); what the
             // binding adds for JavaScript's own conversions isn't one
             var member = m.Name is not ("toJSON" or "toString" or "valueOf");
-            if (m.Function is { } f) Vm.Define(proto, m.Name, Vm.NewFunction(m.FunctionName ?? m.Name, m.Length, f), enumerable: false, writable: !member, configurable: !member);
+            if (m.Function is { } f) Vm.Define(proto, m.Name, Vm.NewFunction(m.FunctionName ?? m.Name, m.Length, f, method: member), enumerable: false, writable: !member, configurable: !member);
             else Vm.DefineAccessor(proto, m.Name, m.Getter, m.Setter, configurable: !member);
         }
     }

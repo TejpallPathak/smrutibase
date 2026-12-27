@@ -463,7 +463,7 @@ public sealed partial class Rec
         RawSet(f.Name, f.IsMulti ? JsonList(unique) : unique.Count > 0 ? unique[^1] : "");
     }
 
-    private static string JsonList(IEnumerable<string> items) => Json.Write(w =>
+    internal static string JsonList(IEnumerable<string> items) => Json.Write(w =>
     {
         w.WriteStartArray();
         foreach (var i in items) w.WriteStringValue(i);

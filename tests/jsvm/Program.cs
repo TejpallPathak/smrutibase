@@ -778,6 +778,30 @@ using (var vm = new JsVm())
     }) Equal("a hooks VM leaves no handles: " + name, 0L, Left(code));
 }
 
+// ---- Functions that a template may call in another VM ---------------------------------------------------------------
+{
+    var app = new SmrutiApp([]);
+    var templates = new TemplateRegistry();
+    using JsRuntime first = new(), second = new();
+    foreach (var rt in new[] { first, second }) CoreBinds.Bind(rt, app, "hooks", templates);
+    object? Function(string code)
+    {
+        var v = first.Vm.Eval(code);
+        try { return first.Vm.ExportWithFunctions(v); }
+        finally { first.Vm.Free(v); }
+    }
+    Check("a Go function is itself", Function("$security.md5") is HostFunction { Self: null, Length: 1 } f && GoFuncs.TypeOf(f).Name == "func(string) string");
+    Check("a method that was read stays bound to its object", Function("$app.isTransactional") is HostFunction { Signature: HostFunction.Method, Length: 0 } m && ReferenceEquals(m.Self, app));
+    Check("in an object too", Function("({ a: [$filepath.join] })") is Dictionary<string, object?> { Count: 1 } d && d["a"] is List<object?> { Count: 1 } l && l[0] is HostFunction);
+    foreach (var (name, code) in new[]
+    {
+        ("a script's function", "(x) => x"), ("one of the engine", "Math.max"), ("one of this VM only", "$apis.requireAuth"), ("a constructor", "Record"),
+        ("one bound with an argument", "$security.md5.bind(null, 'a')"), ("a method of the class, without an object", "Object.getPrototypeOf($app).isTransactional"),
+    }) Check("not " + name, Function(code) is JsFunctionMarker or null, name);
+    Exec(first.Vm, "$template.addFuncs({ md5: $security.md5, table: $app.isTransactional })");
+    Equal("the other VM calls them", "900150983cd24fb0d6963f7d28e17f72 false", Run(second.Vm, "$template.loadString('{{md5 .}} {{table}}').render('abc')"));
+}
+
 // ---- VM start and size ----------------------------------------------------------------------------------------------
 {
     var handles = JsVm.LiveHandles;

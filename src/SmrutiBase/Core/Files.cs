@@ -446,7 +446,7 @@ internal sealed partial class FileStorage(string root, SettingsStore settings)
         if (rule.Length == 0) return true;
         var info = RequestInfo.From(ctx) with { Context = "protectedFile", Auth = auth };
         try { return s.Records.CanAccess(rec, rule, info, s.Collections); }
-        catch (Exception ex) when (ex is FilterException or SqliteException) { return false; }
+        catch (Exception ex) when (ex is FilterException or StoredValueException or SqliteException) { return false; }
     }
 
     /// <summary>

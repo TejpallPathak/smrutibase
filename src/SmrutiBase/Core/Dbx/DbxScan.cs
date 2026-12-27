@@ -379,15 +379,7 @@ internal static class DbxScan
         {
             case DbxStruct s:
                 var slots = new Slot[cols.Length];
-                for (var i = 0; i < cols.Length; i++)
-                {
-                    if (s.Shape.ByKey.TryGetValue(cols[i], out var at))
-                    {
-                        var index = at;
-                        slots[i] = new Slot(s.Shape.Fields[index].Type, () => s.Values[index], v => s.Values[index] = v);
-                    }
-                    else slots[i] = Discard;
-                }
+                for (var i = 0; i < cols.Length; i++) slots[i] = FieldSlot(s, cols[i]) ?? Discard;
                 Scan(rows, slots);
                 return;
             case Rec r:
@@ -406,6 +398,23 @@ internal static class DbxScan
                 Scan(rows, [.. cols.Select(_ => Discard)]);
                 return;
         }
+    }
+
+    // The field for a column. A struct in the struct has no column of its own: "v.x" is the field x of the one in v,
+    // which is made when a query has such a column.
+    private static Slot? FieldSlot(DbxStruct s, string column)
+    {
+        while (true)
+        {
+            if (s.Shape.ByKey.TryGetValue(column, out var index))
+                return Inner(index) is not null ? null : new Slot(s.Shape.Fields[index].Type, () => s.Values[index], v => s.Values[index] = v);
+            var dot = column.IndexOf('.');
+            if (dot < 0 || !s.Shape.ByKey.TryGetValue(column[..dot], out index) || Inner(index) is not { } shape) return null;
+            if (s.Values[index] is not DbxStruct inner) s.Values[index] = inner = DbxStruct.Zero(shape);
+            (s, column) = (inner, column[(dot + 1)..]);
+        }
+
+        DbxShape? Inner(int i) => s.Shape.Fields[i].Type is { Kind: GoKind.Ptr, Elem: { Kind: GoKind.Struct } elem } ? elem.Shape : null;
     }
 
     private static void PostScanCollection(Collection c)
@@ -539,7 +548,7 @@ internal static class DbxScan
             {
                 if (src is null) return "converting NULL to int64 is unsupported";
                 var s = AsString(src);
-                if (ParseInt10(s, out var n) is { } err) return "converting driver.Value type " + GoTypes.NameOf(src, false) + " (" + Mail.GoMime.Quote(s) + ") to a int64: " + err;
+                if (ParseInt10(s, out var n) is { } err) return "converting driver.Value type " + GoTypes.NameOf(src, false) + " (" + Quoted(src, s) + ") to a int64: " + err;
                 dest.Set(n);
                 return null;
             }
@@ -548,7 +557,7 @@ internal static class DbxScan
                 if (src is null) return "converting NULL to float64 is unsupported";
                 var s = AsString(src);
                 var f = GoCast.ParseFloat(s, out var range);
-                if (f is null) return "converting driver.Value type " + GoTypes.NameOf(src, false) + " (" + Mail.GoMime.Quote(s) + ") to a float64: " + (range ? "value out of range" : "invalid syntax");
+                if (f is null) return "converting driver.Value type " + GoTypes.NameOf(src, false) + " (" + Quoted(src, s) + ") to a float64: " + (range ? "value out of range" : "invalid syntax");
                 dest.Set(f.Value);
                 return null;
             }
@@ -557,6 +566,9 @@ internal static class DbxScan
         }
         return "unsupported Scan, storing driver.Value type " + GoTypes.NameOf(src, false) + " into type *" + t.Name;
     }
+
+    // %q of a driver value's text: a blob's own bytes, which needn't be UTF-8
+    private static string Quoted(object? src, string text) => src is byte[] bytes ? GoJsonV1.QuoteBytes(bytes) : Mail.GoMime.Quote(text);
 
     // database/sql's asString: Go's text of a driver value.
     internal static string AsString(object? v) => v switch
@@ -587,7 +599,7 @@ internal static class DbxScan
                     value = parsed;
                     return null;
                 }
-                return "sql/driver: couldn't convert " + Mail.GoMime.Quote(s) + " into type bool";
+                return "sql/driver: couldn't convert " + Quoted(src, s) + " into type bool";
             case long l:
                 if (l is 0 or 1)
                 {
