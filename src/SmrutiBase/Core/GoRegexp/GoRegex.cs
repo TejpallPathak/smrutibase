@@ -159,7 +159,8 @@ internal sealed class GoRegex
                     break;
                 case Op.NoWordBoundary:
                     NeedsLookaround = true;
-                    _b.Append($"(?:(?<={Word})(?={Word})|(?<!{Word})(?!{Word}))");
+                    // never between the two UTF-16 units of one character, where Go has no place to look at
+                    _b.Append($@"(?:(?<={Word})(?={Word})|(?<!{Word})(?!{Word})(?!(?<=[\uD800-\uDBFF])[\uDC00-\uDFFF]))");
                     break;
                 case Op.Capture:
                     _b.Append("(?:");

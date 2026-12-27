@@ -44,12 +44,12 @@ internal static class DbxBinds
 
     static readonly JsClass<DbxDb> BuilderClass = new JsClass<DbxDb>("Builder")
         .Method("newQuery", 1, (c, db) => c.Return(db.NewQuery(c.String(0))))
-        .Method("select", 0, (c, db) => c.Return(db.Select(c.Strings(0))))
+        .Method("select", 1, (c, db) => c.Return(db.Select(c.Strings(0))))
         .Method("insert", 2, (c, db) => c.Return(db.Insert(c.String(0), Map(c, 1) ?? Params())))
-        .Method("upsert", 2, (c, db) => c.Return(db.Upsert()))
+        .Method("upsert", 3, (c, db) => c.Return(db.Upsert()))
         .Method("update", 3, (c, db) => c.Return(db.Update(c.String(0), Map(c, 1) ?? Params(), Expr(c, 2))))
         .Method("delete", 2, (c, db) => c.Return(db.Delete(c.String(0), Expr(c, 1))))
-        .Method("createTable", 2, (c, db) => c.Return(db.CreateTable(c.String(0), TextMap(c, 1), c.Strings(2))))
+        .Method("createTable", 3, (c, db) => c.Return(db.CreateTable(c.String(0), TextMap(c, 1), c.Strings(2))))
         .Method("renameTable", 2, (c, db) => c.Return(db.RenameTable(c.String(0), c.String(1))))
         .Method("dropTable", 1, (c, db) => c.Return(db.DropTable(c.String(0))))
         .Method("truncateTable", 1, (c, db) => c.Return(db.TruncateTable(c.String(0))))
@@ -57,12 +57,12 @@ internal static class DbxBinds
         .Method("dropColumn", 2, (c, db) => c.Return(db.DropColumn(c.String(0), c.String(1))))
         .Method("renameColumn", 3, (c, db) => c.Return(db.RenameColumn(c.String(0), c.String(1), c.String(2))))
         .Method("alterColumn", 3, (c, db) => c.Return(db.AlterColumn()))
-        .Method("addPrimaryKey", 2, (c, db) => c.Return(db.AddPrimaryKey()))
+        .Method("addPrimaryKey", 3, (c, db) => c.Return(db.AddPrimaryKey()))
         .Method("dropPrimaryKey", 2, (c, db) => c.Return(db.DropPrimaryKey()))
-        .Method("addForeignKey", 5, (c, db) => c.Return(db.AddForeignKey()))
+        .Method("addForeignKey", 6, (c, db) => c.Return(db.AddForeignKey()))
         .Method("dropForeignKey", 2, (c, db) => c.Return(db.DropForeignKey()))
-        .Method("createIndex", 2, (c, db) => c.Return(db.CreateIndex(c.String(0), c.String(1), c.Strings(2), unique: false)))
-        .Method("createUniqueIndex", 2, (c, db) => c.Return(db.CreateIndex(c.String(0), c.String(1), c.Strings(2), unique: true)))
+        .Method("createIndex", 3, (c, db) => c.Return(db.CreateIndex(c.String(0), c.String(1), c.Strings(2), unique: false)))
+        .Method("createUniqueIndex", 3, (c, db) => c.Return(db.CreateIndex(c.String(0), c.String(1), c.Strings(2), unique: true)))
         .Method("dropIndex", 2, (c, db) => c.Return(db.DropIndex(c.String(1))))
         .Method("quote", 1, (c, _) => c.Vm.NewString(DbxQuote.Quote(c.String(0))))
         .Method("quoteSimpleTableName", 1, (c, _) => c.Vm.NewString(DbxQuote.SimpleTableName(c.String(0))))
@@ -159,11 +159,11 @@ internal static class DbxBinds
     }
 
     static readonly JsClass<DbxSelect> SelectQueryClass = new JsClass<DbxSelect>("SelectQuery")
-        .Method("select", 0, (c, q) => Same(c, q.Select(c.Strings(0))))
-        .Method("andSelect", 0, (c, q) => Same(c, q.AndSelect(c.Strings(0))))
+        .Method("select", 1, (c, q) => Same(c, q.Select(c.Strings(0))))
+        .Method("andSelect", 1, (c, q) => Same(c, q.AndSelect(c.Strings(0))))
         .Method("distinct", 1, (c, q) => Same(c, q.Distinct(c.Bool(0))))
         .Method("selectOption", 1, (c, q) => Same(c, q.SelectOption(c.String(0))))
-        .Method("from", 0, (c, q) => Same(c, q.From(c.Strings(0))))
+        .Method("from", 1, (c, q) => Same(c, q.From(c.Strings(0))))
         .Method("where", 1, (c, q) => Same(c, q.Where(Expr(c, 0))))
         .Method("andWhere", 1, (c, q) => Same(c, q.AndWhere(Expr(c, 0))))
         .Method("orWhere", 1, (c, q) => Same(c, q.OrWhere(Expr(c, 0))))
@@ -171,10 +171,10 @@ internal static class DbxBinds
         .Method("innerJoin", 2, (c, q) => Same(c, q.AddJoin("INNER JOIN", c.String(0), Expr(c, 1))))
         .Method("leftJoin", 2, (c, q) => Same(c, q.AddJoin("LEFT JOIN", c.String(0), Expr(c, 1))))
         .Method("rightJoin", 2, (c, q) => Same(c, q.AddJoin("RIGHT JOIN", c.String(0), Expr(c, 1))))
-        .Method("orderBy", 0, (c, q) => Same(c, q.OrderBy(c.Strings(0))))
-        .Method("andOrderBy", 0, (c, q) => Same(c, q.AndOrderBy(c.Strings(0))))
-        .Method("groupBy", 0, (c, q) => Same(c, q.GroupBy(c.Strings(0))))
-        .Method("andGroupBy", 0, (c, q) => Same(c, q.AndGroupBy(c.Strings(0))))
+        .Method("orderBy", 1, (c, q) => Same(c, q.OrderBy(c.Strings(0))))
+        .Method("andOrderBy", 1, (c, q) => Same(c, q.AndOrderBy(c.Strings(0))))
+        .Method("groupBy", 1, (c, q) => Same(c, q.GroupBy(c.Strings(0))))
+        .Method("andGroupBy", 1, (c, q) => Same(c, q.AndGroupBy(c.Strings(0))))
         .Method("having", 1, (c, q) => Same(c, q.Having(Expr(c, 0))))
         .Method("andHaving", 1, (c, q) => Same(c, q.AndHaving(Expr(c, 0))))
         .Method("orHaving", 1, (c, q) => Same(c, q.OrHaving(Expr(c, 0))))
@@ -190,7 +190,7 @@ internal static class DbxBinds
         .Method("one", 1, (c, q) => One(c, q.One))
         .Method("all", 1, (c, q) => Fill(c, q.All))
         .Method("column", 1, (c, q) => Fill(c, q.Column))
-        .Method("row", 0, (c, q) =>
+        .Method("row", 1, (c, q) =>
         {
             q.Row(Targets(c, 0));
             return JSValue.Undefined;
@@ -221,7 +221,7 @@ internal static class DbxBinds
         .Method("one", 1, (c, q) => One(c, q.One))
         .Method("all", 1, (c, q) => Fill(c, q.All))
         .Method("column", 1, (c, q) => Fill(c, q.Column))
-        .Method("row", 0, (c, q) =>
+        .Method("row", 1, (c, q) =>
         {
             q.Row(Targets(c, 0));
             return JSValue.Undefined;

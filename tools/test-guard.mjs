@@ -30,7 +30,8 @@ if (process.argv.includes('--list')) console.log(files.join('\n'));
 
 // What git ignores, but for the folders and files that builds, tools and editors make.
 const made = /(^|\/)(bin|obj|node_modules|dist|\.angular|\.vite|\.vs|\.idea|\.vscode|\.local|AdminUi|TestResults|artifacts)\/|^samples\/custom-server\/packages\/|^(sb|pb)_\w+\/|(^|\/)(CLAUDE\.local\.md|\.DS_Store|Thumbs\.db|desktop\.ini|\.env.*|\.npmrc|\.mcp\.json)$|^\.claude\/|\.(log|user|suo|swp|binlog|tsbuildinfo|zip|nupkg|db(-\w+)?|tar\.\w+)$/;
-const ignored = git('status', '--ignored', '--porcelain').filter((l) => l.startsWith('!! ')).map((l) => l.slice(3).replaceAll('"', '')).filter((f) => !made.test(f));
+// matching: each file or folder that a line of .gitignore names, not the folder around it when that holds nothing else
+const ignored = git('status', '--ignored=matching', '--porcelain').filter((l) => l.startsWith('!! ')).map((l) => l.slice(3).replaceAll('"', '')).filter((f) => !made.test(f));
 if (ignored.length) {
   console.log(`test-guard: FAIL, git ignores files that no build makes, so they would be missing on GitHub:\n${ignored.map((f) => '  ' + f).join('\n')}\nChange .gitignore, or add the folder to the list in tools/test-guard.mjs.`);
   process.exit(1);

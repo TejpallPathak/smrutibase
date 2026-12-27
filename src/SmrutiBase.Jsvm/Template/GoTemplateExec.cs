@@ -560,7 +560,7 @@ internal sealed class TemplateState(TextTemplate tmpl, StringBuilder wr, IGoHost
             return GoValue.Invalid;
         }
         var isHost = receiver.Kind is GoKind.Pointer or GoKind.Struct && receiver.Data is { } && receiver.Type != GoTType.ReflectValue;
-        if (isHost && Hosts is not null && IsExportedName(fieldName) && Hosts.Method(receiver.Data!, fieldName) is { } method)
+        if (Hosts is not null && IsExportedName(fieldName) && (isHost ? receiver.Data : Hosts.HostOf(receiver)) is { } host && Hosts.Method(host, fieldName) is { } method)
             return EvalCall(dot, method, false, node, fieldName, args, final);
         var hasArgs = args is { Count: > 1 } || !IsMissing(final);
         switch (receiver.Kind)

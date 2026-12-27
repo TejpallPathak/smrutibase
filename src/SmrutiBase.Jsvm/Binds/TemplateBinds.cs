@@ -128,8 +128,20 @@ internal sealed class TemplateRenderer(HtmlTemplate? template, Exception? parseE
 internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
 {
     static readonly GoTType MethodType = GoTType.Func([GoTType.SliceAny], [GoTType.EmptyInterface], variadic: true);
+    static readonly GoTType NoArgsType = GoTType.Func([], [GoTType.EmptyInterface], variadic: false);
 
-    public GoTType TypeOf(object host) => new(host switch
+    // the same type each time: a template compares two values of one type
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, GoTType> Pointers = new(StringComparer.Ordinal);
+    static readonly GoTType DateTimeType = new("types.DateTime", SmrutiBase.Jsvm.Template.GoKind.Struct), PointType = new("types.GeoPoint", SmrutiBase.Jsvm.Template.GoKind.Struct);
+
+    public GoTType TypeOf(object host) => host switch
+    {
+        GoInstant => DateTimeType,
+        GeoPoint => PointType,
+        _ => Pointers.GetOrAdd(PointerName(host), name => new(name, SmrutiBase.Jsvm.Template.GoKind.Pointer)),
+    };
+
+    static string PointerName(object host) => host switch
     {
         Rec => "*core.Record",
         Collection => "*core.Collection",
@@ -138,54 +150,96 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
         GoCommandGroup => "*cobra.Group",
         GoFlagSet => "*pflag.FlagSet",
         GoFlag => "*pflag.Flag",
-        GoInstant => "types.DateTime",
         ApiException => "*router.ApiError",
         SmtpSettings or S3Settings or BackupsSettings or MetaSettings or RateLimitsSettings or RateLimitRule or TrustedProxySettings or BatchSettings or LogsSettings
             or TokenConfig or EmailTemplate or OAuth2Provider => "*core." + JsClass.Find(host.GetType())!.Name,
         _ => "*" + host.GetType().Name,
-    }, SmrutiBase.Jsvm.Template.GoKind.Pointer);
+    };
 
     public GoFunc? Method(object host, string goName)
     {
         var name = DbxBinds.JsName(goName);
         var obj = vm.ToJs(host);
+        var type = MethodType;
         try
         {
             var fn = vm.Get(obj, name);
-            var isFn = vm.IsFunction(fn);
-            vm.Free(fn);
-            if (!isFn) return null;
+            try
+            {
+                if (!vm.IsFunction(fn)) return null;
+                var length = vm.Get(fn, "length"); // which counts a list of arguments as one, as Go does
+                if (length is { Kind: JSValue.TagInt, AsInt32: 0 }) type = NoArgsType;
+                vm.Free(length);
+            }
+            finally
+            {
+                vm.Free(fn);
+            }
         }
         finally
         {
             vm.Free(obj);
         }
-        return new GoFunc(MethodType, args => Call(host, name, args));
+        return new GoFunc(type, args => Call(host, name, args));
+    }
+
+    /// <summary>Calls a function of the bindings that a script gave a template, in this VM.</summary>
+    public GoValue Call(HostFunction f, GoValue[] args)
+    {
+        var self = f.Self is null ? JSValue.Undefined : vm.ToJs(f.Self);
+        var fn = JSValue.Undefined;
+        try
+        {
+            fn = vm.NewFunction("", f.Length, f.Body);
+            return Call(fn, self, args, r => GoFuncs.Result(f, GoValue.FromExport(vm.ExportWithFunctions(r), this)));
+        }
+        finally
+        {
+            vm.Free(fn);
+            vm.Free(self);
+        }
     }
 
     GoValue Call(object host, string name, GoValue[] args)
     {
         var obj = vm.ToJs(host);
         var fn = JSValue.Undefined;
-        var jsArgs = new JSValue[args.Length];
         try
         {
             fn = vm.Get(obj, name);
+            return Call(fn, obj, args, r =>
+            {
+                // a Go method's result has its declared type: Get and GetRaw return any, the others a concrete type
+                var result = Typed(host, name, args, GoValue.FromExport(vm.ExportWithFunctions(r), this));
+                return result.IsValid && name is not ("get" or "getRaw") ? result : GoValue.Iface(GoTType.EmptyInterface, result);
+            });
+        }
+        finally
+        {
+            vm.Free(fn);
+            vm.Free(obj);
+        }
+    }
+
+    // a Go error, a refused argument and a panic are all "error calling x: ..." in a template
+    GoValue Call(JSValue fn, JSValue self, GoValue[] args, Func<JSValue, GoValue> read)
+    {
+        var jsArgs = new JSValue[args.Length];
+        try
+        {
             for (var i = 0; i < args.Length; i++) jsArgs[i] = vm.ToJs(ArgOf(args[i]));
             JSValue r;
             try
             {
-                r = vm.Call(fn, obj, jsArgs);
+                r = vm.Call(fn, self, jsArgs);
             }
-            catch (JsException e)
+            catch (Exception e) when (e is not (JsInterruptedException or OutOfMemoryException))
             {
                 throw new GoCallError(e.Message);
             }
             try
             {
-                // a Go method's result has its declared type: Get and GetRaw return any, the others a concrete type
-                var result = Typed(host, name, args, GoValue.FromExport(vm.Export(r, markFunctions: true), this));
-                return result.IsValid && name is not ("get" or "getRaw") ? result : GoValue.Iface(GoTType.EmptyInterface, result);
+                return read(r);
             }
             finally
             {
@@ -195,8 +249,6 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
         finally
         {
             foreach (var a in jsArgs) vm.Free(a);
-            vm.Free(fn);
-            vm.Free(obj);
         }
     }
 
@@ -217,6 +269,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
                 _ => value,
             },
             GeoPoint => Float(),
+            GoDurationValue when name is "hours" or "minutes" or "seconds" => Float(),
             DbxStruct row when Array.Exists(row.Shape.Fields, f => f.GoName == name && f.Type == DbxType.Float64) => Float(),
             _ => value,
         };
@@ -230,12 +283,20 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
         while (v.IsValid && v.Kind == SmrutiBase.Jsvm.Template.GoKind.Interface) v = v.Elem();
         if (!v.IsValid) return null;
         if (v.Data is GoTime t) return t;
-        if (v.Type == MonthType) return new GoMonthValue((int)v.Int);
-        if (v.Type == WeekdayType) return new GoWeekdayValue((int)v.Int);
-        if (v.Type == DurationType) return new GoDurationValue(v.Int);
+        if (v.Type == MonthType || v.Type == WeekdayType || v.Type == DurationType) return Named(v);
         if (v.Kind == SmrutiBase.Jsvm.Template.GoKind.Pointer && v.Data is { } host && host is not GoErrorValue) return host;
         return GoHtmlEscapers.ToRaw(v);
     }
+
+    static object? Named(GoValue v) =>
+        v.Type == MonthType ? new GoMonthValue((int)v.Int)
+        : v.Type == WeekdayType ? new GoWeekdayValue((int)v.Int)
+        : v.Type == DurationType ? new GoDurationValue(v.Int)
+        : v.Type == FileModeType ? new GoFileMode((uint)v.Int)
+        : v.Type == GoTType.JsonRaw ? new GoJsonRaw(v.Type.StringOf!(v))
+        : null;
+
+    public object? HostOf(GoValue value) => Named(value);
 
     public bool Field(object host, string goName, out GoValue value)
     {
@@ -253,7 +314,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
             try
             {
                 if (v.IsUndefined || vm.IsFunction(v)) return false;
-                value = Typed(host, goName, [], GoValue.FromExport(vm.Export(v, markFunctions: true), this));
+                value = Typed(host, goName, [], GoValue.FromExport(vm.ExportWithFunctions(v), this));
                 return true;
             }
             finally
@@ -313,17 +374,17 @@ internal static class TemplateBinds
         new("addFuncs", 1, (vm, s, a) =>
         {
             var arg = JsVm.Arg(a, 0);
-            if (arg.IsObject && vm.Export(arg, markFunctions: true) is Dictionary<string, object?> funcs)
+            if (arg.IsObject && vm.ExportWithFunctions(arg) is Dictionary<string, object?> funcs)
                 foreach (var (name, fn) in funcs) Reg(s).AddFunc(name, GoValue.FromExport(fn, null));
             return vm.ToJs(s);
         }),
-        new("loadFS", 1, (vm, s, a) =>
+        new("loadFS", 2, (vm, s, a) =>
         {
             var fsys = vm.GetHost(JsVm.Arg(a, 0)) as IGoFS
                 ?? throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + JsConvert.String(vm, JsVm.Arg(a, 0)) + " to fs.FS");
             return vm.ToJs(Reg(s).LoadFS(fsys, new JsCall(vm, default, a).Strings(1)));
         }),
-        new("loadFiles", 0, (vm, s, a) =>
+        new("loadFiles", 1, (vm, s, a) =>
         {
             // the cache is shared with loadString and loadFS, so no names finds a cached loadString("")
             return vm.ToJs(Reg(s).LoadFiles(new JsCall(vm, default, a).Strings(0)));
@@ -336,7 +397,7 @@ internal static class TemplateBinds
         new("render", 1, (vm, s, a) =>
         {
             var hosts = new VmHostResolver(vm);
-            var data = GoValue.FromExport(vm.Export(JsVm.Arg(a, 0), markFunctions: true), hosts);
+            var data = GoValue.FromExport(vm.ExportWithFunctions(JsVm.Arg(a, 0)), hosts);
             return vm.NewString(((TemplateRenderer)s).Render(data, hosts));
         }),
     ]);

@@ -149,15 +149,17 @@ function without(have, want) {
 // in one run are PocketBase's; more of them mean that SmrutiBase's own order changed.
 const MAX_REORDERED = 3;
 function takeReordered(left) {
-  let count = 0;
-  for (let i = left.pb.length - 1; i >= 0; i--) {
-    const line = sortKeys(left.pb[i]), at = left.sb.findIndex((l) => sortKeys(l) === line);
-    if (at < 0) continue;
-    left.pb.splice(i, 1);
-    left.sb.splice(at, 1);
-    count++;
-  }
-  return count;
+  const sorted = queues(left.sb, sortKeys), taken = new Set();
+  left.pb = left.pb.filter((l) => { const at = sorted.get(sortKeys(l))?.shift(); if (at !== undefined) taken.add(at); return at === undefined; });
+  left.sb = left.sb.filter((_, i) => !taken.has(i));
+  return taken.size;
+}
+
+// Where each key of a list is, in order: a broken build differs in thousands of lines, too many to search the list for each.
+function queues(list, keyOf) {
+  const found = new Map();
+  list.forEach((l, i) => { const key = keyOf(l); if (found.has(key)) found.get(key).push(i); else found.set(key, [i]); });
+  return found;
 }
 
 function compare(probe, pbText, sbText) {
@@ -189,8 +191,9 @@ function compare(probe, pbText, sbText) {
   const [pb, sb] = [side('- '), side('+ ')];
   const fresh = { pb: without(left.pb, pb), sb: without(left.sb, sb) }, gone = [...without(pb, left.pb), ...without(sb, left.sb)];
   // pair the lines by their label (the text before the first ": ")
-  const label = (l) => l.split(': ')[0], rest = [...fresh.sb];
-  const pairs = fresh.pb.map((l) => { const at = rest.findIndex((x) => label(x) === label(l)); return [l, at < 0 ? undefined : rest.splice(at, 1)[0]]; });
+  const label = (l) => l.split(': ')[0], ours = queues(fresh.sb, label), used = new Set();
+  const pairs = fresh.pb.map((l) => { const at = ours.get(label(l))?.shift(); if (at !== undefined) used.add(at); return [l, fresh.sb[at]]; });
+  const rest = fresh.sb.filter((_, i) => !used.has(i));
   // a line whose PocketBase side is as before: the known difference itself changed
   pairs.push(...rest.map((l) => [pb.find((x) => label(x) === label(l)), l]));
   if (pairs.length) problems.push(`${pairs.length} lines differ\n${pairs.slice(0, 12).map(([x, y]) => show(x, y)).join('\n')}${pairs.length > 12 ? `\n     ... and ${pairs.length - 12} more` : ''}`);

@@ -168,7 +168,7 @@ internal static class AuthRecords
         var rule = rec.Collection.Auth.MfaRule;
         if (string.IsNullOrEmpty(rule)) return true;
         try { return s.Records.CanAccess(rec, rule, info, s.Collections); }
-        catch (Exception ex) when (ex is FilterException or SqliteException)
+        catch (Exception ex) when (ex is FilterException or StoredValueException or SqliteException)
         {
             throw ApiException.BadRequest("Failed to authenticate.");
         }

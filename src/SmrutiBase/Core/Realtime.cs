@@ -690,7 +690,7 @@ internal sealed class Realtime
                         return false;
             return _app.Records.CanAccess(rec, filter, info, _app.Collections, allowHidden: info.Superuser);
         }
-        catch (Exception ex) when (ex is FilterException or Microsoft.Data.Sqlite.SqliteException)
+        catch (Exception ex) when (ex is FilterException or StoredValueException or Microsoft.Data.Sqlite.SqliteException)
         {
             return false;
         }

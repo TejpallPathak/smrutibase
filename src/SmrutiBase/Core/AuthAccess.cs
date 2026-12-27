@@ -19,7 +19,7 @@ internal static class AuthAccess
         if (rule is null) return false;
         if (rule.Length == 0) return true;
         try { return s.Records.CanAccess(rec, rule, info, s.Collections); }
-        catch (Exception ex) when (ex is FilterException or SqliteException) { return false; }
+        catch (Exception ex) when (ex is FilterException or StoredValueException or SqliteException) { return false; }
     }
 
     /// <summary>hasAuthManageAccess for a stored record (update): a signed-in client whose request matches the manageRule.</summary>
@@ -28,7 +28,7 @@ internal static class AuthAccess
         var c = stored.Collection;
         if (!c.IsAuth || string.IsNullOrEmpty(c.Auth.ManageRule) || info.Auth is null) return false;
         try { return s.Records.CanAccess(stored, c.Auth.ManageRule, info, s.Collections); }
-        catch (Exception ex) when (ex is FilterException or SqliteException) { return false; }
+        catch (Exception ex) when (ex is FilterException or StoredValueException or SqliteException) { return false; }
     }
 
     /// <summary>hasAuthManageAccess for a record being created: checked against the unsaved record with "verified" unset.</summary>
@@ -37,7 +37,7 @@ internal static class AuthAccess
         var c = unsaved.Collection;
         if (!c.IsAuth || string.IsNullOrEmpty(c.Auth.ManageRule) || info.Auth is null) return false;
         try { return s.Records.MatchesRule(unsaved, c.Auth.ManageRule, info, s.Collections); }
-        catch (Exception ex) when (ex is FilterException or SqliteException) { return false; }
+        catch (Exception ex) when (ex is FilterException or StoredValueException or SqliteException) { return false; }
     }
 
     /// <summary>
@@ -60,7 +60,7 @@ internal static class AuthAccess
             resolver.UpdateQuery(q);
             managed = s.Records.QueryIds(c, q);
         }
-        catch (Exception ex) when (ex is FilterException or SqliteException)
+        catch (Exception ex) when (ex is FilterException or StoredValueException or SqliteException)
         {
             return;
         }

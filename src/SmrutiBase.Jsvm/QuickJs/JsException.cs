@@ -82,6 +82,22 @@ internal sealed class JsFunctionMarker
     JsFunctionMarker() { }
 }
 
+/// <summary>
+/// A Go function of the bindings, which goja hands to Go as the function itself: one with a Go name
+/// (<c>$security.md5</c>, <paramref name="signature"/> is its number in <see cref="Binds.GoFuncs"/>) or a method that was
+/// read from a Go object (<c>$app.findRecordById</c>, bound to <paramref name="self"/>). Any VM may call it.
+/// </summary>
+internal sealed class HostFunction(JsHostFunction body, int signature, int length, object? self)
+{
+    /// <summary>The signature of a method: what it takes isn't written down.</summary>
+    public const int Method = ushort.MaxValue;
+
+    public JsHostFunction Body { get; } = body;
+    public int Signature { get; } = signature;
+    public int Length { get; } = length;
+    public object? Self { get; } = self;
+}
+
 /// <summary>JavaScript stopped by <see cref="JsVm.Interrupt"/> or by the VM's time limit. JavaScript can't catch it.</summary>
 internal sealed class JsInterruptedException : JsException
 {

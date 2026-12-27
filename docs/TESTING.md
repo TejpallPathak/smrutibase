@@ -77,7 +77,7 @@ To see that a new test catches the change, run it once against a build without i
 ### 1. SDK compatibility: `tests/compat/compat.mjs`
 
 - **Proves:** an app using the official `pocketbase` JS SDK gets the same answers from SmrutiBase as from PocketBase.
-- **What it does:** 487 steps run against both servers, and the JSON responses are compared field by field. Ids, dates, tokens and file names are normalised first, because they differ by design.
+- **What it does:** 488 steps run against both servers, and the JSON responses are compared field by field. Ids, dates, tokens and file names are normalised first, because they differ by design.
 - **Covers:**
   - sign-up, sign-in, refresh and impersonation
   - one-time passwords, MFA, external auths and sign-in origins
@@ -99,8 +99,8 @@ To see that a new test catches the change, run it once against a build without i
   - record field checks (B12): URL and email values and their domain lists, the text field's default limit, the editor's and JSON field's sizes, a date field's limits, a changed id and a custom id pattern's checks
   - collections import (B10): who may call it, an empty list, new collections that refer to each other with a view saved after its source, records through them, a failed check that keeps nothing, an update by name, and every collection exported and imported back with `deleteMissing`
 - **Run:** `node tests/compat/compat.mjs` (add `--json=out.json` to save the details)
-- **Pass:** the last line reads `Identical: 487/487; known gaps: 0; same status code: 487/487`. Any difference is a bug.
-- **Last result:** 487/487 identical on Windows x64 against PocketBase 0.43.3 (2026-12-24), with both servers keeping their settings encrypted (`--encryptionEnv`).
+- **Pass:** the last line reads `Identical: 488/488; known gaps: 0; same status code: 488/488`. Any difference is a bug.
+- **Last result:** 488/488 identical on Windows x64 against PocketBase 0.43.3 (2026-12-28), with both servers keeping their settings encrypted (`--encryptionEnv`).
 
 ### 2. Frontend frameworks: `tests/frontends/`
 
@@ -365,7 +365,7 @@ To see that a new test catches the change, run it once against a build without i
      - promise jobs, use from many threads one after another, use from a second thread refused, 8 VMs in parallel, and a leak check over 3,000 rounds (objects, strings, atoms, allocations and handles)
   4. Prints the stack table (the JS stack each kind of thread gets and the recursion depth it reaches) and a timing table.
 - **Run:** `node tests/jsvm/jsvm.mjs` (`--rid=<rid>` to build for another target where the compiler allows it; `--quickjs-lib=<path>` to use a library built elsewhere, as the distro containers do; `--no-build` to run the last build again)
-- **Pass:** the last line reads `jsvm: all checks passed (265 checks)`.
+- **Pass:** the last line reads `jsvm: all checks passed (275 checks)`.
 - **Last result:** 233/233 on Windows x64 (2026-12-25), with 0 IL/AOT warnings. In CI it passes on Linux x64 and ARM64, Windows ARM64 and macOS, and the distro builds pass on Ubuntu 20.04 and 24.04, Debian 11, AlmaLinux 8, Fedora and two Alpine versions. With the server's 16 MB thread stacks, JavaScript recursed 15,634 levels on Fedora, 22,929 on Alpine and 3,710 on Windows, where MSVC gives the interpreter loop larger stack frames.
 
 ### 4f. JavaScript hooks: `tests/jshooks/`
@@ -422,12 +422,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 91 probes, about 58,700 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 94 probes, about 104,600 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 91 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 91 on Windows x64 (2026-12-27). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 94 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 94 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -462,6 +462,9 @@ To see that a new test catches the change, run it once against a build without i
   - `models-js-probe.mjs` (B59, 2026-12-27: values of every kind put into fields, collections, settings and records, and `unmarshal` into each of them, 8,559 lines)
   - `go-templates-js-probe.mjs` (B61, 2026-12-27: `$template` with the templates, values and formats of Go's own tests, 8,400 lines)
   - `structs-js-probe.mjs` (B62, 2026-12-27: values of every kind put into the Go objects a script makes, and the methods it can't replace, 1,771 lines)
+  - `scans-js-probe.mjs` (B63, 2026-12-28: every kind of value that SQLite gives, into every kind of place a script has for it, in columns of 13 types, and as the stored value of each field type, read in a hook and through the API, 33,565 lines)
+  - `template-values-js-probe.mjs` (B64, 2026-12-28: `$template`'s own functions with values of every kind, and with the bindings' functions, 11,430 lines)
+  - `go-regexps-js-probe.mjs` (B65, 2026-12-28: the patterns of Go's own tests as patterns of a text field, with their texts and 40 others, 908 lines)
   - `smtp-answers-probe.mjs` (B54, 2026-12-26: about 230 answers of mail servers: odd, refused, cut short, with broken encryption, 1,413 lines)
   - `concurrent-sign-ins-probe.mjs` (B45, 2026-12-25: first sign-ins of one user at the same moment, and a hook that throws while the device is stored, 8 lines)
   - `form-body-probe.mjs` (B19, 2026-12-22: form bodies on the settings, collections and batch routes, 143 lines)
@@ -535,7 +538,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Shows:** which lines and methods of the server and the JavaScript binding no test runs. Use it to choose what to test next, not as a goal: a line that ran may still give a wrong answer that nobody compares.
 - **Run:** `node tools/coverage.mjs` on Windows x64 with Visual Studio's C++ tools (about five minutes). `--report --file=Backups` reads the last run again for one file, `--only=compat,unit` runs some suites.
 - **How:** it builds the server, the C# test hosts and the unit tests without Native AOT, lets Microsoft's `dotnet-coverage` count their lines, and runs the probes, compat, the hooks suites, migrations, the skill, the admin UI and the unit tests on them. The probe `cli-flags` always fails there: it copies the program alone, and these builds are more than one file.
-- **Last result:** 60,349 of 66,967 lines (90.1%), 2026-12-27. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
+- **Last result:** 60,869 of 67,187 lines (90.6%), 2026-12-28. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
 
 ### 10. JavaScript engine check: `tests/jsengine/`
 

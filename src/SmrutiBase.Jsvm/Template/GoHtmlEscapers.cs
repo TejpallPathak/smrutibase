@@ -393,6 +393,8 @@ internal static class GoHtmlEscapers
     static string? JsonTypeName(object o) => o switch
     {
         JsFunctionMarker => "func(goja.FunctionCall) goja.Value",
+        HostFunction f => Binds.GoFuncs.TypeOf(f).Name,
+        GoFunc f => f.Type.Name,
         System.Numerics.Complex => "complex128",
         _ => null,
     };
@@ -435,7 +437,7 @@ internal static class GoHtmlEscapers
             GoKind.Slice when v.Data is ExportedSlice l => l.Raw,
             GoKind.Slice when v.Data is byte[] bytes => bytes,
             GoKind.Struct when v.Data is GoTime t => new TimeJson(t),
-            GoKind.Func => JsFunctionMarker.Instance,
+            GoKind.Func => v.Data is GoFunc { Call: not null } f ? f : JsFunctionMarker.Instance,
             _ => v.Data,
         };
     }

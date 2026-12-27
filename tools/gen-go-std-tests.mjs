@@ -2,6 +2,8 @@
 //   tests/unit/vectors/mediatype.json   the tables of mime.ParseMediaType and FormatMediaType (tests/unit/Http/GoMediaTypeTests.cs)
 //   tests/lib/go-templates.json         every template, format and value in the tests of html/template, text/template and fmt,
 //                                       which tests/probe/go-templates-js-probe.mjs renders on both servers
+//   tests/unit/vectors/regexp.json      the patterns, trees, texts and results in the tests of regexp and regexp/syntax
+//                                       (tests/unit/Regexps/GoRegexpTests.cs, and tests/probe/go-regexps-js-probe.mjs on both servers)
 // Raise GO_TAG when PocketBase is built with a newer Go, take the hashes it prints, and see what fails.
 // Usage: node tools/gen-go-std-tests.mjs [--dir=<folder with Go's src>]
 import { createHash } from 'node:crypto';
@@ -24,6 +26,11 @@ const FILES = {
   'text/template/exec_test.go': 'c05cc4721d16f543b78431711c985918fbeffeb5fb4f99e48d2e92655e4d7d0b',
   'text/template/parse/parse_test.go': '4e355963d9cf59595e91e032c3afada9a9448363e95d90042cdc6cf5747532ec',
   'fmt/fmt_test.go': '91ba25e43417e56b9321031bb5d18022b25b10c5e0ed3899254adf03dd5c966d',
+  'regexp/all_test.go': 'caffaf144a8db14a7fd0476f8cc4ba51dba750f3b3f32e26cfee6629ee33057c',
+  'regexp/find_test.go': '5a9927c57cb1e440832256d6c43ccae295481f415abd8cee79c4dd78450f7168',
+  'regexp/syntax/parse_test.go': '4cd14979742f9b43d287c0c27f62bacead4b1e4e6fe56f8d47570cfff9481d2b',
+  'regexp/syntax/simplify_test.go': 'c8aba87a1d6eec462b63fea3eea13dedcfc61d7f5580842c7c10219898f37c50',
+  'regexp/testdata/re2-search.txt': 'b6876d87b65a31a3d909f58f7100d9f7b501dfd4c79c3e6a73c50868de434c9d',
 };
 const dir = process.argv.find((a) => a.startsWith('--dir='))?.slice(6);
 const read = async (file) => {
@@ -76,3 +83,44 @@ const result = {
 };
 writeFileSync(join(root, 'tests', 'lib', 'go-templates.json'), `{\n  "$source": ${JSON.stringify(source)},\n${Object.entries(result).map(([k, v]) => `  ${JSON.stringify(k)}: ${lines(v)}`).join(',\n')}\n}\n`);
 console.log(`go-templates.json: ${Object.entries(result).map(([k, v]) => `${v.length} ${k}`).join(', ')}`);
+
+// ---------------------------------------------------------------- regular expressions
+const parseTest = await read('regexp/syntax/parse_test.go'), simplify = await read('regexp/syntax/simplify_test.go');
+const allTest = await read('regexp/all_test.go'), findTest = await read('regexp/find_test.go');
+const table = (text, start) => rows(text, start, '\n}');
+const strings = (text, start) => { // a []string without the entries made by strings.Repeat
+  const list = tokenize(text.slice(text.indexOf(start) + start.length, text.indexOf('\n}', text.indexOf(start))));
+  return list.filter((t, i) => (t.kind === 'string' || t.kind === 'raw') && ![list[i - 1]?.text, list[i + 1]?.text].some((x) => x === '(' || x === '+'))
+    .map((t) => (t.kind === 'raw' ? t.text.slice(1, -1) : unquote(t.text)));
+};
+// A tree made by a function (mkCharClass) keeps the function's words
+const trees = (start) => table(parseTest, start).flatMap((r) => {
+  if (r[0].kind !== 'text' || r[1].text !== ',') return []; // strings.Repeat: the C# test makes those
+  const rest = r.slice(2).filter((t) => t.text !== ',' || t.kind === 'text');
+  return [rest[0].kind === 'text' ? [r[0].value, rest[0].value] : [r[0].value, null, rest.map((t) => t.text).join('')]];
+});
+// RE2's own search tests (BSD 3-Clause License, Copyright (c) 2009 The RE2 Authors): each pattern with every text of its block; for a text 1 is a match of the whole text, 2 of a part,
+// 3 both; - where Go's test leaves the text out (\B between the bytes of a letter)
+const search = [];
+let block = null, inTexts = false, left = null;
+for (const line of (await read('regexp/testdata/re2-search.txt')).split('\n')) {
+  if (!line || /^[#A-Z]/.test(line)) continue;
+  if (line === 'strings') { block = { texts: [], patterns: [] }; search.push(block); inTexts = true; continue; }
+  if (line === 'regexps') { inTexts = false; continue; }
+  if (line[0] === '"') { if (inTexts) block.texts.push(unquote(line)); else { left = [unquote(line), '']; block.patterns.push(left); } continue; }
+  const text = block.texts[left[1].length], [full, part] = line.split(';').map((x) => x !== '-');
+  left[1] += typeof text === 'string' && /[^\x00-\x7f]/.test(text) && left[0].includes('\\B') ? '-' : String((full ? 1 : 0) + (part ? 2 : 0));
+}
+for (const { texts: t, patterns } of search) for (const [p, r] of patterns) if (r.length !== t.length) throw new Error(`re2-search.txt: ${p} has ${r.length} of ${t.length} results`);
+// (Go's repository also has Glenn Fowler's test files. They have a license of their own, so they aren't copied.)
+const regexps = {
+  trees: trees('var parseTests = []parseTest{'), foldTrees: trees('var foldcaseTests = []parseTest{'), literalTrees: trees('var literalTests = []parseTest{'),
+  newlineTrees: trees('var matchnlTests = []parseTest{'), noNewlineTrees: trees('var nomatchnlTests = []parseTest{'),
+  invalid: strings(parseTest, 'var invalidRegexps = []string{'), onlyPerl: strings(parseTest, 'var onlyPerl = []string{'), onlyPosix: strings(parseTest, 'var onlyPOSIX = []string{'),
+  good: strings(allTest, 'var goodRe = []string{'), errors: table(allTest, 'var badRe = []stringError{').filter((r) => r[0].kind === 'text').map(values),
+  find: table(findTest, 'var findTests = []FindTest{').filter((r) => !r.some((t) => t.text === '0' && r[r.indexOf(t) - 2]?.kind === 'text' && r[r.indexOf(t) - 1]?.text === ','))
+    .map((r) => [...values(r), !r.some((t) => t.text === 'nil')]),
+  simplify: table(simplify, 'Simple string\n}{').map((r) => values(r)[0]), search,
+};
+writeFileSync(join(root, 'tests', 'unit', 'vectors', 'regexp.json'), `{\n  "$source": ${JSON.stringify(`${source} "search" is RE2's re2-search.txt, BSD 3-Clause License, Copyright (c) 2009 The RE2 Authors.`)},\n${Object.entries(regexps).map(([k, v]) => `  ${JSON.stringify(k)}: ${lines(v)}`).join(',\n')}\n}\n`);
+console.log(`regexp.json: ${Object.entries(regexps).map(([k, v]) => `${v.length} ${k}`).join(', ')}`);

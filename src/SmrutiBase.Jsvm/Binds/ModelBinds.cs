@@ -180,8 +180,8 @@ internal static class ModelBinds
         .Method("setRandomPassword", 0, (c, r) => c.Vm.NewString(r.SetRandomPassword()))
         .Method("validatePassword", 1, (c, r) => JSValue.Bool(r.ValidatePassword(c.String(0))))
         .Method("isSuperuser", 0, (c, r) => JSValue.Bool(r.IsSuperuser()))
-        .Method("hide", 0, (c, r) => c.Return(r.Hide(c.Strings(0))))
-        .Method("unhide", 0, (c, r) => c.Return(r.Unhide(c.Strings(0))))
+        .Method("hide", 1, (c, r) => c.Return(r.Hide(c.Strings(0))))
+        .Method("unhide", 1, (c, r) => c.Return(r.Unhide(c.Strings(0))))
         .Method("withCustomData", 1, (c, r) => c.Return(r.WithCustomData(c.Bool(0))))
         .Method("ignoreEmailVisibility", 1, (c, r) => c.Return(r.IgnoreEmailVisibility(c.Bool(0))))
         .Method("customData", 0, (c, r) => LiveViews.ToJs(c.Vm, r.CustomData()))
@@ -335,7 +335,7 @@ internal static class ModelBinds
         // A copy: changing it changes nothing until it is saved (PocketBase's FindCollectionByNameOrId reads it again).
         .Method("findCollectionByNameOrId", 1, (c, app) => c.Return(CollectionArg(app, c.String(0)).Clone()))
         .Method("findCachedCollectionByNameOrId", 1, (c, app) => c.Return(CollectionArg(app, c.String(0)).Clone()))
-        .Method("findAllCollections", 0, (c, app) => c.Return(app.FindAllCollections(c.Strings(0))))
+        .Method("findAllCollections", 1, (c, app) => c.Return(app.FindAllCollections(c.Strings(0))))
         .Action("save", 1, (c, app) => CoreBinds.Wait(app.SaveModelAsync(ModelArg(app, c), withValidations: true)))
         .Action("saveNoValidate", 1, (c, app) => CoreBinds.Wait(app.SaveModelAsync(ModelArg(app, c), withValidations: false)))
         .Action("validate", 1, (c, app) => CoreBinds.Wait(app.ValidateModelAsync(ModelArg(app, c))))
@@ -365,11 +365,11 @@ internal static class ModelBinds
 
     /// <summary>Go's slog.Logger as PocketBase's <c>$app.logger()</c> gives it.</summary>
     internal static readonly JsClass<AppLogger> LoggerClass = new JsClass<AppLogger>("Logger")
-        .Action("debug", 1, (c, l) => l.Debug(c.String(0), Rest(c, 1)))
-        .Action("info", 1, (c, l) => l.Info(c.String(0), Rest(c, 1)))
-        .Action("warn", 1, (c, l) => l.Warn(c.String(0), Rest(c, 1)))
-        .Action("error", 1, (c, l) => l.Error(c.String(0), Rest(c, 1)))
-        .Method("with", 0, (c, l) => c.Return(l.With(Rest(c, 0))))
+        .Action("debug", 2, (c, l) => l.Debug(c.String(0), Rest(c, 1)))
+        .Action("info", 2, (c, l) => l.Info(c.String(0), Rest(c, 1)))
+        .Action("warn", 2, (c, l) => l.Warn(c.String(0), Rest(c, 1)))
+        .Action("error", 2, (c, l) => l.Error(c.String(0), Rest(c, 1)))
+        .Method("with", 1, (c, l) => c.Return(l.With(Rest(c, 0))))
         .Method("withGroup", 1, (c, l) => c.Return(l.WithGroup(c.String(0))))
         // slog's methods with a context, which PocketBase's handler doesn't use
         .Action("debugContext", 3, (c, l) => l.Debug(c.String(1), Rest(c, 2)))

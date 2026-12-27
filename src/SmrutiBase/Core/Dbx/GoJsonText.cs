@@ -369,9 +369,9 @@ internal static class GoJsonText
         private string? Number(int p, out object? value, List<Frame> stack)
         {
             value = null;
-            var n = p;
+            var n = p; // a number that is cut off is reported where it starts, as Go can't tell yet that it isn't complete
             if (buf[n] == '-') n++;
-            if (n >= buf.Length) return SyntaxError("unexpected EOF", buf.Length, Pointer(stack, 1));
+            if (n >= buf.Length) return SyntaxError("unexpected EOF", p, Pointer(stack, 1));
             if (buf[n] == '0') n++;
             else if (buf[n] is >= (byte)'1' and <= (byte)'9')
                 while (n < buf.Length && buf[n] is >= (byte)'0' and <= (byte)'9') n++;
@@ -379,7 +379,7 @@ internal static class GoJsonText
             if (n < buf.Length && buf[n] == '.')
             {
                 n++;
-                if (n >= buf.Length) return SyntaxError("unexpected EOF", buf.Length, Pointer(stack, 1));
+                if (n >= buf.Length) return SyntaxError("unexpected EOF", p, Pointer(stack, 1));
                 if (buf[n] is < (byte)'0' or > (byte)'9') return SyntaxError(InvalidCharacter(n, "in number (expecting digit)"), n, Pointer(stack, 1));
                 while (n < buf.Length && buf[n] is >= (byte)'0' and <= (byte)'9') n++;
             }
@@ -387,7 +387,7 @@ internal static class GoJsonText
             {
                 n++;
                 if (n < buf.Length && buf[n] is (byte)'+' or (byte)'-') n++;
-                if (n >= buf.Length) return SyntaxError("unexpected EOF", buf.Length, Pointer(stack, 1));
+                if (n >= buf.Length) return SyntaxError("unexpected EOF", p, Pointer(stack, 1));
                 if (buf[n] is < (byte)'0' or > (byte)'9') return SyntaxError(InvalidCharacter(n, "in number (expecting digit)"), n, Pointer(stack, 1));
                 while (n < buf.Length && buf[n] is >= (byte)'0' and <= (byte)'9') n++;
             }
