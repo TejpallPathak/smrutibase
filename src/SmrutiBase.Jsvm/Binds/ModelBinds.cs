@@ -22,7 +22,7 @@ internal static class ModelBinds
         .Method("unix", 0, (c, t) => JSValue.Number(t.Sec))
         .Method("isZero", 0, (c, t) => JSValue.Bool(t.IsZero))
         .Method("add", 1, (c, t) => c.Return(AddNanos(t, c.Int(0))))
-        .Method("sub", 1, (c, t) => JSValue.Number(Sub(t, Instant(c.Any(0)))))
+        .Method("sub", 1, (c, t) => c.Return(new GoDurationValue(Sub(t, Instant(c.Any(0))))))
         .Method("addDate", 3, (c, t) => c.Return(AddDate(t, c.Int(0), c.Int(1), c.Int(2))))
         .Method("after", 1, (c, t) => JSValue.Bool(Compare(t, Instant(c.Any(0))) > 0))
         .Method("before", 1, (c, t) => JSValue.Bool(Compare(t, Instant(c.Any(0))) < 0))
@@ -574,9 +574,12 @@ internal static class ModelBinds
 
     // ---- DateTime arithmetic (Go's time.Time in UTC) --------------------------------------------------------------
 
+    // The other date of a comparison. PocketBase takes only a DateTime: a JavaScript Date is year 1 there, without a word,
+    // and a text an error. Here both are the date they say.
     static GoInstant Instant(object? value) => value switch
     {
         GoInstant t => t,
+        GoTime t => t.Instant,
         _ => GoDate.ParseDateTime(value),
     };
 
@@ -592,7 +595,7 @@ internal static class ModelBinds
     }
 
     // Go's Time.Sub: the duration in nanoseconds, saturated at the int64 range.
-    static double Sub(GoInstant a, GoInstant b)
+    static long Sub(GoInstant a, GoInstant b)
     {
         var d = (Int128)(a.Sec - b.Sec) * 1_000_000_000 + (a.Nsec - b.Nsec);
         return d > long.MaxValue ? long.MaxValue : d < long.MinValue ? long.MinValue : (long)d;

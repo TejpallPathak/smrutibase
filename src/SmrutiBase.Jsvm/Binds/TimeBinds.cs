@@ -11,21 +11,30 @@ namespace SmrutiBase.Jsvm.Binds;
 using static GoStructs;
 
 /// <summary>time.Duration as a script holds it (a number of nanoseconds with Duration's methods).</summary>
-internal sealed class GoDurationValue(long ns)
+internal sealed class GoDurationValue(long ns) : IGoNamedNumber
 {
     public long Ns { get; } = ns;
+    long IGoNamedNumber.Number => Ns;
+    string IGoNamedNumber.Text => GoDuration.String(Ns);
+    string IGoNamedNumber.GoType => "time.Duration";
 }
 
 /// <summary>time.Month (1–12) as a script holds it.</summary>
-internal sealed class GoMonthValue(int month)
+internal sealed class GoMonthValue(int month) : IGoNamedNumber
 {
     public int Month { get; } = month;
+    long IGoNamedNumber.Number => Month;
+    string IGoNamedNumber.Text => TimeBinds.MonthName(Month);
+    string IGoNamedNumber.GoType => "time.Month";
 }
 
 /// <summary>time.Weekday (Sunday = 0) as a script holds it.</summary>
-internal sealed class GoWeekdayValue(int day)
+internal sealed class GoWeekdayValue(int day) : IGoNamedNumber
 {
     public int Day { get; } = day;
+    long IGoNamedNumber.Number => Day;
+    string IGoNamedNumber.Text => TimeBinds.DayName(Day);
+    string IGoNamedNumber.GoType => "time.Weekday";
 }
 
 /// <summary>

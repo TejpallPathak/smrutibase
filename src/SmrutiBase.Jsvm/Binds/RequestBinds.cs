@@ -300,51 +300,7 @@ internal static class RequestBinds
     /// key that isn't a field, or a value of the wrong type, is ignored.
     /// </summary>
     public static void BindCookie(JsRuntime rt) =>
-        CoreBinds.Constructor(rt, "Cookie", 0, HttpClientBinds.CookieClass, (vm, args) =>
-        {
-            var c = new GoCookie();
-            if (JsConvert.Export(vm, JsVm.Arg(args, 0)) is Dictionary<string, object?> data)
-                foreach (var (key, value) in data) SetCookieField(c, key, value);
-            return c;
-        });
-
-    static void SetCookieField(GoCookie c, string key, object? v)
-    {
-        switch (key)
-        {
-            case "name": c.Name = GoStr.FromText(GoCast.ToString(v)); break;
-            case "value": c.Value = GoStr.FromText(GoCast.ToString(v)); break;
-            case "path": c.Path = GoStr.FromText(GoCast.ToString(v)); break;
-            case "domain": c.Domain = GoStr.FromText(GoCast.ToString(v)); break;
-            case "rawExpires": c.RawExpires = GoStr.FromText(GoCast.ToString(v)); break;
-            case "raw": c.Raw = GoStr.FromText(GoCast.ToString(v)); break;
-            case "quoted": c.Quoted = Truthy(v); break;
-            case "secure": c.Secure = Truthy(v); break;
-            case "httpOnly": c.HttpOnly = Truthy(v); break;
-            case "partitioned": c.Partitioned = Truthy(v); break;
-            case "maxAge": c.MaxAge = GoCast.ToInt64(v); break;
-            case "sameSite": c.SameSite = GoCast.ToInt64(v); break;
-            case "expires":
-                if (v is GoTime t) c.Expires = t;
-                else if (v is DateTime dt) c.Expires = GoTime.From(dt);
-                break;
-            default:
-                break;
-            case "unparsed":
-                if (v is List<object?> items) c.Unparsed = items.ConvertAll(x => GoStr.FromText(GoCast.ToString(x)));
-                break;
-        }
-    }
-
-    static bool Truthy(object? v) => v switch
-    {
-        null => false,
-        bool b => b,
-        long n => n != 0,
-        double d => d != 0 && !double.IsNaN(d),
-        string s => s.Length > 0,
-        _ => true,
-    };
+        CoreBinds.Constructor(rt, "Cookie", 0, HttpClientBinds.CookieClass, (vm, args) => GoParts.Fill(vm, new GoCookie(), JsVm.Arg(args, 0)));
 
     /// <summary>Event.SetCookie: http.SetCookie, so a cookie with an invalid name adds nothing.</summary>
     public static void SetCookie(JsCall c, RequestEvent e)

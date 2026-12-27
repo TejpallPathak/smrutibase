@@ -24,7 +24,11 @@ internal static class GoStructs
 
     public sealed record GoMethod(string Name, int Length, GoBody Body, bool Supported = true);
 
-    public sealed record GoType(string Name, GoField[] Fields, GoMethod[] Methods);
+    public sealed record GoType(string Name, GoField[] Fields, GoMethod[] Methods)
+    {
+        /// <summary>Sets a field as a script does.</summary>
+        public void Put(JsVm vm, object self, string name, JSValue value) => Array.Find(Fields, f => f.Name == name)!.Set(vm, self, value);
+    }
 
     /// <summary>The class of a Go struct (or of a pointer to one) with <paramref name="type"/>'s fields and methods.</summary>
     public static JsClass<T> Struct<T>(GoType type, bool register = true)
@@ -75,7 +79,7 @@ internal static class GoStructs
             vm.DefineAccessor(obj, f.Name, get, set, enumerable: true, configurable: false);
         }
         foreach (var m in type.Methods)
-            vm.Define(obj, m.Name, vm.NewFunction(m.Supported ? MethodValue : MethodValue + JsClass.NotSupportedSuffix, m.Length, (v, _, args) => m.Body(v, value, args)));
+            vm.Define(obj, m.Name, vm.NewFunction(m.Supported ? MethodValue : MethodValue + JsClass.NotSupportedSuffix, m.Length, (v, _, args) => m.Body(v, value, args)), writable: false, configurable: false);
     }
 
     /// <summary>A method SmrutiBase doesn't have yet: a function that throws "Type.name is not supported by SmrutiBase yet".</summary>

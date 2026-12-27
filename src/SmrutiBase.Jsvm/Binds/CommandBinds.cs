@@ -310,14 +310,7 @@ internal static class CommandBinds
         TextField("deprecated", c => c.Deprecated, (c, v) => c.Deprecated = v),
         new("annotations", (vm, s) => MailBinds.NewMapView(JsRuntime.Of(vm), C(s).Annotations), (vm, s, v) =>
         {
-            var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (v.IsObject) vm.ForEachEntry(v, (key, value) => map[SecurityBinds.GoString(vm, key)] = value.IsNullish ? "" : SecurityBinds.GoString(vm, value));
-            else if (!v.IsNullish)
-            {
-                FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]string");
-                return;
-            }
-            C(s).Annotations = map;
+            if (GoParts.TextMap(vm, v, map => C(s).Annotations = map ?? new(StringComparer.Ordinal)) is { } error) FilesystemBinds.Fail(vm, error);
         }),
         TextField("version", c => c.Version, (c, v) => c.Version = v),
         Hook("persistentPreRun", false, c => c.PersistentPreRun, (c, f) => c.PersistentPreRun = f),

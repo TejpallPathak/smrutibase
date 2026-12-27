@@ -177,8 +177,8 @@ internal sealed class BlobListPage
 /// <summary>blob.WriterOptions.</summary>
 internal sealed class BlobWriterOptions
 {
-    public int BufferSize { get; set; }
-    public int MaxConcurrency { get; set; }
+    public long BufferSize { get; set; }
+    public long MaxConcurrency { get; set; }
     public string CacheControl { get; set; } = "";
     public string ContentDisposition { get; set; } = "";
     public string ContentEncoding { get; set; } = "";

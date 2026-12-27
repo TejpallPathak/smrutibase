@@ -138,6 +138,10 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
         GoCommandGroup => "*cobra.Group",
         GoFlagSet => "*pflag.FlagSet",
         GoFlag => "*pflag.Flag",
+        GoInstant => "types.DateTime",
+        ApiException => "*router.ApiError",
+        SmtpSettings or S3Settings or BackupsSettings or MetaSettings or RateLimitsSettings or RateLimitRule or TrustedProxySettings or BatchSettings or LogsSettings
+            or TokenConfig or EmailTemplate or OAuth2Provider => "*core." + JsClass.Find(host.GetType())!.Name,
         _ => "*" + host.GetType().Name,
     }, SmrutiBase.Jsvm.Template.GoKind.Pointer);
 
@@ -267,6 +271,8 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
     static readonly GoTType WeekdayType = new("time.Weekday", SmrutiBase.Jsvm.Template.GoKind.Int) { IsStringer = true, StringOf = v => TimeBinds.DayName((int)v.Int) };
     static readonly GoTType DurationType = new("time.Duration", SmrutiBase.Jsvm.Template.GoKind.Int64) { IsStringer = true, StringOf = v => GoDuration.String(v.Int) };
 
+    static readonly GoTType FileModeType = new("fs.FileMode", SmrutiBase.Jsvm.Template.GoKind.Int64) { IsStringer = true, StringOf = v => new GoFileMode((uint)v.Int).ToString() };
+
     // the values that aren't pointers to a struct in Go: number types with a String() method, JSON types, slices
     public bool TryValue(object host, out GoValue value)
     {
@@ -275,6 +281,7 @@ internal sealed class VmHostResolver(JsVm vm) : IGoHostResolver
             GoMonthValue m => GoValue.Of(MonthType, (long)m.Month),
             GoWeekdayValue d => GoValue.Of(WeekdayType, (long)d.Day),
             GoDurationValue d => GoValue.Of(DurationType, d.Ns),
+            GoFileMode m => GoValue.Of(FileModeType, (long)m.Value),
             // a json field's value, and what a query filled: rows (arrayOf), JSON columns, a nullable column
             GoJsonRaw j => GoValue.Of(GoTType.JsonRaw, System.Text.Encoding.UTF8.GetBytes(j.ToString())),
             GoJsonMap m => GoValue.Of(GoTType.JsonMap, m.Map is null ? null : new ExportedMap(m.Map, this)),

@@ -55,7 +55,7 @@ This holds for the maintainer, for agents, and for every contributor.
 | You change | The test goes into |
 |---|---|
 | What an API call answers | A line in the feature's probe (`tests/probe/<feature>-probe.mjs`), and a step in `tests/compat/compat.mjs` when apps reach it through the SDK |
-| A function without a server around it: a parser, a format, a check, a hash | `tests/unit/`. When PocketBase has a Go test for it, add its table to `tools/gen-go-tests.mjs` |
+| A function without a server around it: a parser, a format, a check, a hash | `tests/unit/`. When PocketBase has a Go test for it, add its table to `tools/gen-go-tests.mjs`; the tables of Go's standard library come with `tools/gen-go-std-tests.mjs` |
 | The C# API for programs: hooks, routes, records | `tests/hooks/` (the same step as a `pb_hooks` file and in the C# host) |
 | The JavaScript API | `tests/jshooks/`, and the probe of that part (`*-js-probe.mjs`) |
 | The engine's binding layer | `tests/jsvm/` |
@@ -422,12 +422,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 89 probes, about 48,400 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 91 probes, about 58,700 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 89 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 89 on Windows x64 (2026-12-27). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 91 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 91 on Windows x64 (2026-12-27). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -460,6 +460,8 @@ To see that a new test catches the change, run it once against a build without i
   - `http-answers-js-probe.mjs` (B57, 2026-12-27: `$http.send` with servers that answer oddly, and TLS errors, 2,256 lines)
   - `flags-js-probe.mjs` (B58, 2026-12-27: every flag type of a hook's console commands, and the completion scripts, 7,218 lines)
   - `models-js-probe.mjs` (B59, 2026-12-27: values of every kind put into fields, collections, settings and records, and `unmarshal` into each of them, 8,559 lines)
+  - `go-templates-js-probe.mjs` (B61, 2026-12-27: `$template` with the templates, values and formats of Go's own tests, 8,400 lines)
+  - `structs-js-probe.mjs` (B62, 2026-12-27: values of every kind put into the Go objects a script makes, and the methods it can't replace, 1,760 lines)
   - `smtp-answers-probe.mjs` (B54, 2026-12-26: about 230 answers of mail servers: odd, refused, cut short, with broken encryption, 1,413 lines)
   - `concurrent-sign-ins-probe.mjs` (B45, 2026-12-25: first sign-ins of one user at the same moment, and a hook that throws while the device is stored, 8 lines)
   - `form-body-probe.mjs` (B19, 2026-12-22: form bodies on the settings, collections and batch routes, 143 lines)
@@ -533,7 +535,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Shows:** which lines and methods of the server and the JavaScript binding no test runs. Use it to choose what to test next, not as a goal: a line that ran may still give a wrong answer that nobody compares.
 - **Run:** `node tools/coverage.mjs` on Windows x64 with Visual Studio's C++ tools (about five minutes). `--report --file=Backups` reads the last run again for one file, `--only=compat,unit` runs some suites.
 - **How:** it builds the server, the C# test hosts and the unit tests without Native AOT, lets Microsoft's `dotnet-coverage` count their lines, and runs the probes, compat, the hooks suites, migrations, the skill, the admin UI and the unit tests on them. The probe `cli-flags` always fails there: it copies the program alone, and these builds are more than one file.
-- **Last result:** 59,959 of 66,989 lines (89.5%), 2026-12-27. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
+- **Last result:** 60,349 of 66,967 lines (90.1%), 2026-12-27. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
 
 ### 10. JavaScript engine check: `tests/jsengine/`
 

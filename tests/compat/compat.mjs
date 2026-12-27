@@ -262,7 +262,8 @@ async function scenario(kind) {
       const st = await su.logs.getStats();
       // Each hour as a DateTime writes it, in order.
       const hoursOk = st.every((x, i) => /^\d{4}-\d\d-\d\d \d\d:00:00\.000Z$/.test(x.date) && (i === 0 || st[i - 1].date < x.date));
-      return { status: 200, body: { keys: Object.keys(st[0] ?? {}).sort(), hours: st.length, hoursOk } };
+      // How many hours there are depends on the clock: a run can pass a full hour on one server and not on the other.
+      return { status: 200, body: { keys: Object.keys(st[0] ?? {}).sort(), some: st.length > 0 && st.every((x) => x.total > 0), hoursOk } };
     });
     await step(r, 'logs view one', async () => {
       const l = await su.logs.getList(1, 1);

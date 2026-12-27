@@ -143,6 +143,7 @@ internal static class GoCast
             GoTime time => time.ToString(),
             DateTimeOffset dto => GoDate.GoString(GoInstant.From(dto)),
             System.Numerics.BigInteger big => big.ToString(CultureInfo.InvariantCulture), // *big.Int's String()
+            IGoNamedNumber n => n.Text ?? n.Number.ToString(CultureInfo.InvariantCulture),
             Exception ex => ex.Message,
             _ => "",
         };
@@ -160,6 +161,7 @@ internal static class GoCast
             ulong or uint or ushort or byte => Convert.ToUInt64(v, CultureInfo.InvariantCulture) != 0,
             double d => d != 0,
             float f => f != 0,
+            IGoNamedNumber n => n.Number != 0,
             string s => ParseBool(s) ?? false,
             _ => false,
         };
@@ -176,6 +178,7 @@ internal static class GoCast
             long or int or short or sbyte => Convert.ToInt64(v, CultureInfo.InvariantCulture),
             ulong or uint or ushort or byte => Convert.ToUInt64(v, CultureInfo.InvariantCulture),
             bool b => b ? 1 : 0,
+            IGoNamedNumber n => n.Number,
             null => 0,
             string s => s.Length == 0 ? 0 : ParseFloat(s) ?? 0,
             _ => 0,
@@ -194,6 +197,7 @@ internal static class GoCast
             double d => Truncate(d),
             float f => Truncate(f),
             bool b => b ? 1 : 0,
+            IGoNamedNumber n => n.Number,
             null => 0,
             string s => s.Length == 0 ? 0 : ParseInt(TrimDecimal(s)) ?? 0,
             _ => 0,
@@ -238,7 +242,7 @@ internal static class GoCast
         v = Plain(v);
         s = ToString(v);
         return v is null or string or bool or double or float or long or int or short or sbyte or ulong or uint or ushort or byte
-            or byte[] or GoInstant or GoJsonRaw or GeoPoint or DateTime or DateTimeOffset or GoTime or System.Numerics.BigInteger or Exception;
+            or byte[] or GoInstant or GoJsonRaw or GeoPoint or DateTime or DateTimeOffset or GoTime or System.Numerics.BigInteger or IGoNamedNumber or Exception;
     }
 
     /// <summary>
@@ -399,10 +403,19 @@ internal static class GoCast
     /// <summary>Go's strconv.ParseInt(s, 0, 64): an optional sign, a 0x/0o/0b or leading 0 (octal) prefix, underscores only with a prefix; null on error.</summary>
     public static long? ParseInt(string s)
     {
-        if (s.Length == 0) return null;
-        var neg = false;
-        var body = s;
-        if (body[0] is '+' or '-') { neg = body[0] == '-'; body = body[1..]; }
+        var neg = s.StartsWith('-');
+        if (Magnitude(s, neg || s.StartsWith('+') ? s[1..] : s) is not { } n) return null;
+        if (!neg && n > long.MaxValue) return null;
+        if (neg && n > 9223372036854775808UL) return null;
+        return neg ? unchecked(-(long)n) : (long)n;
+    }
+
+    /// <summary>Go's strconv.ParseUint(s, 0, 64): as <see cref="ParseInt"/> without a sign; null on error.</summary>
+    public static ulong? ParseUint(string s) => Magnitude(s, s);
+
+    // the digits of `s` after its sign
+    private static ulong? Magnitude(string s, string body)
+    {
         if (body.Length == 0) return null;
         var radix = 10;
         if (body[0] == '0' && body.Length > 1)
@@ -429,9 +442,7 @@ internal static class GoCast
             if (n > (ulong.MaxValue - (ulong)dgt) / (ulong)radix) return null;
             n = n * (ulong)radix + (ulong)dgt;
         }
-        if (!neg && n > long.MaxValue) return null;
-        if (neg && n > 9223372036854775808UL) return null;
-        return neg ? unchecked(-(long)n) : (long)n;
+        return n;
     }
 
     // strconv's underscoreOK: underscores only between digits, or between a base prefix and a digit.
@@ -490,6 +501,21 @@ internal sealed class GoNamedSlice(string goType, string elementKind) : List<obj
 {
     public string GoType { get; } = goType;
     public string ElementKind { get; } = elementKind;
+}
+
+/// <summary>
+/// A Go value of a named number type (time.Duration, time.Month, fs.FileMode): to a cast, JSON, SQL and a template it is its
+/// number, and where a text is wanted its String().
+/// </summary>
+internal interface IGoNamedNumber
+{
+    long Number { get; }
+
+    /// <summary>The value's String(), or null for a type without that method.</summary>
+    string? Text { get; }
+
+    /// <summary>The type's name in Go's error texts.</summary>
+    string GoType { get; }
 }
 
 /// <summary>A value with its own JSON form (a Go type's MarshalJSON); null when it has none.</summary>
@@ -650,6 +676,9 @@ internal static class GoJsonWriter
                     _sb.Append(Convert.ToUInt64(v, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
                     return true;
                 case System.Numerics.BigInteger big: _sb.Append(big.ToString(CultureInfo.InvariantCulture)); return true;
+                // json v2 asks for a format of a time.Duration, which nobody can give here
+                case IGoNamedNumber { GoType: "time.Duration" } d when !v1: return Fail("json: cannot marshal from Go " + d.GoType + Within() + ": no default representation");
+                case IGoNamedNumber n: _sb.Append(n.Number.ToString(CultureInfo.InvariantCulture)); return true;
                 case byte[] bytes: _sb.Append('"').Append(Convert.ToBase64String(bytes)).Append('"'); return true;
                 case GoInstant t: AppendString(GoDate.Format(t)); return true; // types.DateTime.MarshalJSON
                 case DateTime dt: AppendString(Rfc3339Nano(dt, dt.Kind == DateTimeKind.Local ? TimeZoneInfo.Local.GetUtcOffset(dt) : null)); return true;

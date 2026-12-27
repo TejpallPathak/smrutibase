@@ -15,6 +15,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { root } from '../tests/lib/servers.mjs';
+import { tokenize, unquote } from './go-literals.mjs';
 
 const MODULE = 'ganigeorgiev.com/pocketbase/pocketbase';
 const version = 'v' + readFileSync(join(root, 'tools', 'POCKETBASE_VERSION'), 'utf8').trim();
@@ -76,31 +77,6 @@ function unzip(zip) {
 }
 
 // ---------------------------------------------------------------- Go's literals
-function tokenize(text) {
-  const tokens = [];
-  const re = /\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|(`[^`]*`)|("(?:\\.|[^"\\\n])*")|('(?:\\.|[^'\\\n])+')|(0[xX][\da-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?|\.\d+)|([\p{L}_][\p{L}\p{N}_]*)|(:=|&&|\|\||[<>=!]=|<-|\.\.\.|[^\s])/uy;
-  for (let m; re.lastIndex < text.length && (m = re.exec(text));) {
-    const kind = m[1] ? 'raw' : m[2] ? 'string' : m[3] ? 'rune' : m[4] ? 'number' : m[5] ? 'name' : m[6] ? 'op' : null;
-    if (kind) tokens.push({ kind, text: m[0], at: m.index, end: re.lastIndex });
-  }
-  return tokens;
-}
-
-function unquote(text) {
-  const bytes = [];
-  const push = (cp) => bytes.push(...Buffer.from(String.fromCodePoint(cp), 'utf8'));
-  for (let i = 1; i < text.length - 1;) {
-    if (text[i] !== '\\') { const cp = text.codePointAt(i); push(cp); i += cp > 0xffff ? 2 : 1; continue; }
-    const c = text[i + 1], simple = { a: 7, b: 8, f: 12, n: 10, r: 13, t: 9, v: 11, '\\': 92, '"': 34, "'": 39 }[c];
-    if (simple !== undefined) { bytes.push(simple); i += 2; }
-    else if (c === 'x') { bytes.push(parseInt(text.slice(i + 2, i + 4), 16)); i += 4; }
-    else if (c === 'u' || c === 'U') { const n = c === 'u' ? 4 : 8; push(parseInt(text.slice(i + 2, i + 2 + n), 16)); i += 2 + n; }
-    else { bytes.push(parseInt(text.slice(i + 1, i + 4), 8)); i += 4; }
-  }
-  const b = Buffer.from(bytes), s = b.toString('utf8');
-  return Buffer.from(s, 'utf8').equals(b) ? s : { $bytes: b.toString('base64') };
-}
-
 class Num { constructor(text) { this.text = text.replace(/_/g, ''); } }
 
 class Parser {

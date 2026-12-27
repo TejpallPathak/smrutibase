@@ -77,8 +77,12 @@ internal static class FilesystemBinds
         new("header", (vm, s) => ((MultipartFileReader)s).Header is { } h ? vm.ToJs(h) : JSValue.Null, (vm, s, v) =>
         {
             if (v.IsNullish) ((MultipartFileReader)s).Header = null!;
-            else if (FileHeaderOf(vm, v) is { } h) ((MultipartFileReader)s).Header = h;
-            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to *multipart.FileHeader");
+            else
+            {
+                var error = ToFileHeader(vm, v, ((MultipartFileReader)s).Header, out var h);
+                ((MultipartFileReader)s).Header = h;
+                if (error is not null) Fail(vm, error);
+            }
         }),
     ],
     [
@@ -91,9 +95,8 @@ internal static class FilesystemBinds
         new("filename", (vm, s) => vm.NewString(((GoFileHeader)s).Filename), (vm, s, v) => ((GoFileHeader)s).Filename = Str(vm, v)),
         new("header", (vm, s) => vm.ToJs(new GoMimeHeaderView((GoFileHeader)s)), (vm, s, v) =>
         {
-            if (v.IsNullish) ((GoFileHeader)s).Header = null;
-            else if (MimeHeaderOf(vm, v) is { } map) ((GoFileHeader)s).Header = map;
-            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to textproto.MIMEHeader");
+            if (vm.GetHost(v) is GoMimeHeaderView other) ((GoFileHeader)s).Header = other.Header.Header;
+            else if (GoParts.ListMap(vm, v, "textproto.MIMEHeader", map => ((GoFileHeader)s).Header = map) is { } error) Fail(vm, error);
         }),
         new("size", (vm, s) => vm.ToJs(((GoFileHeader)s).Size), (vm, s, v) => ((GoFileHeader)s).Size = SecurityBinds.GoInt64(vm, v)),
     ],
@@ -263,9 +266,7 @@ internal static class FilesystemBinds
         new("contentType", (vm, s) => vm.NewString(((GoAttributesView)s).ContentType), (vm, s, v) => ((GoAttributesView)s).ContentType = Str(vm, v)),
         new("metadata", (vm, s) => vm.ToJs(((GoAttributesView)s).Metadata ?? new Dictionary<string, string>()), (vm, s, v) =>
         {
-            if (v.IsNullish) ((GoAttributesView)s).Metadata = null;
-            else if (StringMapOf(vm, v) is { } map) ((GoAttributesView)s).Metadata = map;
-            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]string");
+            if (GoParts.TextMap(vm, v, map => ((GoAttributesView)s).Metadata = map) is { } error) Fail(vm, error);
         }),
         new("createTime", (vm, s) => vm.ToJs(((GoAttributesView)s).CreateTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoAttributesView)s).CreateTime, t => ((GoAttributesView)s).CreateTime = t)),
         new("modTime", (vm, s) => vm.ToJs(((GoAttributesView)s).ModTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoAttributesView)s).ModTime, t => ((GoAttributesView)s).ModTime = t)),
@@ -342,7 +343,7 @@ internal static class FilesystemBinds
                 IsDir = o.IsDir,
             }));
         }),
-        new("newWriter", 2, (vm, s, a) => vm.ToJs(CoreBinds.WaitFor(Fs(s).NewWriterAsync(Arg(vm, a, 0), WriterOptions(vm, a, 1))))),
+        new("newWriter", 2, (vm, s, a) => vm.ToJs(CoreBinds.WaitFor(Fs(s).NewWriterAsync(Arg(vm, a, 0), ToWriterOptions(vm, JsVm.Arg(a, 1), null, out var o) is { } error ? throw SecurityBinds.Param(1, error) : o)))),
         new("onDelete", 0, (vm, s, _) => vm.ToJs(HookBinds.HookRef.Of("onDelete", Fs(s).OnDelete()))),
         new("onNewWriter", 0, (vm, s, _) => vm.ToJs(HookBinds.HookRef.Of("onNewWriter", Fs(s).OnNewWriter()))),
         new("serve", 4, (vm, s, a) =>
@@ -384,7 +385,7 @@ internal static class FilesystemBinds
         {
             var v = JsVm.Arg(a, 0);
             if (v.IsNullish) throw new GoPanicException(NilPanic);
-            var fh = FileHeaderOf(vm, v) ?? throw SecurityBinds.Param(0, "could not convert " + SecurityBinds.GoString(vm, v) + " to multipart.FileHeader");
+            if (ToFileHeader(vm, v, null, out var fh) is { } error) throw SecurityBinds.Param(0, error);
             CoreBinds.Wait(Fs(s).UploadMultipartAsync(fh, Arg(vm, a, 1)));
             return JSValue.Undefined;
         }),
@@ -398,14 +399,19 @@ internal static class FilesystemBinds
     static readonly JsClass<FilesystemNewWriterEvent> NewWriterEventClass = new JsClass<FilesystemNewWriterEvent>("NewWriterEvent", CoreBinds.EventClass)
         .Value("filesystem", e => e.Filesystem)
         .Text("fileKey", e => e.FileKey, (e, v) => e.FileKey = v)
-        .Property("options", (vm, e) => vm.ToJs(e.Options), (vm, e, v) => e.Options = vm.GetHost(v) as BlobWriterOptions ?? WriterOptions(vm, [v], 0))
+        .Property("options", (vm, e) => vm.ToJs(e.Options), (vm, e, v) =>
+        {
+            var error = ToWriterOptions(vm, v, e.Options, out var options);
+            e.Options = options;
+            if (error is not null) Fail(vm, error);
+        })
         .Value("writer", e => e.Writer, (e, v) => e.Writer = v as BlobWriter);
 
     // blob.WriterOptions
     static readonly GoType WriterOptionsType = new("blob.WriterOptions",
     [
-        new("bufferSize", (_, s) => JSValue.Int32(((BlobWriterOptions)s).BufferSize), (vm, s, v) => ((BlobWriterOptions)s).BufferSize = (int)SecurityBinds.GoInt64(vm, v)),
-        new("maxConcurrency", (_, s) => JSValue.Int32(((BlobWriterOptions)s).MaxConcurrency), (vm, s, v) => ((BlobWriterOptions)s).MaxConcurrency = (int)SecurityBinds.GoInt64(vm, v)),
+        new("bufferSize", (_, s) => JSValue.Number(((BlobWriterOptions)s).BufferSize), (vm, s, v) => ((BlobWriterOptions)s).BufferSize = SecurityBinds.GoInt64(vm, v)),
+        new("maxConcurrency", (_, s) => JSValue.Number(((BlobWriterOptions)s).MaxConcurrency), (vm, s, v) => ((BlobWriterOptions)s).MaxConcurrency = SecurityBinds.GoInt64(vm, v)),
         Text("cacheControl", o => o.CacheControl, (o, v) => o.CacheControl = v),
         Text("contentDisposition", o => o.ContentDisposition, (o, v) => o.ContentDisposition = v),
         Text("contentEncoding", o => o.ContentEncoding, (o, v) => o.ContentEncoding = v),
@@ -420,10 +426,7 @@ internal static class FilesystemBinds
         }),
         new("metadata", (vm, s) => MailBinds.NewMapView(JsRuntime.Of(vm), ((BlobWriterOptions)s).Metadata ??= new(StringComparer.Ordinal)), (vm, s, v) =>
         {
-            if (JsConvert.Export(vm, v) is Dictionary<string, object?> map)
-                ((BlobWriterOptions)s).Metadata = map.ToDictionary(p => p.Key, p => GoCast.ToString(p.Value), StringComparer.Ordinal);
-            else if (v.IsNullish) ((BlobWriterOptions)s).Metadata = null;
-            else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]string");
+            if (GoParts.TextMap(vm, v, map => ((BlobWriterOptions)s).Metadata = map) is { } error) Fail(vm, error);
         }),
     ], []);
 
@@ -500,7 +503,7 @@ internal static class FilesystemBinds
             {
                 var arg = JsVm.Arg(a, 0);
                 if (arg.IsNullish) throw new GoPanicException(NilPanic);
-                var fh = FileHeaderOf(v, arg) ?? throw SecurityBinds.Param(0, "could not convert " + SecurityBinds.GoString(v, arg) + " to multipart.FileHeader");
+                if (ToFileHeader(v, arg, null, out var fh) is { } error) throw SecurityBinds.Param(0, error);
                 return v.ToJs(FileUpload.FromMultipart(fh));
             }));
             vm.Define(fs, "fileFromURL", vm.NewFunction("ganigeorgiev.com/pocketbase/pocketbase/plugins/jsvm.BindFilesystem.func1", 2, (v, _, a) =>
@@ -654,7 +657,7 @@ internal static class FilesystemBinds
         }
         s = s.TrimStart('+');
         if (s.StartsWith('-')) return null;
-        return GoCast.ParseInt(s) is { } n and >= 0 ? (ulong)n : null;
+        return GoCast.ParseUint(s);
     }
 
     // ---- conversions -----------------------------------------------------------------------------------------------
@@ -712,66 +715,19 @@ internal static class FilesystemBinds
         else Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to filesystem.FileReader");
     }
 
-    // A *multipart.FileHeader argument: the object one stands for, or one made from a plain object's fields (goja
-    // matches the JavaScript names filename, header and size); null for anything else.
-    static GoFileHeader? FileHeaderOf(JsVm vm, JSValue v)
-    {
-        if (!v.IsObject) return null;
-        var host = vm.GetHost(v);
-        if (host is GoFileHeader h) return h;
-        if (host is not null || vm.IsFunction(v)) return null;
-        var fh = new GoFileHeader(null, "", 0);
-        foreach (var key in vm.Keys(v))
-        {
-            var item = vm.Get(v, key);
-            try
-            {
-                switch (key)
-                {
-                    case "filename":
-                        fh.Filename = Str(vm, item);
-                        break;
-                    case "size":
-                        fh.Size = SecurityBinds.GoInt64(vm, item);
-                        break;
-                    case "header":
-                        fh.Header = item.IsNullish ? null : MimeHeaderOf(vm, item);
-                        break;
-                }
-            }
-            finally
-            {
-                vm.Free(item);
-            }
-        }
-        return fh;
-    }
+    static readonly (string Js, string Go, string Type)[] FileHeaderFields = [("filename", "Filename", "string"), ("header", "Header", "textproto.MIMEHeader"), ("size", "Size", "int64")];
 
-    // a textproto.MIMEHeader from an object of string arrays (keys as given, not made canonical, as goja copies a map)
-    static Dictionary<string, List<string>>? MimeHeaderOf(JsVm vm, JSValue v)
+    // A *multipart.FileHeader: the one an object stands for, or the object's fields put into the current one (or a new one).
+    static string? ToFileHeader(JsVm vm, JSValue v, GoFileHeader? current, out GoFileHeader header)
     {
-        if (vm.GetHost(v) is GoMimeHeaderView view) return view.Header.Header;
-        if (JsConvert.Export(vm, v) is not Dictionary<string, object?> map) return null;
-        var r = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var (k, item) in map)
+        if (vm.GetHost(v) is GoFileHeader h)
         {
-            switch (item)
-            {
-                case null: r[k] = []; break;
-                case List<object?> list: r[k] = list.ConvertAll(GoCast.ToString); break;
-                default: return null;
-            }
+            header = h;
+            return null;
         }
-        return r;
-    }
-
-    // a map[string]string from an object
-    static Dictionary<string, string>? StringMapOf(JsVm vm, JSValue v)
-    {
-        if (!v.IsObject) return null;
-        var r = new Dictionary<string, string>(StringComparer.Ordinal);
-        vm.ForEachEntry(v, (key, value) => r[SecurityBinds.GoString(vm, key)] = value.IsNullish ? "" : SecurityBinds.GoString(vm, value));
-        return r;
+        var made = header = current ?? new GoFileHeader(null, "", 0);
+        return v.IsObject ? GoParts.Into(vm, v, FileHeaderFields, (name, given) => FileHeaderType.Put(vm, made, name, given))
+            : "could not convert " + SecurityBinds.GoString(vm, v) + " to multipart.FileHeader";
     }
 
     // FileHeader.Open: an upload's content as a sectionReadCloser, or os.Open of the (empty) temporary file name
@@ -830,46 +786,24 @@ internal static class FilesystemBinds
         }
     }
 
-    // a *blob.WriterOptions argument: nil, or a plain object's fields
-    static BlobWriterOptions? WriterOptions(JsVm vm, ReadOnlySpan<JSValue> a, int index)
+    static readonly (string Js, string Go, string Type)[] WriterOptionFields =
+    [
+        ("bufferSize", "BufferSize", "int"), ("maxConcurrency", "MaxConcurrency", "int"), ("cacheControl", "CacheControl", "string"),
+        ("contentDisposition", "ContentDisposition", "string"), ("contentEncoding", "ContentEncoding", "string"), ("contentLanguage", "ContentLanguage", "string"),
+        ("contentType", "ContentType", "string"), ("disableContentTypeDetection", "DisableContentTypeDetection", "bool"),
+        ("contentMD5", "ContentMD5", "[]uint8"), ("metadata", "Metadata", "map[string]string"),
+    ];
+
+    // a *blob.WriterOptions: nil, or an object's fields put into the options that are there (or into new ones)
+    static string? ToWriterOptions(JsVm vm, JSValue v, BlobWriterOptions? current, out BlobWriterOptions? options)
     {
-        var v = JsVm.Arg(a, index);
+        options = null;
         if (v.IsNullish) return null;
-        if (!v.IsObject || vm.GetHost(v) is not null || vm.IsFunction(v))
-            throw SecurityBinds.Param(index, "could not convert " + SecurityBinds.GoString(vm, v) + " to blob.WriterOptions");
-        var opts = new BlobWriterOptions();
-        if (JsConvert.Export(vm, v) is not Dictionary<string, object?> map) return opts;
-        foreach (var (k, item) in map)
-        {
-            switch (k)
-            {
-                case "bufferSize": opts.BufferSize = (int)GoCast.ToInt64(item); break;
-                case "maxConcurrency": opts.MaxConcurrency = (int)GoCast.ToInt64(item); break;
-                case "cacheControl": opts.CacheControl = GoCast.ToString(item); break;
-                case "contentDisposition": opts.ContentDisposition = GoCast.ToString(item); break;
-                case "contentEncoding": opts.ContentEncoding = GoCast.ToString(item); break;
-                case "contentLanguage": opts.ContentLanguage = GoCast.ToString(item); break;
-                case "contentType": opts.ContentType = GoCast.ToString(item); break;
-                case "disableContentTypeDetection": opts.DisableContentTypeDetection = GoCast.ToBool(item); break;
-                case "contentMD5":
-                    opts.ContentMD5 = item switch
-                    {
-                        byte[] b => b,
-                        List<object?> list => [.. list.Select(x => unchecked((byte)GoCast.ToInt64(x)))],
-                        string s => Encoding.UTF8.GetBytes(s),
-                        _ => null,
-                    };
-                    break;
-                case "metadata":
-                    if (item is Dictionary<string, object?> md)
-                    {
-                        opts.Metadata = new Dictionary<string, string>(StringComparer.Ordinal);
-                        foreach (var (mk, mv) in md) opts.Metadata[mk] = GoCast.ToString(mv);
-                    }
-                    break;
-            }
-        }
-        return opts;
+        options = vm.GetHost(v) as BlobWriterOptions;
+        if (options is not null) return null;
+        var opts = options = current ?? new BlobWriterOptions();
+        return v.IsObject ? GoParts.Into(vm, v, WriterOptionFields, (name, given) => WriterOptionsType.Put(vm, opts, name, given))
+            : "could not convert " + SecurityBinds.GoString(vm, v) + " to blob.WriterOptions";
     }
 
     // blob.Attributes as a script's copy, with the local driver's times in the local zone (os.Stat's)
