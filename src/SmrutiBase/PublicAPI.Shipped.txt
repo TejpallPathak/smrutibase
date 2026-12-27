@@ -1103,3 +1103,5 @@ SmrutiBase.Rec.NewStaticAuthToken(System.TimeSpan duration) -> string!
 SmrutiBase.SmrutiApp.TruncateCollectionAsync(SmrutiBase.Collection! collection) -> System.Threading.Tasks.Task!
 const SmrutiBase.Apis.DefaultGzipMiddlewareId = "pbGzip" -> string!
 static SmrutiBase.Apis.Gzip() -> SmrutiBase.HookHandler<SmrutiBase.RequestEvent!>!
+const SmrutiBase.Apis.DefaultWWWRedirectMiddlewareId = "pbWWWRedirect" -> string!
+const SmrutiBase.Apis.DefaultWWWRedirectMiddlewarePriority = -99999 -> int
