@@ -139,6 +139,8 @@ Passwords and keys (SMTP, S3, OAuth2) never go into a migration: type them into 
 2. Make a backup, and try the new version on a copy of the data.
 3. Stop the service, replace the program, start it, and look at the log and `GET /api/health`.
 
+**From 0.1.0 or 0.1.1:** a migration that assigned a whole object to `mfa`, `otp`, `passwordAuth`, `authAlert`, `rateLimits`, `trustedProxy`, `batch`, `logs` or `smtp` changed nothing there, without an error, and the update doesn't run it again. After the update, look in the admin UI whether these settings are as the migrations say, and set what is missing in a new migration. All known problems of older versions: https://github.com/TejpallPathak/smrutibase/security/advisories
+
 ## A PocketBase app
 
 - Its frontend works as it is: change the address given to `new PocketBase(...)`.
