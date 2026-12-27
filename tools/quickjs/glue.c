@@ -10,7 +10,7 @@
  * sb_js_zone_offset: the time zone of a date on Windows (engine.c asks it), by the rule Go takes there.
  *
  * sb_js_throw: QuickJS-ng's JS_Throw*Error functions take printf-style arguments, which .NET can't call portably;
- * this passes the message through "%s".
+ * this passes the message through "%s". They also cut a message at 255 bytes, so a longer one is set afterwards.
  *
  * MIT license, Copyright (c) 2026 Tejpal Pathak (LICENSE).
  */
@@ -19,6 +19,8 @@
 #endif
 
 #include "quickjs.h"
+
+#include <string.h>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -81,13 +83,20 @@ SB_EXPORT size_t sb_js_stack_low(void)
 SB_EXPORT JSValue sb_js_throw(JSContext *ctx, int kind, const char *message)
 {
     switch (kind) {
-    case 1: return JS_ThrowTypeError(ctx, "%s", message);
-    case 2: return JS_ThrowRangeError(ctx, "%s", message);
-    case 3: return JS_ThrowSyntaxError(ctx, "%s", message);
-    case 4: return JS_ThrowReferenceError(ctx, "%s", message);
-    case 5: return JS_ThrowInternalError(ctx, "%s", message);
-    default: return JS_ThrowPlainError(ctx, "%s", message);
+    case 1: JS_ThrowTypeError(ctx, "%s", message); break;
+    case 2: JS_ThrowRangeError(ctx, "%s", message); break;
+    case 3: JS_ThrowSyntaxError(ctx, "%s", message); break;
+    case 4: JS_ThrowReferenceError(ctx, "%s", message); break;
+    case 5: JS_ThrowInternalError(ctx, "%s", message); break;
+    default: JS_ThrowPlainError(ctx, "%s", message); break;
     }
+    if (strlen(message) > 254) {
+        JSValue error = JS_GetException(ctx);
+        if (JS_IsObject(error))
+            JS_DefinePropertyValueStr(ctx, error, "message", JS_NewString(ctx, message), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        JS_Throw(ctx, error);
+    }
+    return JS_EXCEPTION;
 }
 
 /* The days from 1970-01-01 to a date. */

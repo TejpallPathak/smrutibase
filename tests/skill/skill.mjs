@@ -128,8 +128,8 @@ const place = ['--dir=sb_data', '--publicDir=sb_public'];
 let server, output = '';
 async function serve(args) {
   server = spawn(exe, [...args, ...place], { cwd: project, stdio: ['ignore', 'pipe', 'pipe'] });
-  server.stdout.on('data', (d) => (output += d));
-  server.stderr.on('data', (d) => (output += d));
+  server.stdout.setEncoding('utf8').on('data', (d) => (output += d));
+  server.stderr.setEncoding('utf8').on('data', (d) => (output += d));
   for (const started = performance.now(); ;) {
     if (server.exitCode !== null) throw new Error(`the program ended (${server.exitCode}):\n${output}`);
     if (await fetch(url + '/api/health').then((r) => r.ok, () => false)) return;

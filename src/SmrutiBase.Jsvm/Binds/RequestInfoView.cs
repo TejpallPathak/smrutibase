@@ -104,9 +104,9 @@ internal sealed class RequestInfoView : IGoJsonMarshaler
     // ---- the binding -------------------------------------------------------------------------------------------------
 
     internal static readonly JsClass<RequestInfoView> Class = new JsClass<RequestInfoView>("RequestInfo")
-        .Property("query", (vm, i) => View(vm, i.Query), (vm, i, v) => i.Query = TextMap(JsConvert.Export(vm, v)))
-        .Property("headers", (vm, i) => View(vm, i.Headers), (vm, i, v) => i.Headers = TextMap(JsConvert.Export(vm, v)))
-        .Property("body", (vm, i) => View(vm, i.Body), (vm, i, v) => i.Body = AnyMap(JsConvert.Export(vm, v)))
+        .Property("query", (vm, i) => View(vm, i.Query), (vm, i, v) => Check(vm, GoParts.TextMap(vm, v, map => i.Query = map ?? new(StringComparer.Ordinal))))
+        .Property("headers", (vm, i) => View(vm, i.Headers), (vm, i, v) => Check(vm, GoParts.TextMap(vm, v, map => i.Headers = map ?? new(StringComparer.Ordinal))))
+        .Property("body", (vm, i) => View(vm, i.Body), (vm, i, v) => Check(vm, AnyMap(vm, v, map => i.Body = map)))
         .Property("auth", (vm, i) => vm.ToJs(i.Auth), (vm, i, v) => i.Auth = RecordOf(JsConvert.Export(vm, v)))
         .Text("method", i => i.Method, (i, v) => i.Method = v)
         .Text("context", i => i.Context, (i, v) => i.Context = v)
@@ -137,33 +137,25 @@ internal sealed class RequestInfoView : IGoJsonMarshaler
     static JSValue View(JsVm vm, System.Collections.IDictionary? map) => map is null ? JSValue.Null : MailBinds.NewMapView(JsRuntime.Of(vm), map);
 
     /// <summary><c>new RequestInfo(data)</c>: the context "default", then goja's struct constructor (each field by its name).</summary>
-    public static void Bind(JsRuntime rt) => CoreBinds.Constructor(rt, "RequestInfo", 1, Class, (vm, args) => From(JsConvert.Export(vm, JsVm.Arg(args, 0))));
+    public static void Bind(JsRuntime rt) => CoreBinds.Constructor(rt, "RequestInfo", 1, Class,
+        (vm, args) => GoParts.Fill(vm, new RequestInfoView(), JsVm.Arg(args, 0), "auth"));
 
-    static RequestInfoView From(object? data)
-    {
-        var info = new RequestInfoView();
-        if (data is not Dictionary<string, object?> map) return info;
-        foreach (var (key, value) in map)
-            switch (key)
-            {
-                case "query": info.Query = TextMap(value); break;
-                case "headers": info.Headers = TextMap(value); break;
-                case "body": info.Body = AnyMap(value); break;
-                case "auth": info.Auth = RecordOf(value); break;
-                case "method": info.Method = GoCast.ToString(value); break;
-                case "context": info.Context = GoCast.ToString(value); break;
-            }
-        return info;
-    }
+    static readonly (string Js, string Go, string Type)[] Fields =
+    [
+        ("query", "Query", "map[string]string"), ("headers", "Headers", "map[string]string"), ("body", "Body", "map[string]interface {}"),
+        ("auth", "Auth", "*core.Record"), ("method", "Method", "string"), ("context", "Context", "string"),
+    ];
 
     /// <summary>A *core.RequestInfo argument: one of these, or an object with its fields; null is Go's nil (a panic once it is read).</summary>
-    internal static RequestInfo Argument(object? value) => value switch
+    internal static RequestInfo Argument(JsCall c, int index)
     {
-        RequestInfoView v => v.ToInfo(),
-        Dictionary<string, object?> map => From(map).ToInfo(),
-        null => throw new GoPanicException(GoStructs.NilPanic),
-        _ => throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + GoTypes.NameOf(value, deref: false) + " to *core.RequestInfo"),
-    };
+        var (vm, v) = (c.Vm, c[index]);
+        if (v.IsNullish) throw new GoPanicException(GoStructs.NilPanic);
+        if (vm.GetHost(v) is RequestInfoView view) return view.ToInfo();
+        if (!v.IsObject) throw SecurityBinds.Param(index, "could not convert " + SecurityBinds.GoString(vm, v) + " to core.RequestInfo");
+        var made = new RequestInfoView { Context = "" };
+        return GoParts.Into(vm, v, Fields, made) is { } error ? throw SecurityBinds.Param(index, error) : made.ToInfo();
+    }
 
     /// <summary>The request's view, one per request, with the auth and context the request has now (as PocketBase refreshes its cached info).</summary>
     public static RequestInfoView Of(RequestEvent e)
@@ -189,22 +181,23 @@ internal sealed class RequestInfoView : IGoJsonMarshaler
         var other => throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + GoTypes.NameOf(other, deref: false) + " to *core.Record"),
     };
 
-    static Dictionary<string, string> TextMap(object? v)
+    static void Check(JsVm vm, string? error)
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (v is System.Collections.IDictionary items)
-            foreach (System.Collections.DictionaryEntry entry in items) map[(string)entry.Key] = Text(entry.Value);
-        return map;
+        if (error is not null) FilesystemBinds.Fail(vm, error);
     }
 
-    // a map[string]string value: String(value), a whole number without decimals
-    static string Text(object? v) => v is null ? "" : v is double d ? CoreBinds.Format(d) : GoCast.ToString(v);
-
-    static Dictionary<string, object?>? AnyMap(object? v) => v switch
+    // a map[string]any: such a map itself, or a new one with the object's entries
+    static string? AnyMap(JsVm vm, JSValue v, Action<Dictionary<string, object?>?> set)
     {
-        null => null,
-        Dictionary<string, object?> map => new(map, StringComparer.Ordinal),
-        System.Collections.IDictionary items => items.Cast<System.Collections.DictionaryEntry>().ToDictionary(x => (string)x.Key, x => x.Value, StringComparer.Ordinal),
-        _ => new(StringComparer.Ordinal),
-    };
+        if (v.IsNullish) set(null);
+        else if (!v.IsObject) return "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]interface {}";
+        else if (vm.ProxyGoValue(v) is Dictionary<string, object?> same) set(same);
+        else
+        {
+            var map = new Dictionary<string, object?>(StringComparer.Ordinal);
+            set(map);
+            vm.ForEachEntry(v, (key, item) => map[SecurityBinds.GoString(vm, key)] = JsConvert.Export(vm, item));
+        }
+        return null;
+    }
 }

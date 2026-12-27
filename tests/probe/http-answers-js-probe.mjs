@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer as createTlsServer } from 'node:tls';
 import zlib from 'node:zlib';
+import { anyDnsServer } from '../lib/dns.mjs';
 import { startServer } from '../lib/servers.mjs';
 import { makeCertificate } from '../lib/x509.mjs';
 
@@ -215,7 +216,7 @@ const environments = {
 const dir = mkdtempSync(join(tmpdir(), `http-answers-${kind}-`));
 writeFileSync(join(dir, 'main.pb.js'), hooks);
 const none = { HTTP_PROXY: '', HTTPS_PROXY: '', NO_PROXY: '', http_proxy: '', https_proxy: '', no_proxy: '', REQUEST_METHOD: '' };
-const show = (s) => s.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+const show = (s) => anyDnsServer(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, (c) => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
 
 async function run([title, [env, list]]) {
   const lines = [];

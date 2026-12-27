@@ -33,8 +33,8 @@ const email = 'admin@example.test';
 /** Runs a program to its end: { status, out, err }. Never with spawnSync, which would stop the authorities' proxies too. */
 const run = (exe, args, env = process.env) => new Promise((done, fail) => {
   const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env, timeout: 60_000 }), r = { out: '', err: '' };
-  proc.stdout.on('data', (d) => { r.out += d; });
-  proc.stderr.on('data', (d) => { r.err += d; });
+  proc.stdout.setEncoding('utf8').on('data', (d) => { r.out += d; });
+  proc.stderr.setEncoding('utf8').on('data', (d) => { r.err += d; });
   proc.once('error', fail).once('close', (status) => done({ status, ...r }));
 });
 async function dataFolder(kind = 'sb') {
@@ -53,8 +53,8 @@ async function serve(dir, args, ca, kind = 'sb') {
   Object.assign(env, kind === 'sb' ? ca.env : ca.goEnv);
   const proc = spawn(exePath(kind), ['serve', ...args, `--dir=${dir}`, ...folders(dir), '--dev=false', '--automigrate=false'], { stdio: ['ignore', 'pipe', 'pipe'], env });
   const server = { out: '', err: '', proc, started: performance.now() };
-  proc.stdout.on('data', (d) => { server.out += d; });
-  proc.stderr.on('data', (d) => { server.err += d; });
+  proc.stdout.setEncoding('utf8').on('data', (d) => { server.out += d; });
+  proc.stderr.setEncoding('utf8').on('data', (d) => { server.err += d; });
   server.stop = async () => {
     if (proc.exitCode !== null || proc.signalCode) return;
     const exited = new Promise((r) => proc.once('exit', r));

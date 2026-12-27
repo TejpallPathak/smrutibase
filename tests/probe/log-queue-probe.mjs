@@ -27,7 +27,7 @@ try {
   const send = (method, path, token) => new Promise((done, fail) => {
     const req = request({ host: url.hostname, port: url.port, method, path, agent, headers: token ? { authorization: token } : {} }, (res) => {
       let text = '';
-      res.on('data', (d) => (text += d)).on('end', () => done({ status: res.statusCode, text }));
+      res.setEncoding('utf8').on('data', (d) => (text += d)).on('end', () => done({ status: res.statusCode, text }));
     });
     req.on('error', fail).end();
   });

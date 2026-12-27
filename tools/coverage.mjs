@@ -165,7 +165,7 @@ async function measure(only) {
       const start = performance.now();
       let text = '';
       const p = spawn(cmd, args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
-      for (const s of [p.stdout, p.stderr]) s.on('data', (d) => (text += d));
+      for (const s of [p.stdout, p.stderr]) s.setEncoding('utf8').on('data', (d) => (text += d));
       p.once('close', (code) => {
         writeFileSync(join(out, `${name}.log`), text);
         console.log(`${code === 0 ? 'ran   ' : 'failed'}  ${name} (${((performance.now() - start) / 1000).toFixed(0)} s)${code === 0 ? '' : `: artifacts/coverage/${name}.log`}`);

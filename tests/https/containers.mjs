@@ -18,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const get = (port, ca) => new Promise((done) => {
   const socket = connect({ host: '127.0.0.1', port, servername: 'example.test', ca }, () => socket.write('GET /api/health HTTP/1.1\r\nHost: example.test\r\nConnection: close\r\n\r\n'));
   let text = '';
-  socket.on('data', (d) => { text += d; }).on('error', (e) => done(e.message)).on('end', () => done(`${socket.getProtocol()} ${text.split('\r\n')[0]}`));
+  socket.setEncoding('utf8').on('data', (d) => { text += d; }).on('error', (e) => done(e.message)).on('end', () => done(`${socket.getProtocol()} ${text.split('\r\n')[0]}`));
 });
 
 let failed = 0;

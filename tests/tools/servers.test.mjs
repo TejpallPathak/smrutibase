@@ -25,7 +25,7 @@ test('test programs that run at the same time never get the same port', async ()
   const programs = Array.from({ length: 8 }, () => spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'inherit'] }));
   const lists = await Promise.all(programs.map((p) => new Promise((done, fail) => {
     let out = '';
-    p.stdout.on('data', (d) => { out += d; if (out.includes('\n')) done(out.trim().split(',')); });
+    p.stdout.setEncoding('utf8').on('data', (d) => { out += d; if (out.includes('\n')) done(out.trim().split(',')); });
     p.once('error', fail).once('exit', (c) => fail(new Error(`ended with ${c}`)));
   })));
   await Promise.all(programs.map((p) => new Promise((r) => { p.once('exit', r); p.stdin.end(); })));

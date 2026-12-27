@@ -91,6 +91,8 @@ export const expected = {
   'mails-js': { seconds: 24, lines: 2766, why: [strictDelete] },
   'flags-js': { seconds: 5, lines: 7000 },
   'models-js': { seconds: 10, lines: 8000 },
+  'go-templates-js': { seconds: 10, lines: 8000 },
+  'structs-js': { seconds: 10, lines: 1200 },
   'http-answers-js': { seconds: 10, lines: 2200 },
   'smtp-answers': { seconds: 20, lines: 1400, why: ["a mail server's extensions count in any letter case, as RFC 5321 wants; Go knows only capitals and then sends without STARTTLS"] },
   oauth2: { seconds: 31, lines: 897 },
@@ -99,8 +101,7 @@ export const expected = {
     seconds: 8, lines: 1400,
     why: [
       'the engines word their own errors differently',
-      "%T in a template names a .NET type for two of PocketBase's types",
-      "toString of a value that Go can't write as JSON (NaN) gives nothing; PocketBase gives the part before it",
+      "toString of a value that Go can't write as JSON (NaN, an object with a span of time) gives nothing; PocketBase gives the part before it",
       "text with a control character is stored in a JSON field; PocketBase quotes it as Go source (\\x00) and then refuses its own text",
       'an empty typed array comes back from the store as an empty list, not as null',
       'a time past the year 9999 in a date field shows as no date at once (RESULTS §8)',

@@ -96,6 +96,7 @@ internal static class DbxDriver
         null or long or double or string or bool or byte[] or GoTime => v,
         int i => (long)i,
         float f => (double)f,
+        IGoNamedNumber n => n.Number,
         DateTime dt => GoTime.From(dt),
         GoInstant t => GoDate.Format(t),
         GoJsonRaw j => string.IsNullOrEmpty(j.Raw) ? null : j.Raw,

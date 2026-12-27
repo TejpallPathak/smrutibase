@@ -100,8 +100,8 @@ export async function startAuthority({ tlsPort, httpPort, validity = 90 * 86_400
     env: { ...process.env, PEBBLE_VA_NOSLEEP: '1', PEBBLE_WFE_NONCEREJECT: '0', PEBBLE_AUTHZREUSE: '0' },
   });
   proc.on('error', (e) => { output += e.message; });
-  proc.stdout.on('data', (d) => { output += d; });
-  proc.stderr.on('data', (d) => { output += d; });
+  proc.stdout.setEncoding('utf8').on('data', (d) => { output += d; });
+  proc.stderr.setEncoding('utf8').on('data', (d) => { output += d; });
 
   const requests = [], client = { keyFile: '' };
   let override = null;

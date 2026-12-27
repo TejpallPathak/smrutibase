@@ -329,33 +329,16 @@ internal static class AppBinds
     static Dictionary<string, object?> TextMap(IReadOnlyDictionary<string, string> map) =>
         map.ToDictionary(p => p.Key, p => (object?)p.Value, StringComparer.Ordinal);
 
+    static readonly (string Js, string Go, string Type)[] MessageFields = [("name", "Name", "string"), ("data", "Data", "[]uint8")];
+
     // a subscriptions.Message argument: one, or an object with its fields
     static RealtimeMessage MessageArg(JsCall c, int index)
     {
         if (c.Host<RealtimeMessage>(index) is { } m) return m;
-        if (c[index].IsNullish) return new("", []);
+        var made = new RealtimeMessage("", []);
+        if (c[index].IsNullish) return made;
         if (!c[index].IsObject) throw SecurityBinds.Param(index, "could not convert " + SecurityBinds.GoString(c.Vm, c[index]) + " to subscriptions.Message");
-        return NewMessage(c.Vm, c[index]);
-    }
-
-    // new SubscriptionMessage(data): goja's struct constructor (name as a string, data as Go's []byte)
-    static RealtimeMessage NewMessage(JsVm vm, JSValue data)
-    {
-        var message = new RealtimeMessage("", []);
-        if (!data.IsObject) return message;
-        var name = vm.Get(data, "name");
-        var bytes = vm.Get(data, "data");
-        try
-        {
-            message.Name = JsConvert.String(vm, name);
-            message.Data = SecurityBinds.Bytes(vm, [bytes], 0);
-        }
-        finally
-        {
-            vm.Free(name);
-            vm.Free(bytes);
-        }
-        return message;
+        return GoParts.Into(c.Vm, c[index], MessageFields, made) is { } error ? throw SecurityBinds.Param(index, error) : made;
     }
 
     // ---- the app's functions ------------------------------------------------------------------------------------------
@@ -395,7 +378,7 @@ internal static class AppBinds
         .Method("canAccessRecord", 3, (c, app) =>
         {
             var record = RecordArg(c, 0);
-            var info = RequestInfoView.Argument(c.Any(1));
+            var info = RequestInfoView.Argument(c, 1);
             if (info.Superuser) return JSValue.Bool(true);
             if (c[2].IsNullish) return JSValue.Bool(false);
             var rule = c.String(2);
@@ -449,7 +432,7 @@ internal static class AppBinds
     static JSValue FindRecordsByIds(JsCall c, SmrutiApp app)
     {
         var collection = ModelBinds.CollectionArg(app, c.Any(0));
-        var ids = c.Any(1) is List<object?> list ? list.ConvertAll(GoCast.ToString) : [];
+        var ids = CommandBinds.StringsArg(c, 1) ?? [];
         if (c.Count <= 2 && app.CustomContext is null) return c.Return(app.FindRecordsByIds(collection.Id, ids));
         var q = DbxBinds.RecordQuery(app, collection).AndWhere(new DbxInExp(collection.Name + ".id", [.. ids], not: false));
         RunFilters(c, 2, q);
@@ -916,7 +899,7 @@ internal static class AppBinds
         CoreBinds.Constructor(rt, "Timezone", 1, TimeBinds.LocationClass, (vm, args) =>
             GoLocation.Load(JsConvert.Export(vm, JsVm.Arg(args, 0)) as string ?? "") ?? GoLocation.Utc);
 
-        CoreBinds.Constructor(rt, "SubscriptionMessage", 1, EventBinds.MessageClass, (vm, args) => NewMessage(vm, JsVm.Arg(args, 0)));
+        CoreBinds.Constructor(rt, "SubscriptionMessage", 1, EventBinds.MessageClass, (vm, args) => GoParts.Fill(vm, new RealtimeMessage("", []), JsVm.Arg(args, 0)));
     }
 }
 

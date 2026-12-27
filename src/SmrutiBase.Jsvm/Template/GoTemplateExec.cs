@@ -926,7 +926,7 @@ internal static class TemplateBuiltins
         if (item.Kind == GoKind.String)
         {
             var bytes = Encoding.UTF8.GetBytes(item.Str);
-            return GoValue.Of(item.Type!, Encoding.UTF8.GetString(bytes, idx[0], idx[1] - idx[0]));
+            return GoValue.Of(item.Type!, GoUtf8.Decode(bytes.AsSpan(idx[0], idx[1] - idx[0])));
         }
         var elems = new List<object?>();
         if (item.Data is ExportedSlice es)
@@ -945,7 +945,7 @@ internal static class TemplateBuiltins
             if (item.IsNil) throw new GoCallError("len of nil pointer");
             item = item.Elem();
         }
-        if (!item.IsValid) throw new GoCallError("len of nil pointer");
+        if (!item.IsValid) throw new GoCallError("reflect: call of reflect.Value.Type on zero Value");
         if (item.Kind is GoKind.Array or GoKind.Chan or GoKind.Map or GoKind.Slice or GoKind.String) return GoValue.FromInt(item.Len);
         throw new GoCallError("len of type " + item.Type!.Name);
     }

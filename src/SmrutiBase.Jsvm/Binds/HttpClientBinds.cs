@@ -44,7 +44,12 @@ internal static class HttpClientBinds
     internal static readonly JsClass<GoCookie> CookieClass = GoStruct(new JsClass<GoCookie>("Cookie"), DecorateCookie).Stringer(c => GoStr.ToText(c.ToString()));
 
     /// <summary>An http.SameSite, a Go int with a name of its own.</summary>
-    sealed record SameSiteValue(long Value);
+    sealed record SameSiteValue(long Value) : IGoNamedNumber
+    {
+        long IGoNamedNumber.Number => Value;
+        string? IGoNamedNumber.Text => null;
+        string IGoNamedNumber.GoType => "http.SameSite";
+    }
 
     static readonly JsClass<SameSiteValue> SameSiteClass = GoStructs.Number<SameSiteValue>(new("http.SameSite", [], []), s => s.Value, null);
 
@@ -357,8 +362,8 @@ internal static class HttpClientBinds
             vm.DefineAccessor(obj, name, get, set, enumerable: true, configurable: false);
         }
         var c = (GoCookie)value;
-        vm.Define(obj, "string", vm.NewFunction("string", 0, (v, _, _) => v.NewString(GoStr.ToText(c.ToString()))));
-        vm.Define(obj, "valid", vm.NewFunction("valid", 0, (_, _, _) => c.Valid() is { } error ? throw error : JSValue.Undefined));
+        vm.Define(obj, "string", vm.NewFunction("string", 0, (v, _, _) => v.NewString(GoStr.ToText(c.ToString()))), writable: false, configurable: false);
+        vm.Define(obj, "valid", vm.NewFunction("valid", 0, (_, _, _) => c.Valid() is { } error ? throw error : JSValue.Undefined), writable: false, configurable: false);
     }
 
     static JSValue GetResultField(JsVm vm, JSValue self, string name)

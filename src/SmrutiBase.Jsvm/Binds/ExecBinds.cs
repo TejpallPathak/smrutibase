@@ -35,15 +35,21 @@ internal sealed class GoWaitStatusWindows(uint exitCode)
 }
 
 /// <summary>syscall.WaitStatus elsewhere: wait(2)'s status (the exit code in the second byte, a signal in the low 7 bits).</summary>
-internal sealed class GoWaitStatusUnix(uint raw)
+internal sealed class GoWaitStatusUnix(uint raw) : IGoNamedNumber
 {
     public uint Raw { get; } = raw;
+    long IGoNamedNumber.Number => Raw;
+    string? IGoNamedNumber.Text => null;
+    string IGoNamedNumber.GoType => "syscall.WaitStatus";
 }
 
 /// <summary>syscall.Signal.</summary>
-internal sealed class GoSignalValue(int number)
+internal sealed class GoSignalValue(int number) : IGoNamedNumber
 {
     public int Number { get; } = number;
+    long IGoNamedNumber.Number => Number;
+    string IGoNamedNumber.Text => ExecBinds.SignalText(Number);
+    string IGoNamedNumber.GoType => "syscall.Signal";
 }
 
 /// <summary>*syscall.Rusage on Windows: the process's times.</summary>
@@ -317,7 +323,7 @@ internal static class ExecBinds
          "floating point exception", "killed", "user defined signal 1", "segmentation fault", "user defined signal 2",
          "broken pipe", "alarm clock", "terminated"];
 
-    static string SignalText(int sig)
+    internal static string SignalText(int sig)
     {
         if (!s_windows) return Posix.SignalName(sig);
         return sig > 0 && sig < WindowsSignalNames.Length ? WindowsSignalNames[sig] : "signal " + sig.ToString(System.Globalization.CultureInfo.InvariantCulture);

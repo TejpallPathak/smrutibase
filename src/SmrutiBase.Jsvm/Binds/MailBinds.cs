@@ -60,30 +60,7 @@ internal static class MailBinds
     public static void Bind(JsRuntime rt)
     {
         var vm = rt.Vm;
-        // structConstructor: a message whose fields are set from the argument's keys when goja exports it as a
-        // map[string]any (a plain object), each from its exported value; a key that isn't a field, or a value that
-        // can't be converted, is skipped without an error.
-        CoreBinds.Constructor(rt, "MailerMessage", 0, MessageClass, (v, args) =>
-        {
-            var m = NewMessage();
-            var data = JsVm.Arg(args, 0);
-            if (!ExportsAsMap(v, data)) return m;
-            foreach (var key in v.Keys(data))
-            {
-                var f = Array.FindIndex(Fields, x => x.Js == key);
-                if (f < 0) continue;
-                var value = v.Get(data, key);
-                try
-                {
-                    SetField(v, m, (MailField)f, value, exported: true);
-                }
-                finally
-                {
-                    v.Free(value);
-                }
-            }
-            return m;
-        });
+        CoreBinds.Constructor(rt, "MailerMessage", 0, MessageClass, (v, args) => GoParts.Fill(v, NewMessage(), JsVm.Arg(args, 0)));
 
         var mails = vm.NewObject();
         try
@@ -101,17 +78,17 @@ internal static class MailBinds
             Function(vm, mails, "sendRecordChangeEmail", 3, c =>
             {
                 var (app, record) = AuthArgs(c);
-                CoreBinds.Wait(Mailer.SendRecordChangeEmailAsync(app.State, record, Str(c.Vm, c[2], exported: false)));
+                CoreBinds.Wait(Mailer.SendRecordChangeEmailAsync(app.State, record, Str(c.Vm, c[2])));
             });
             Function(vm, mails, "sendRecordOTP", 4, c =>
             {
                 var (app, record) = MailArgs(c);
-                CoreBinds.Wait(Mailer.SendRecordOtpAsync(app.State, record, Str(c.Vm, c[2], exported: false), Str(c.Vm, c[3], exported: false)));
+                CoreBinds.Wait(Mailer.SendRecordOtpAsync(app.State, record, Str(c.Vm, c[2]), Str(c.Vm, c[3])));
             });
             Function(vm, mails, "sendRecordAuthAlert", 3, c =>
             {
                 var (app, record) = MailArgs(c);
-                CoreBinds.Wait(Mailer.SendRecordAuthAlertAsync(app.State, record, Str(c.Vm, c[2], exported: false)));
+                CoreBinds.Wait(Mailer.SendRecordAuthAlertAsync(app.State, record, Str(c.Vm, c[2])));
             });
         }
         catch
@@ -207,11 +184,6 @@ internal static class MailBinds
     static JsErrorException Param(int index, string message) =>
         new(JsErrorKind.TypeError, "could not convert function call parameter " + index + ": " + message);
 
-    // What goja's Export makes a map[string]any of: a plain object (not an array, a function, a date, bytes, a Proxy
-    // or a Go value).
-    static bool ExportsAsMap(JsVm vm, JSValue v) =>
-        v.IsObject && vm.GetHost(v) is null && !vm.IsProxy(v) && !vm.IsFunction(v) && !vm.IsDate(v) && !vm.IsArray(v) && vm.BytesOf(v) is null;
-
     // ---- the mailer hooks' events ----------------------------------------------------------------------------------
 
     /// <summary>
@@ -240,7 +212,7 @@ internal static class MailBinds
         }
         var target = current ?? NewMessage();
         set(target);
-        if (MessageInto(vm, v, target, exported: false) is { } error) Fail(vm, "Go struct conversion error: " + error);
+        if (MessageInto(vm, v, target) is { } error) Fail(vm, "Go struct conversion error: " + error);
     }
 
     /// <summary><c>e.mailer = value</c>: a mail client, or nullish for none (an interface field).</summary>
@@ -259,9 +231,8 @@ internal static class MailBinds
         if (vm.CallerThrows) throw new JsErrorException(JsErrorKind.TypeError, message);
     }
 
-    // A Go string: nullish is "", a symbol its description; anything else String(value). An exported value (the
-    // constructor's) is a Go value by then: a date is a time.Time, whose text is Go's Time.String() in the local zone.
-    static string Str(JsVm vm, JSValue v, bool exported)
+    // A Go string: nullish is "", a symbol its description; anything else String(value).
+    static string Str(JsVm vm, JSValue v)
     {
         if (v.IsNullish) return "";
         if (v.IsSymbol)
@@ -276,21 +247,14 @@ internal static class MailBinds
                 vm.Free(description);
             }
         }
-        if (exported && vm.IsDate(v))
-            return JsConvert.Export(vm, v) is DateTime local ? GoTime.From(local).ToString() : "";
         return vm.ToNetString(v);
     }
-
-    // Whether a struct conversion finds the key on the object: anywhere on it (goja's getStr), or among the own
-    // enumerable keys of an exported plain object (a map[string]any by then).
-    static bool Present(JsVm vm, JSValue obj, string key, bool exported) =>
-        exported && vm.GetHost(obj) is null && !vm.IsProxy(obj) ? vm.Keys(obj).Contains(key) : vm.Has(obj, key);
 
     static MailAddress Normal(MailAddress a) => new(a.Address ?? "", a.Name ?? "");
 
     // A mail.Address: nullish is the zero address, an address object its value; any other object is converted into
     // the current value field by field (the fields it has); anything else is an error.
-    static string? ToAddress(JsVm vm, JSValue v, MailAddress current, bool exported, out MailAddress result)
+    static string? ToAddress(JsVm vm, JSValue v, MailAddress current, out MailAddress result)
     {
         result = Normal(current);
         if (v.IsNullish)
@@ -306,18 +270,18 @@ internal static class MailBinds
         }
         var name = result.Name;
         var address = result.Address;
-        if (Present(vm, v, "name", exported)) name = StrOf(vm, v, "name", exported);
-        if (Present(vm, v, "address", exported)) address = StrOf(vm, v, "address", exported);
+        if (vm.Has(v, "name")) name = StrOf(vm, v, "name");
+        if (vm.Has(v, "address")) address = StrOf(vm, v, "address");
         result = new(address, name);
         return null;
     }
 
-    static string StrOf(JsVm vm, JSValue obj, string key, bool exported)
+    static string StrOf(JsVm vm, JSValue obj, string key)
     {
         var value = vm.Get(obj, key);
         try
         {
-            return Str(vm, value, exported);
+            return Str(vm, value);
         }
         finally
         {
@@ -328,7 +292,7 @@ internal static class MailBinds
     // A []mail.Address: nullish is an empty (nil) slice, another slice of addresses a copy of it, an array or array-
     // like object its elements (an object with its own iterator is read through Array.from). The new slice is put in
     // place first, so an element that can't be converted leaves the ones before it (goja's exportToArrayOrSlice).
-    static string? ToList(JsVm vm, JSValue v, Action<List<MailAddress>> set, bool exported)
+    static string? ToList(JsVm vm, JSValue v, Action<List<MailAddress>> set)
     {
         if (v.IsNullish)
         {
@@ -341,8 +305,19 @@ internal static class MailBinds
             return null;
         }
         if (!v.IsObject) return "could not convert " + SecurityBinds.GoString(vm, v) + " to " + ListType;
-        var st = State(JsRuntime.Of(vm));
-        var source = vm.Call(st.Values, JSValue.Undefined, v);
+        // goja names the element's place only for a script's own array
+        var plain = vm.IsArray(v) && !vm.IsBytes(v);
+        var helper = vm.Eval(SecurityBinds.IterableHelper);
+        JSValue source;
+        try
+        {
+            source = vm.IsArray(v) ? vm.Dup(v) : vm.Call(helper, JSValue.Undefined, v);
+        }
+        finally
+        {
+            vm.Free(helper);
+        }
+        if (source.IsNull) return "cannot convert " + SecurityBinds.GoString(vm, v) + " to " + ListType + ": not an array or iterable";
         try
         {
             var count = LengthOf(vm, source);
@@ -354,8 +329,8 @@ internal static class MailBinds
                 var e = vm.GetIndex(source, (uint)i);
                 try
                 {
-                    if (ToAddress(vm, e, list[i], exported, out var a) is { } error)
-                        return "could not convert array element " + SecurityBinds.GoString(vm, e) + " to " + ListType + " at " + i + ": " + error;
+                    if (ToAddress(vm, e, list[i], out var a) is { } error)
+                        return plain ? "could not convert array element " + SecurityBinds.GoString(vm, e) + " to " + ListType + " at " + i + ": " + error : error;
                     if (i < list.Count) list[i] = a;
                 }
                 finally
@@ -393,27 +368,6 @@ internal static class MailBinds
         n > MaxSlice ? throw new GoPanicException("runtime error: makeslice: len out of range") : (int)n;
 
     const int MaxSlice = 1 << 24;
-
-    // A map[string]string: nullish is an empty (nil) map, another such map the same map (Go's maps are references),
-    // any other object a new map of its own enumerable keys, each value as a string.
-    static string? ToStringMap(JsVm vm, JSValue v, Action<Dictionary<string, string>> set, bool exported)
-    {
-        if (v.IsNullish)
-        {
-            set(new(StringComparer.Ordinal));
-            return null;
-        }
-        if (vm.ProxyGoValue(v) is Dictionary<string, string> same)
-        {
-            set(same);
-            return null;
-        }
-        if (!v.IsObject) return "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]string";
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
-        set(map);
-        foreach (var key in vm.Keys(v)) map[key] = StrOf(vm, v, key, exported);
-        return null;
-    }
 
     // A map[string]io.Reader: as a map[string]string, each value nullish (none) or a reader; the new map is put in
     // place first, so a value that isn't a reader leaves the keys before it.
@@ -463,23 +417,23 @@ internal static class MailBinds
     }
 
     // One field of a message, converted from a value; the error, or null.
-    static string? SetField(JsVm vm, MailMessage m, MailField f, JSValue v, bool exported)
+    static string? SetField(JsVm vm, MailMessage m, MailField f, JSValue v)
     {
         switch (f)
         {
             case MailField.From:
             {
-                var error = ToAddress(vm, v, m.From, exported, out var a);
+                var error = ToAddress(vm, v, m.From, out var a);
                 if (error is null) m.From = a;
                 return error;
             }
-            case MailField.To: return ToList(vm, v, l => m.To = l, exported);
-            case MailField.Bcc: return ToList(vm, v, l => m.Bcc = l, exported);
-            case MailField.Cc: return ToList(vm, v, l => m.Cc = l, exported);
-            case MailField.Subject: m.Subject = Str(vm, v, exported); return null;
-            case MailField.Html: m.Html = Str(vm, v, exported); return null;
-            case MailField.Text: m.Text = Str(vm, v, exported); return null;
-            case MailField.Headers: return ToStringMap(vm, v, d => m.Headers = d, exported);
+            case MailField.To: return ToList(vm, v, l => m.To = l);
+            case MailField.Bcc: return ToList(vm, v, l => m.Bcc = l);
+            case MailField.Cc: return ToList(vm, v, l => m.Cc = l);
+            case MailField.Subject: m.Subject = Str(vm, v); return null;
+            case MailField.Html: m.Html = Str(vm, v); return null;
+            case MailField.Text: m.Text = Str(vm, v); return null;
+            case MailField.Headers: return GoParts.TextMap(vm, v, d => m.Headers = d ?? new(StringComparer.Ordinal));
             case MailField.Attachments: return ToReaderMap(vm, v, d => m.Attachments = d);
             default: return ToReaderMap(vm, v, d => m.InlineAttachments = d);
         }
@@ -487,16 +441,16 @@ internal static class MailBinds
 
     // An object converted into a mailer.Message field by field (the fields it has, in the struct's order), as goja
     // converts an object to a struct; the first error, with goja's words around it.
-    static string? MessageInto(JsVm vm, JSValue v, MailMessage m, bool exported)
+    static string? MessageInto(JsVm vm, JSValue v, MailMessage m)
     {
         for (var i = 0; i < Fields.Length; i++)
         {
             var (js, go, type) = Fields[i];
-            if (!Present(vm, v, js, exported)) continue;
+            if (!vm.Has(v, js)) continue;
             var value = vm.Get(v, js);
             try
             {
-                if (SetField(vm, m, (MailField)i, value, exported) is { } error)
+                if (SetField(vm, m, (MailField)i, value) is { } error)
                     return "could not convert struct value " + SecurityBinds.GoString(vm, value) + " to " + type + " for field " + go + ": " + error;
             }
             finally
@@ -577,7 +531,7 @@ internal static class MailBinds
                 var list = vm.ProxyGoValue(cached) as AddressList;
                 address?.Detach();
                 list?.Detach();
-                error = SetField(vm, m, f, v, exported: false);
+                error = SetField(vm, m, f, v);
                 if (error is null)
                 {
                     if (cached.IsObject) vm.Delete(cache, key);
@@ -594,7 +548,7 @@ internal static class MailBinds
                 vm.Free(cache);
             }
         }
-        else error = SetField(vm, m, f, v, exported: false);
+        else error = SetField(vm, m, f, v);
         if (error is not null) Fail(vm, "Go struct conversion error: " + error);
     }
 
@@ -659,7 +613,7 @@ internal static class MailBinds
             vm.DefineAccessor(obj, name, get, set, enumerable: true, configurable: false);
         }
         var r = (AddressRef)value;
-        vm.Define(obj, "string", vm.NewFunction("string", 0, (v, _, _) => v.NewString(r.Value.ToString())));
+        vm.Define(obj, "string", vm.NewFunction("string", 0, (v, _, _) => v.NewString(r.Value.ToString())), writable: false, configurable: false);
     }
 
     // ---- the mail client object ------------------------------------------------------------------------------------
@@ -678,8 +632,8 @@ internal static class MailBinds
                 vm.DefineAccessor(obj, js, get, set, enumerable: true, configurable: false);
             }
         }
-        vm.Define(obj, "onSend", vm.NewFunction("onSend", 0, (v, _, _) => v.ToJs(HookBinds.HookRef.Of("onSend", client.OnSend()))));
-        vm.Define(obj, "send", vm.NewFunction("send", 1, (v, _, args) => Send(v, client, JsVm.Arg(args, 0))));
+        vm.Define(obj, "onSend", vm.NewFunction("onSend", 0, (v, _, _) => v.ToJs(HookBinds.HookRef.Of("onSend", client.OnSend()))), writable: false, configurable: false);
+        vm.Define(obj, "send", vm.NewFunction("send", 1, (v, _, args) => Send(v, client, JsVm.Arg(args, 0))), writable: false, configurable: false);
     }
 
     // Mailer.Send(*Message): a message itself, nullish for none (the hooks get none, and sending it panics), or any
@@ -692,7 +646,7 @@ internal static class MailBinds
         else if (arg.IsObject)
         {
             message = NewMessage();
-            if (MessageInto(vm, arg, message, exported: false) is { } error) throw Param(0, error);
+            if (MessageInto(vm, arg, message) is { } error) throw Param(0, error);
         }
         else throw Param(0, "could not convert " + SecurityBinds.GoString(vm, arg) + " to mailer.Message");
         CoreBinds.Wait(client.SendMessageOrNilAsync(message));
@@ -721,11 +675,11 @@ internal static class MailBinds
         {
             case "tls": s.Tls = vm.ToBoolean(v); break;
             case "port": s.Port = JsConvert.Int(vm, v); break;
-            case "host": s.Host = Str(vm, v, exported: false); break;
-            case "username": s.Username = Str(vm, v, exported: false); break;
-            case "password": s.Password = Str(vm, v, exported: false); break;
-            case "authMethod": s.AuthMethod = Str(vm, v, exported: false); break;
-            default: s.LocalName = Str(vm, v, exported: false); break;
+            case "host": s.Host = Str(vm, v); break;
+            case "username": s.Username = Str(vm, v); break;
+            case "password": s.Password = Str(vm, v); break;
+            case "authMethod": s.AuthMethod = Str(vm, v); break;
+            default: s.LocalName = Str(vm, v); break;
         }
     }
 
@@ -844,7 +798,7 @@ internal static class MailBinds
         {
             var r = vm.GetHost(cached) as AddressRef;
             r?.Detach();
-            var error = ToAddress(vm, v, list.Items.Count > i ? list.Items[i] : new("", ""), exported: false, out var a);
+            var error = ToAddress(vm, v, list.Items.Count > i ? list.Items[i] : new("", ""), out var a);
             if (error is null)
             {
                 if (i >= list.Items.Count) Resize(rt, target, list, i + 1);
@@ -1034,7 +988,7 @@ internal static class MailBinds
     {
         if (map is Dictionary<string, string> headers)
         {
-            headers[key] = Str(vm, v, exported: false);
+            headers[key] = Str(vm, v);
             return;
         }
         if (map is Dictionary<string, object?> any)
@@ -1132,7 +1086,7 @@ internal static class MailBinds
 
     static VmState State(JsRuntime rt) => rt.Item("mails", () => new VmState(rt.Vm));
 
-    // The helpers made once per VM: the cache of each object's field objects (a WeakMap), the iterator check, the
+    // The helpers made once per VM: the cache of each object's field objects (a WeakMap), the
     // Reflect functions the traps fall back to, the two Proxy handlers and the shared field accessors.
     sealed class VmState : IDisposable
     {
@@ -1141,7 +1095,6 @@ internal static class MailBinds
         readonly Dictionary<string, JSValue> _reflect = new(StringComparer.Ordinal);
         readonly Dictionary<string, (JSValue Get, JSValue Set)> _accessors = new(StringComparer.Ordinal);
 
-        public JSValue Values { get; }
         public JSValue ListHandler { get; }
         public JSValue MapHandler { get; }
 
@@ -1161,17 +1114,11 @@ internal static class MailBinds
                       }
                       return c;
                     },
-                    // goja's exportToArrayOrSlice: an object with an iterator of its own is read through it
-                    values(v) {
-                      const it = v[Symbol.iterator];
-                      return it === undefined || it === Array.prototype[Symbol.iterator] ? v : Array.from(v);
-                    },
                     reflect: Reflect,
                   };
                 })()
                 """, "<smrutibase>");
             _cache = vm.Get(_helpers, "cache");
-            Values = vm.Get(_helpers, "values");
             var reflect = vm.Get(_helpers, "reflect");
             try
             {
@@ -1241,7 +1188,7 @@ internal static class MailBinds
                     {
                         if (v.GetHost(th) is AddressRef r)
                         {
-                            var s = Str(v, JsVm.Arg(args, 0), exported: false);
+                            var s = Str(v, JsVm.Arg(args, 0));
                             r.Value = name == "name" ? r.Value with { Name = s } : r.Value with { Address = s };
                         }
                         return JSValue.Undefined;
@@ -1283,7 +1230,6 @@ internal static class MailBinds
             _reflect.Clear();
             _vm.Free(ListHandler);
             _vm.Free(MapHandler);
-            _vm.Free(Values);
             _vm.Free(_cache);
             _vm.Free(_helpers);
         }

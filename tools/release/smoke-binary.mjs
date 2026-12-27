@@ -76,8 +76,8 @@ if (!image) {
     'sh', '-c', `${app} superuser create ${email} "$PW" --dir=/tmp/d && exec ${app} serve --http=127.0.0.1:${port} --dir=/tmp/d --hooksDir=/hooks --migrationsDir=/tmp/m --automigrate=false`],
   { env: { ...process.env, PW: password }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';
-  run.stdout.on('data', (d) => { output += d; });
-  run.stderr.on('data', (d) => { output += d; });
+  run.stdout.setEncoding('utf8').on('data', (d) => { output += d; });
+  run.stderr.setEncoding('utf8').on('data', (d) => { output += d; });
   const url = `http://127.0.0.1:${port}`;
   let healthy = false;
   for (const started = performance.now(); performance.now() - started < 120_000 && run.exitCode === null;) {

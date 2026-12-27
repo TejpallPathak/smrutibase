@@ -203,24 +203,7 @@ internal static class FlagBinds
         TextField("shorthandDeprecated", f => f.ShorthandDeprecated, (f, v) => f.ShorthandDeprecated = v),
         new("annotations", (vm, s) => vm.ToJs((F(s).Annotations ?? []).ToDictionary(p => p.Key, p => (object?)p.Value)), (vm, s, v) =>
         {
-            if (!v.IsObject)
-            {
-                if (v.IsNullish) F(s).Annotations = null;
-                else FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string][]string");
-                return;
-            }
-            // up to the first value that is no list
-            var map = F(s).Annotations = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-            string? failed = null;
-            vm.ForEachEntry(v, (key, item) =>
-            {
-                if (failed is not null) return;
-                var name = SecurityBinds.GoString(vm, key);
-                var list = Strings(vm, item, out var error);
-                if (error is null) map[name] = list ?? [];
-                else failed = "could not convert map value " + SecurityBinds.GoString(vm, item) + " to map[string][]string at key " + name + ": " + error;
-            });
-            if (failed is not null) FilesystemBinds.Fail(vm, failed);
+            if (GoParts.ListMap(vm, v, "map[string][]string", map => F(s).Annotations = map) is { } error) FilesystemBinds.Fail(vm, error);
         }),
     ], []));
 

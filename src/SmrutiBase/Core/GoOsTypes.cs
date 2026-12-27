@@ -4,8 +4,12 @@ using SmrutiBase.GoHttp;
 namespace SmrutiBase;
 
 /// <summary>Go's <c>fs.FileMode</c>: the type bits, the permission bits and Go's String() ("drwxr-xr-x").</summary>
-internal readonly record struct GoFileMode(uint Value)
+internal readonly record struct GoFileMode(uint Value) : IGoNamedNumber
 {
+    long IGoNamedNumber.Number => Value;
+    string IGoNamedNumber.Text => ToString();
+    string IGoNamedNumber.GoType => "fs.FileMode";
+
     public const uint ModeDir = 1u << 31, ModeAppend = 1u << 30, ModeExclusive = 1u << 29, ModeTemporary = 1u << 28,
         ModeSymlink = 1u << 27, ModeDevice = 1u << 26, ModeNamedPipe = 1u << 25, ModeSocket = 1u << 24,
         ModeSetuid = 1u << 23, ModeSetgid = 1u << 22, ModeCharDevice = 1u << 21, ModeSticky = 1u << 20,

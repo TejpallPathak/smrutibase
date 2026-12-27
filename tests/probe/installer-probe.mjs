@@ -57,8 +57,8 @@ const serve = async (data) => {
   const port = await freePort();
   const proc = spawn(exe, ['serve', `--http=127.0.0.1:${port}`, '--dev=false', '--automigrate=false', ...dirs(data)], { stdio: ['ignore', 'pipe', 'pipe'], env });
   let stdout = '', stderr = '';
-  proc.stdout.on('data', (d) => (stdout += d));
-  proc.stderr.on('data', (d) => (stderr += d));
+  proc.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+  proc.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
   const url = `http://127.0.0.1:${port}`;
   for (let i = 0; ; i++) {
     if (proc.exitCode !== null) throw new Error(`exited (${proc.exitCode}): ${stdout}${stderr}`);

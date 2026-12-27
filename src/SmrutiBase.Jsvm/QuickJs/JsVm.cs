@@ -954,7 +954,30 @@ internal sealed unsafe class JsVm : IDisposable
     /// conversion errors do: the code that called it is strict-mode code, or a built-in function such as
     /// Array.prototype.push or Object.assign (which always ask goja to throw). Sloppy-mode code gets no error.
     /// </summary>
-    public bool CallerThrows => Native.sb_js_caller_throws(_ctx) != 0;
+    public bool CallerThrows => _converting || Native.sb_js_caller_throws(_ctx) != 0;
+
+    bool _converting;
+
+    /// <summary>Runs a setter of a Go field from .NET: why the value can't be converted, or null once it is set.</summary>
+    public string? TrySet(Action set)
+    {
+        const string Prefix = "Go struct conversion error: ";
+        var before = _converting;
+        _converting = true;
+        try
+        {
+            set();
+            return null;
+        }
+        catch (Runtime.JsErrorException e)
+        {
+            return e.Message.StartsWith(Prefix, StringComparison.Ordinal) ? e.Message[Prefix.Length..] : e.Message;
+        }
+        finally
+        {
+            _converting = before;
+        }
+    }
 
     /// <summary>A new Proxy (owned) over <paramref name="target"/> with the traps of <paramref name="handler"/> (both borrowed).</summary>
     public JSValue NewProxy(JSValue target, JSValue handler)
@@ -1269,6 +1292,11 @@ internal sealed unsafe class JsVm : IDisposable
             throw;
         }
     }
+
+    /// <summary>Whether a value is such an array, or the memory of a typed array.</summary>
+    public bool IsBytes(JSValue value) => BytesOf(value) is not null || IsArray(value) && GetGoValue(value) is GoByteSliceMark;
+
+    public bool IsMap(JSValue value) => value.IsObject && Native.JS_IsMap(value) != 0;
 
     // A byte slice's array as a byte[]: its elements now, each as uint8(int64(x)).
     byte[] ByteSliceOf(JSValue v)
