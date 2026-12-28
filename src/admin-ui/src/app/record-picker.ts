@@ -1,6 +1,7 @@
 import { Component, ElementRef, inject, input, OnInit, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CollectionModel, RecordModel } from 'pocketbase';
+import { Newest } from './newest';
 import { errorText, Pb } from './pb';
 
 /** The text a record is known by: its presentable fields, or the first of a few usual names, else its id. */
@@ -71,6 +72,7 @@ export class RecordPicker implements OnInit {
   readonly pages = signal(0);
   readonly loading = signal(false);
   readonly error = signal('');
+  private readonly newest = new Newest();
   term = '';
 
   ngOnInit(): void {
@@ -97,6 +99,7 @@ export class RecordPicker implements OnInit {
   }
 
   async more(): Promise<void> {
+    if (this.loading()) return; // the next page follows the one that is on its way
     this.page.set(this.page() + 1);
     await this.load();
   }
@@ -110,16 +113,18 @@ export class RecordPicker implements OnInit {
   }
 
   private async load(): Promise<void> {
+    const wanted = this.newest.ask();
     this.loading.set(true);
     this.error.set('');
     try {
       const res = await this.pb.client.collection(this.collection().name).getList(this.page(), 30, { filter: this.filter() });
+      if (!wanted()) return;
       this.items.set([...this.items(), ...res.items]);
       this.pages.set(res.totalPages);
     } catch (err) {
-      this.error.set(errorText(err));
+      if (wanted()) this.error.set(errorText(err));
     } finally {
-      this.loading.set(false);
+      if (wanted()) this.loading.set(false);
     }
   }
 }

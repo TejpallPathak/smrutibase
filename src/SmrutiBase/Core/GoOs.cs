@@ -157,7 +157,8 @@ internal static partial class GoOs
                 case PathTooLongException: return 206;
                 case UnauthorizedAccessException: return 5;
             }
-            return (e.HResult & 0xFFFF0000) == unchecked((int)0x80070000) ? e.HResult & 0xFFFF : null;
+            // as unsigned numbers: an int and 0xFFFF0000 make a long, which is never the negative number compared with
+            return ((uint)e.HResult & 0xFFFF0000u) == 0x80070000u ? e.HResult & 0xFFFF : null;
         }
         switch (e)
         {
@@ -293,75 +294,6 @@ internal static partial class GoOs
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             throw new GoPathError("open", name, Errno(e));
-        }
-    }
-
-    /// <summary>os.Remove: a file or an empty directory, with the error Go chooses when both fail.</summary>
-    public static void Remove(string name)
-    {
-        try
-        {
-            if (File.Exists(name))
-            {
-                File.Delete(name);
-                return;
-            }
-            if (Directory.Exists(name))
-            {
-                Directory.Delete(name, recursive: false);
-                return;
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new GoPathError("remove", name, Errno(e));
-        }
-        // Missing: ERROR_PATH_NOT_FOUND on Windows when the parent is missing too.
-        var parent = GoFilepath.Dir(name);
-        var code = s_windows && name.Length > 0 && !Directory.Exists(parent) ? WinPathNotFound : 2;
-        throw new GoPathError("remove", name, GoErrno.Of(code));
-    }
-
-    /// <summary>os.Rename of a file, replacing <paramref name="newPath"/> (MoveFileEx's REPLACE_EXISTING on Windows).</summary>
-    public static void Rename(string oldPath, string newPath)
-    {
-        try
-        {
-            File.Move(oldPath, newPath, overwrite: true);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new GoLinkError("rename", oldPath, newPath, Errno(e));
-        }
-    }
-
-    /// <summary>
-    /// os.MkdirAll: nothing when it is a directory already, ENOTDIR when a file is in the way; otherwise the parent
-    /// first, then this one (Go's slow path, so the error names the part that failed).
-    /// </summary>
-    public static void MkdirAll(string path)
-    {
-        if (path.Length > 0)
-        {
-            if (Directory.Exists(path)) return;
-            if (File.Exists(path)) throw new GoPathError("mkdir", path, GoErrno.Of(s_windows ? ENotDirWindows : 20));
-        }
-        var i = path.Length - 1;
-        while (i >= 0 && IsPathSeparator(path[i])) i--;
-        while (i >= 0 && !IsPathSeparator(path[i])) i--;
-        if (i < 0) i = 0;
-        var parent = path[..i];
-        if (parent.Length > GoFilepath.VolumeName(path).Length) MkdirAll(parent);
-        // Mkdir: an empty name is ERROR_PATH_NOT_FOUND from CreateDirectory on Windows, ENOENT from mkdir(2)
-        if (path.Length == 0) throw new GoPathError("mkdir", path, GoErrno.Of(s_windows ? WinPathNotFound : 2));
-        try
-        {
-            Directory.CreateDirectory(path);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            if (Directory.Exists(path)) return;
-            throw new GoPathError("mkdir", path, Errno(e));
         }
     }
 

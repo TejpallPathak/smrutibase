@@ -15,9 +15,9 @@ namespace SmrutiBase;
 internal sealed partial class FileStorage(string root, SettingsStore settings)
 {
     /// <summary>
-    /// A backup's watchers on the local storage (PocketBase's onFilesystemDelete and onFilesystemNewWriter, which
-    /// CreateBackup binds only while it makes the zip): each is called with a file's storage key, before the file is
-    /// deleted or before a new one is written.
+    /// A backup's watchers on the local storage (PocketBase's onFilesystemDelete and onFilesystemNewWriter), set only
+    /// while it makes the zip: each is called with a file's storage key, before the file is deleted or before a new one
+    /// is written.
     /// </summary>
     internal volatile Action<string>? BeforeDelete, BeforeWrite;
 

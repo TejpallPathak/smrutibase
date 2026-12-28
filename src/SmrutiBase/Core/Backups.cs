@@ -185,8 +185,9 @@ internal sealed partial class BackupService
     /// <summary>
     /// PocketBase's createZip: data.db and auxiliary.db copied with SQLite's backup API, then every other file of the
     /// data folder but the excluded entries, as Go's fs.WalkDir lists them (names in byte order, "/" separators).
-    /// While data.db is copied, a record file about to be deleted is put in the zip first; once it is copied, record
-    /// files written from then on are left out (they aren't in the copied data.db).
+    /// A record file about to be deleted is put in the zip first, until the zip is complete: the copied data.db may
+    /// still name it. (PocketBase stops this once data.db is copied, so a delete while the files are read makes its
+    /// backup fail.) Record files written after data.db is copied are left out, as they aren't in it.
     /// </summary>
     private void CreateZip(BackupEvent be, string zipPath)
     {
@@ -194,42 +195,45 @@ internal sealed partial class BackupService
         var logger = _s.App.Logger();
         var localTemp = Directory.CreateDirectory(Path.GetDirectoryName(zipPath)!).FullName;
         var files = _s.Files;
-        var excluded = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
-        foreach (var name in be.Exclude) excluded[NormalizeExclude(name)] = 0;
+        // the databases are copied in on their own, whatever the event excludes
+        string[] excluded = [.. be.Exclude.Concat(DbFiles).Select(NormalizeExclude)];
+        var written = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
 
         using var zipper = new ZipWriter(zipPath);
         try
         {
             files.BeforeDelete = key =>
             {
-                var zipName = "storage/" + key;
-                if (excluded.ContainsKey(NormalizeExclude(zipName)) || _s.Settings.Current.S3.Enabled) return;
+                var zipName = NormalizeName("storage/" + key);
+                if (_s.Settings.Current.S3.Enabled || written.ContainsKey(zipName) || IsExcluded(excluded, zipName)) return;
                 var localPath = Path.Combine(_s.DataDir, "storage", key.Replace('/', Path.DirectorySeparatorChar));
                 // a folder (DeletePrefix removes the emptied ones) is skipped silently, as PocketBase's errIsDir
                 if (Directory.Exists(localPath)) return;
                 try
                 {
                     zipper.CopyFile(localPath, zipName);
-                    excluded[NormalizeExclude(zipName)] = 0;
+                    // its type and original name, which the local storage keeps beside it
+                    if (File.Exists(localPath + FileBlobDriver.AttrsExt)) zipper.CopyFile(localPath + FileBlobDriver.AttrsExt, zipName + FileBlobDriver.AttrsExt);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
                     logger.Warn(logPrefix + "failed to copy file in backup zip before delete", "error", ex.Message, "file", key);
+                    if (ex is not (FileNotFoundException or DirectoryNotFoundException)) zipper.Fail(ex);
                 }
             };
 
             CopyDbToZip(zipper, _s.Data, Path.Combine(localTemp, "data.db"), "data.db", logPrefix);
-            files.BeforeDelete = null; // what was needed is in the zip
-            foreach (var name in new[] { "data.db", "data.db-wal", "data.db-shm" }) excluded[NormalizeExclude(name)] = 0;
 
             files.BeforeWrite = key =>
             {
                 // left out even if the write fails (record files have random names)
-                if (!_s.Settings.Current.S3.Enabled) excluded[NormalizeExclude("storage/" + key)] = 0;
+                if (_s.Settings.Current.S3.Enabled) return;
+                var zipName = NormalizeName("storage/" + key);
+                written[zipName] = 0;
+                written[zipName + FileBlobDriver.AttrsExt] = 0;
             };
 
             CopyDbToZip(zipper, _s.Aux, Path.Combine(localTemp, "auxiliary.db"), "auxiliary.db", logPrefix);
-            foreach (var name in new[] { "auxiliary.db", "auxiliary.db-wal", "auxiliary.db-shm" }) excluded[NormalizeExclude(name)] = 0;
 
             // what the copies wrote to the WAL goes back into the database files (errors ignored, as in PocketBase)
             foreach (var db in new[] { _s.Data, _s.Aux })
@@ -238,8 +242,9 @@ internal sealed partial class BackupService
                 catch (Microsoft.Data.Sqlite.SqliteException) { }
             }
 
-            if (!IsExcluded(excluded, ".")) CopyDirToZip(zipper, _s.DataDir, "", excluded);
+            if (!IsExcluded(excluded, ".")) CopyDirToZip(zipper, _s.DataDir, "", excluded, written);
             zipper.Close();
+            if (zipper.Failure is { } failure) throw new IOException("a file that was deleted meanwhile couldn't be kept: " + failure.Message, failure);
         }
         finally
         {
@@ -251,6 +256,9 @@ internal sealed partial class BackupService
     // A database copied into the temporary folder, put in the zip under its own name, then removed.
     private void CopyDbToZip(ZipWriter zipper, Db db, string tempPath, string zipName, string logPrefix)
     {
+        // The transaction that waits for this backup holds the writer, which the checkpoint below needs. PocketBase's
+        // VACUUM INTO refuses it with this text.
+        if (db.InTransaction) throw new InvalidOperationException("SQL logic error: cannot VACUUM from within a transaction (1)");
         var started = Stopwatch.GetTimestamp();
         if (File.Exists(tempPath)) File.Delete(tempPath);
         try
@@ -266,9 +274,10 @@ internal sealed partial class BackupService
     }
 
     // Go's fs.WalkDir from the data folder: each folder's entries in name order, an excluded folder skipped whole. A
-    // file that is gone by the time it is read is left out, and a link to a folder isn't followed (Go fails the backup
-    // on both).
-    private static void CopyDirToZip(ZipWriter zipper, string dir, string prefix, ConcurrentDictionary<string, byte> excluded)
+    // link to a folder can't be put in the zip and fails the backup, as in PocketBase: without a word, the backup would
+    // lack what is behind it. A file that is gone by the time it is read is left out (PocketBase fails): a record file
+    // is in the zip by then, through BeforeDelete.
+    private static void CopyDirToZip(ZipWriter zipper, string dir, string prefix, string[] excluded, ConcurrentDictionary<string, byte> written)
     {
         string[] entries;
         try { entries = Directory.GetFileSystemEntries(dir); }
@@ -280,10 +289,12 @@ internal sealed partial class BackupService
             FileAttributes attributes;
             try { attributes = File.GetAttributes(path); }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { continue; }
-            if (IsExcluded(excluded, name)) continue;
+            if (written.ContainsKey(name) || IsExcluded(excluded, name)) continue;
             if ((attributes & FileAttributes.Directory) != 0)
             {
-                if ((attributes & FileAttributes.ReparsePoint) == 0) CopyDirToZip(zipper, path, name + "/", excluded);
+                if ((attributes & FileAttributes.ReparsePoint) != 0 && !GoOs.LstatInfo(path).IsDir())
+                    throw new GoPathError("read", path, GoErrno.Of(OperatingSystem.IsWindows() ? 1 : 21)); // what reading a folder as a file gives
+                CopyDirToZip(zipper, path, name + "/", excluded, written);
                 continue;
             }
             try { zipper.CopyFile(path, name); }
@@ -291,55 +302,100 @@ internal sealed partial class BackupService
         }
     }
 
+    private static string NormalizeName(string path) => MigrateCli.GoPathClean(path, '/');
+
     // PocketBase's normalizePathExclude: Go's path.Clean with a "/" at the end, so "storage" covers "storage/a.txt"
     // but not "storage2".
-    private static string NormalizeExclude(string path) => MigrateCli.GoPathClean(path, '/') + "/";
+    private static string NormalizeExclude(string path) => NormalizeName(path) + "/";
 
-    // The walk's check: an entry is left out when its normalized name starts with an excluded one (the list is read
-    // again for each entry, as files written meanwhile are added to it).
-    private static bool IsExcluded(ConcurrentDictionary<string, byte> excluded, string name)
+    // The walk's check: an entry is left out when its normalized name starts with an excluded one.
+    private static bool IsExcluded(string[] excluded, string name)
     {
         var check = NormalizeExclude(name);
         foreach (var prefix in excluded)
-            if (check.StartsWith(prefix.Key, StringComparison.Ordinal)) return true;
+            if (check.StartsWith(prefix, StringComparison.Ordinal)) return true;
         return false;
     }
 
     /// <summary>
     /// PocketBase's zipWriter: one zip written from several threads (the walk and the delete watcher), each file deflated
-    /// at the fastest level with its modification time, and on Linux and macOS its permissions.
+    /// at the fastest level with its modification time, and on Linux and macOS its permissions. A name is written once:
+    /// the walk and a delete can meet at the same file.
     /// </summary>
-    private sealed class ZipWriter(string path) : IDisposable
+    internal sealed class ZipWriter(string path) : IDisposable
     {
-        private readonly Lock _lock = new();
+        private readonly Lock _writing = new(); // one file at a time
+        private readonly object _gate = new(); // the names, how many of them wait, and whether it is closed
         private readonly FileStream _file = File.Create(path);
+        private readonly HashSet<string> _names = new(StringComparer.Ordinal);
         private ZipArchive? _zip;
+        private int _waiting;
         private bool _closed;
+
+        /// <summary>The first file that couldn't be written: the zip lacks it, or holds a part of it.</summary>
+        public Exception? Failure { get; private set; }
+
+        public void Fail(Exception ex)
+        {
+            lock (_gate) Failure ??= ex;
+        }
+
+        /// <summary>Whether a file is in the zip under this name, or open and waiting for its turn.</summary>
+        public bool Has(string zipName)
+        {
+            lock (_gate) return _names.Contains(zipName);
+        }
 
         public void CopyFile(string localPath, string zipName)
         {
             // read while others may write or delete it, as Go's os.Open allows
             using var source = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            lock (_lock)
+            // Whoever took the name has the file open, so a delete needn't wait until it is copied. From here on the
+            // file may be gone: everything about it is asked of the open file, never of its path.
+            var modified = File.GetLastWriteTime(source.SafeFileHandle);
+            var mode = OperatingSystem.IsWindows() ? 0 : File.GetUnixFileMode(source.SafeFileHandle);
+            lock (_gate)
             {
+                if (_names.Contains(zipName)) return;
                 if (_closed) throw new InvalidOperationException("zip writer is already closed");
-                _zip ??= new ZipArchive(_file, ZipArchiveMode.Create, leaveOpen: true);
-                var entry = _zip.CreateEntry(zipName, CompressionLevel.Fastest);
-                var modified = File.GetLastWriteTime(localPath);
-                entry.LastWriteTime = modified.Year is < 1980 or > 2107 ? new DateTime(1980, 1, 1) : modified;
-                if (!OperatingSystem.IsWindows())
-                    entry.ExternalAttributes = (int)((0x8000u | (uint)File.GetUnixFileMode(localPath)) << 16);
-                using var target = entry.Open();
-                source.CopyTo(target);
+                _names.Add(zipName);
+                _waiting++;
+            }
+            try
+            {
+                lock (_writing)
+                {
+                    _zip ??= new ZipArchive(_file, ZipArchiveMode.Create, leaveOpen: true);
+                    var entry = _zip.CreateEntry(zipName, CompressionLevel.Fastest);
+                    entry.LastWriteTime = modified.Year is < 1980 or > 2107 ? new DateTime(1980, 1, 1) : modified;
+                    if (!OperatingSystem.IsWindows()) entry.ExternalAttributes = (int)((0x8000u | (uint)mode) << 16);
+                    using var target = entry.Open();
+                    source.CopyTo(target);
+                }
+            }
+            catch (Exception ex)
+            {
+                Fail(ex);
+                throw;
+            }
+            finally
+            {
+                lock (_gate)
+                {
+                    _waiting--;
+                    Monitor.PulseAll(_gate);
+                }
             }
         }
 
+        /// <summary>Ends the zip, once every file that has its name in it is written: a delete may have gone on with that promise.</summary>
         public void Close()
         {
-            lock (_lock)
+            lock (_gate)
             {
                 if (_closed) return;
-                _closed = true;
+                _closed = true; // no new names from here on
+                while (_waiting > 0) Monitor.Wait(_gate);
                 (_zip ??= new ZipArchive(_file, ZipArchiveMode.Create, leaveOpen: true)).Dispose();
                 _file.Dispose();
             }
@@ -371,6 +427,8 @@ internal sealed partial class BackupService
     public async Task RestoreAsync(string key)
     {
         if (IsActive) throw ApiException.BadRequest(Busy);
+        // it replaces the databases, and the open transaction would wait for it for ever
+        if (_s.Data.InTransaction || _s.Aux.InTransaction) throw new InvalidOperationException("a backup can't be restored from within a transaction");
         var fsys = NewBackupsFilesystemOr(500);
         try
         {
@@ -457,8 +515,8 @@ internal sealed partial class BackupService
     /// <summary>
     /// PocketBase's RestoreBackup, in-process: the zip is extracted into the temporary folder (it must hold data.db), the
     /// data folder's entries are moved aside and the backup's moved in (both but the excluded names, as PocketBase's
-    /// MoveDirContent does), and the databases are copied into the open connections. A failure before the databases
-    /// are replaced moves everything back.
+    /// MoveDirContent does), and the databases are copied into the open connections. A failure before data.db is
+    /// replaced moves everything back.
     /// </summary>
     private void Restore(string zipPath, List<string> exclude)
     {
@@ -472,12 +530,7 @@ internal sealed partial class BackupService
             catch (InvalidDataException) { throw ApiException.BadRequest("Missing or invalid backup file."); }
             var data = Path.Combine(extracted, "data.db");
             if (!File.Exists(data)) throw ApiException.BadRequest("Missing or invalid backup file.");
-            // PocketBase finds this out when it restarts, and stops; here the server goes on with what it has.
-            try { if (!exclude.Contains("data.db")) _s.Settings.CheckReadable(data); }
-            catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or GoBase64Exception or System.Text.Json.JsonException or SettingsJson.LoadException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                throw new ApiException(400, "The backup's settings can't be read with this server's encryption key.") { Details = ex.Message };
-            }
+            if (!exclude.Contains("data.db")) CheckDatabase(data);
 
             var skip = new HashSet<string>(exclude, StringComparer.Ordinal);
             skip.UnionWith(DbFiles); // open: copied in below
@@ -499,7 +552,13 @@ internal sealed partial class BackupService
                 MoveBack(movedOut);
                 throw;
             }
-            if (!exclude.Contains("auxiliary.db")) RestoreAux(Path.Combine(extracted, "auxiliary.db"), temp);
+            // The data is in place: logs that can't be read don't undo it (PocketBase wouldn't start with them).
+            try { if (!exclude.Contains("auxiliary.db")) RestoreAux(Path.Combine(extracted, "auxiliary.db"), temp); }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+            {
+                _s.Logs.EnsureSchema();
+                _s.App.Logger().Error("Failed to restore the logs of the backup", "error", ex.Message);
+            }
 
             // What PocketBase's restart does: the collections, the system migrations (an older backup may lack the
             // auth-support collections), then the settings through OnSettingsReload.
@@ -509,12 +568,19 @@ internal sealed partial class BackupService
             SystemTables.EnsureCollections(_s.Data);
             _s.Collections.Reload();
             _s.Collections.EnsureSystemCollectionsAsync(_s.App).GetAwaiter().GetResult();
+            _s.App.RunSystemMigrationsAsync().GetAwaiter().GetResult();
             _s.App.ReloadSettingsAsync().GetAwaiter().GetResult();
             _s.Realtime.DisconnectAll();
             // PocketBase restarts after a restore, which empties its in-memory store (the settings reload above already
             // dropped the rate limiters, when there were any).
             RateLimits.DestroyStore(_s.App);
             RecordsApi.ClearResendKeys();
+            // The app's migrations that are newer than the backup, as serve applies them at PocketBase's restart.
+            try { _s.App.RunAllMigrationsAsync().GetAwaiter().GetResult(); }
+            catch (MigrationException ex)
+            {
+                throw new ApiException(400, "The backup is restored, but a migration that is newer than it failed.") { Details = ex.Message };
+            }
         }
         finally
         {
@@ -524,6 +590,39 @@ internal sealed partial class BackupService
                 try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             }
+        }
+    }
+
+    // What the server needs of a backup's data.db is read once before anything is replaced: PocketBase finds out when it
+    // restarts, and stops (or starts empty, when there are no collections); here the server goes on with what it has.
+    private void CheckDatabase(string data)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        {
+            DataSource = data, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false,
+        }.ToString());
+        try
+        {
+            c.Open();
+            PocketBaseData.RefuseOld(c);
+            CollectionStore.CheckReadable(c);
+        }
+        catch (OldPocketBaseException)
+        {
+            throw ApiException.BadRequest("The backup is from PocketBase 0.22 or older. Start a current PocketBase with its data once, then make a new backup there.");
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException or InvalidCastException or FormatException)
+        {
+            throw new ApiException(400, "Missing or invalid backup file.") { Details = "data.db: " + ex.Message };
+        }
+        try { _s.Settings.CheckReadable(c); }
+        catch (Microsoft.Data.Sqlite.SqliteException ex)
+        {
+            throw new ApiException(400, "Missing or invalid backup file.") { Details = "data.db: " + ex.Message };
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or GoBase64Exception or System.Text.Json.JsonException or SettingsJson.LoadException)
+        {
+            throw new ApiException(400, "The backup's settings can't be read with this server's encryption key.") { Details = ex.Message };
         }
     }
 
@@ -610,7 +709,7 @@ internal sealed partial class BackupService
         using var zip = ZipFile.OpenRead(zipPath);
         foreach (var entry in zip.Entries)
         {
-            var dest = Path.GetFullPath(Path.Combine(target, entry.FullName));
+            var dest = Path.GetFullPath(target + "/" + entry.FullName); // "/a.txt" is a file of the target folder, as in Go
             if (!dest.StartsWith(root, StringComparison.Ordinal)) throw new InvalidDataException("zip entry outside the target folder");
             if (entry.FullName.EndsWith('/')) { Directory.CreateDirectory(dest); continue; }
             var unixType = (entry.ExternalAttributes >> 16) & 0xF000;

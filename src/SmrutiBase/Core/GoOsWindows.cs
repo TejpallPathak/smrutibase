@@ -80,26 +80,68 @@ internal static unsafe partial class GoWin
     /// <summary>The thread's last Win32 error after a failed call.</summary>
     public static int LastError => Marshal.GetLastPInvokeError();
 
+    // ------------------------------------------------------------------ long paths
+
+    /// <summary>
+    /// A path as these calls need it: from 248 characters on (counted with the current folder for a relative one) in the
+    /// extended form, "\\?\C:\...", or Windows refuses it. Go asks Windows to take long paths in the whole process, and
+    /// does this where it can't (os.addExtendedPrefix).
+    /// </summary>
+    internal static string Long(string path)
+    {
+        static bool Sep(char c) => c is '\\' or '/';
+        if (path.Length >= 4 && (path.StartsWith(@"\??\", StringComparison.Ordinal) || (Sep(path[0]) && Sep(path[1]) && path[2] == '?' && Sep(path[3])))) return path;
+        if (path.Length < 248 && (GoFilepath.IsAbs(path) || path.Length + 1 + GoOs.Getwd().Length < 248)) return path;
+        if (path.Length == 0 || HasNul(path)) return path;
+        var unc = path.Length >= 2 && Sep(path[0]) && Sep(path[1]);
+        if (unc && path.Length >= 4 && path[2] == '.' && Sep(path[3])) return path; // a device
+        var buffer = new char[path.Length + 1024];
+        while (true)
+        {
+            uint n;
+            fixed (char* b = buffer) n = GetFullPathName(path, (uint)buffer.Length, b, 0);
+            if (n == 0) return path;
+            if (n > buffer.Length)
+            {
+                buffer = new char[n];
+                continue;
+            }
+            var full = new string(buffer, 0, (int)n);
+            return unc ? @"\\?\UNC\" + full[2..] : @"\\?\" + full;
+        }
+    }
+
     [LibraryImport("kernel32.dll", EntryPoint = "GetFileAttributesExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool GetFileAttributesEx(string name, int level, FileAttributeData* data);
+    private static partial bool GetFileAttributesExW(string name, int level, FileAttributeData* data);
+
+    public static bool GetFileAttributesEx(string name, int level, FileAttributeData* data) => GetFileAttributesExW(Long(name), level, data);
 
     [LibraryImport("kernel32.dll", EntryPoint = "GetFileAttributesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    public static partial uint GetFileAttributes(string name);
+    private static partial uint GetFileAttributesW(string name);
+
+    public static uint GetFileAttributes(string name) => GetFileAttributesW(Long(name));
 
     [LibraryImport("kernel32.dll", EntryPoint = "SetFileAttributesW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool SetFileAttributes(string name, uint attributes);
+    private static partial bool SetFileAttributesW(string name, uint attributes);
+
+    public static bool SetFileAttributes(string name, uint attributes) => SetFileAttributesW(Long(name), attributes);
 
     [LibraryImport("kernel32.dll", EntryPoint = "FindFirstFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    public static partial nint FindFirstFile(string name, FindData* data);
+    private static partial nint FindFirstFileW(string name, FindData* data);
+
+    public static nint FindFirstFile(string name, FindData* data) => FindFirstFileW(Long(name), data);
 
     [LibraryImport("kernel32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool FindClose(nint find);
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
-    public static partial SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint creation, uint flags, nint template);
+    private static partial SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint creation, uint flags, nint template);
+
+    public static SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint creation, uint flags, nint template) =>
+        CreateFileW(Long(name), access, share, security, creation, flags, template);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -134,19 +176,27 @@ internal static unsafe partial class GoWin
 
     [LibraryImport("kernel32.dll", EntryPoint = "CreateDirectoryW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool CreateDirectory(string name, nint security);
+    private static partial bool CreateDirectoryW(string name, nint security);
+
+    public static bool CreateDirectory(string name, nint security) => CreateDirectoryW(Long(name), security);
 
     [LibraryImport("kernel32.dll", EntryPoint = "RemoveDirectoryW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool RemoveDirectory(string name);
+    private static partial bool RemoveDirectoryW(string name);
+
+    public static bool RemoveDirectory(string name) => RemoveDirectoryW(Long(name));
 
     [LibraryImport("kernel32.dll", EntryPoint = "DeleteFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool DeleteFile(string name);
+    private static partial bool DeleteFileW(string name);
+
+    public static bool DeleteFile(string name) => DeleteFileW(Long(name));
 
     [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    public static partial bool MoveFileEx(string from, string to, uint flags);
+    private static partial bool MoveFileExW(string from, string to, uint flags);
+
+    public static bool MoveFileEx(string from, string to, uint flags) => MoveFileExW(Long(from), Long(to), flags);
 
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

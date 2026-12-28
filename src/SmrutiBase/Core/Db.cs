@@ -454,14 +454,16 @@ internal sealed class Db : IDisposable
         }
     }
 
-    /// <summary>Online backup of the live database into <paramref name="targetPath"/> (SQLite backup API).</summary>
+    /// <summary>
+    /// Online backup of the live database into <paramref name="targetPath"/> (SQLite backup API). It reads through a
+    /// connection of its own, so writes go on meanwhile: the copy holds what was committed when it began.
+    /// </summary>
     public void BackupTo(string targetPath)
     {
         using var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = targetPath, Pooling = false }.ToString());
         target.Open();
-        _writeLock.Enter();
-        try { _writer.BackupDatabase(target); }
-        finally { _writeLock.Exit(); }
+        using var source = Open(reader: false);
+        source.BackupDatabase(target);
     }
 
     /// <summary>
@@ -475,12 +477,23 @@ internal sealed class Db : IDisposable
         _writeLock.Enter();
         try
         {
+            // SQLite can't copy into a WAL database of another page size, so the source (a copy) is changed first
+            var pageSize = Scalar<long>(_writer, "PRAGMA page_size");
+            if (Scalar<long>(source, "PRAGMA page_size") != pageSize)
+                Scalar<object>(source, $"PRAGMA journal_mode=DELETE; PRAGMA page_size={pageSize}; VACUUM");
             source.BackupDatabase(_writer);
             using var cmd = _writer.CreateCommand();
             cmd.CommandText = "PRAGMA journal_mode=WAL";
             cmd.ExecuteNonQuery();
         }
         finally { _writeLock.Exit(); }
+
+        static T? Scalar<T>(SqliteConnection c, string sql)
+        {
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = sql;
+            return (T?)cmd.ExecuteScalar();
+        }
     }
 
     public void Dispose()

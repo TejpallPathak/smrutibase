@@ -25,6 +25,16 @@ internal sealed class AppState
         Directory.CreateDirectory(dataDir);
         // Dev mode prints every statement on the main database, from the first one on.
         var data = new Db(Path.Combine(dataDir, "data.db"), app.QueryTimeout, printSql: app.IsDev());
+        try
+        {
+            using var r = data.Read();
+            PocketBaseData.RefuseOld(r.Connection);
+        }
+        catch (OldPocketBaseException)
+        {
+            data.Dispose();
+            throw;
+        }
         var aux = new Db(Path.Combine(dataDir, "auxiliary.db"), app.QueryTimeout);
         var collections = new CollectionStore(data);
         // PocketBase's init migration creates _params first, then _collections

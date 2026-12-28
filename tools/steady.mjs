@@ -2,10 +2,11 @@
 // A test that waits a fixed time, or that needs two things to meet, passes on a fast PC and fails on a pull request or,
 // worse, on main after the pull request passed.
 //
-//   node tools/steady.mjs --changed            the probes and suites that differ from origin/main (part of check.mjs --pr,
-//                                              and of every pull request's CI)
+//   node tools/steady.mjs --changed            the probes, suites and classes of unit tests that differ from origin/main (part
+//                                              of check.mjs --pr, and of every pull request's CI)
 //   node tools/steady.mjs --probes=all         every probe that doesn't measure time or memory
-//   node tools/steady.mjs --probes=crons,dev --suites=admin,compat [--rounds=10] [--cpus=4,2,1] [--minutes=8] [--shard=1/6]
+//   node tools/steady.mjs --probes=crons,dev --suites=admin,compat --unit=GoOsTests [--rounds=10] [--cpus=4,2,1] [--minutes=8]
+//                         [--shard=1/6]
 //
 // --cpus: the first round runs on 4 CPUs, the next on 2, then on 1, then on 4 again. A test may need luck on only one of them.
 // --minutes: starts no more rounds after that, but three at least. What meets by chance on one machine never does on
@@ -27,11 +28,12 @@ export const SUITES = {
   https: { args: ['tests/https/https.mjs'], files: /^(tests\/(https\/|lib\/(acme|x509)\.mjs)|tools\/pebble\/|src\/SmrutiBase\/Core\/Acme\/)/ },
 };
 
-/** What to try again for these changed files: probes by name, and suites. */
+/** What to try again for these changed files: probes by name, suites, and classes of unit tests (each in a file of its name). */
 export function affected(files) {
   return {
     probes: files.map((f) => /^tests\/probe\/(?:known\/)?([a-z0-9-]+?)(?:-probe\.mjs|(?:\.(?:windows|linux|macos))?\.txt)$/.exec(f)?.[1]).filter((n, i, all) => n && all.indexOf(n) === i).sort(),
     suites: Object.keys(SUITES).filter((name) => files.some((f) => SUITES[name].files.test(f))),
+    unit: files.map((f) => /^tests\/unit\/(?:.*\/)?(\w+Tests)\.cs$/.exec(f)?.[1]).filter(Boolean).sort(),
   };
 }
 
@@ -71,16 +73,20 @@ async function main() {
   const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
   const list = (name) => arg(name)?.split(',').map((s) => s.trim()).filter(Boolean) ?? [];
   const { expected } = await import(pathToFileURL(join(root, 'tests/probe/expected.mjs')).href);
-  let probes = list('probes'), suites = list('suites');
+  let probes = list('probes'), suites = list('suites'), unit = list('unit');
   if (process.argv.includes('--changed')) {
     const git = (...a) => spawnSync('git', a, { cwd: root, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
-    ({ probes, suites } = affected([...git('diff', '--name-only', arg('base') ?? 'origin/main'), ...git('ls-files', '-o', '--exclude-standard')]));
+    ({ probes, suites, unit } = affected([...git('diff', '--name-only', '--diff-filter=d', arg('base') ?? 'origin/main'), ...git('ls-files', '-o', '--exclude-standard')]));
   }
   const all = spawnSync(process.execPath, ['tests/probe/run.mjs', '--list', '--alone=no'], { cwd: root, encoding: 'utf8' }).stdout.split('\n').map((l) => l.split(':')[0]).filter(Boolean);
   probes = probes[0] === 'all' ? all : probes.filter((p) => all.includes(p));
   const [shard, shards] = (arg('shard') ?? '1/1').split('/').map(Number);
   probes = probes.filter((_, i) => i % shards === shard - 1);
-  if (!probes.length && !suites.length) { console.log('Steady: nothing to try again.'); return 0; }
+  if (!probes.length && !suites.length && !unit.length) { console.log('Steady: nothing to try again.'); return 0; }
+  if (unit.length) {
+    const build = spawnSync('dotnet', ['build', 'tests/unit', '-c', 'Release', '-v', 'q', '--nologo'], { cwd: root, encoding: 'utf8' });
+    if (build.status !== 0) { console.log(`Steady: the unit tests don't build\n${build.stdout}${build.stderr}`); return 1; }
+  }
 
   const cpus = availableParallelism(), sizes = (arg('cpus') ?? '4,2,1').split(',').map((n) => Math.min(Number(n), cpus)), slots = places(cpus, Math.max(...sizes));
   const rounds = Number(arg('rounds') ?? 10), end = Date.now() + Number(arg('minutes') ?? 600) * 60_000;
@@ -93,8 +99,9 @@ async function main() {
   for (let round = 1; round <= rounds; round++) {
     parts.forEach((names, i) => queue.push({ round, names, run: (cpu) => start(['tests/probe/run.mjs', `--only=${names.join(',')}`, '--jobs=3', '--patience=4', `--out=${join(out, `round-${round}-${i + 1}`)}`], cpu) }));
     for (const name of suites) queue.push({ round, names: [name], run: (cpu) => start(SUITES[name].args, cpu) });
+    if (unit.length) queue.push({ round, names: ['unit'], run: (cpu) => start(['tools/unit.mjs', `--classes=${unit.join(',')}`], cpu) });
   }
-  console.log(`Steady: ${[...suites, probes.length > 12 ? `${probes.length} probes` : probes.join(', ')].filter(Boolean).join(', ')}: ${rounds} rounds, ${slots.length} at a time on ${[...new Set(sizes)].join(', ')} CPUs`);
+  console.log(`Steady: ${[...suites, ...unit, probes.length > 12 ? `${probes.length} probes` : probes.join(', ')].filter(Boolean).join(', ')}: ${rounds} rounds, ${slots.length} at a time on ${[...new Set(sizes)].join(', ')} CPUs`);
   const failures = new Map(), started = Date.now();
   let tried = 0;
   await Promise.all(slots.map(async (cpu) => {

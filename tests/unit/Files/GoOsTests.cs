@@ -32,6 +32,65 @@ public sealed class GoOsTests : IDisposable
     static string On(string windows, string unix) => OperatingSystem.IsWindows() ? windows : unix;
 
     [Fact]
+    public void The_error_of_a_dotnet_file_call_has_the_systems_own_text()
+    {
+        // the numbers behind an IOException: Windows' in its HResult, elsewhere errno itself
+        static string Text(int windows, int unix) => GoOs.Errno(new IOException("what .NET says", OperatingSystem.IsWindows() ? unchecked((int)0x80070000) | windows : unix)).Message;
+        Assert.Equal(On("The process cannot access the file because it is being used by another process.", "text file busy"), Text(32, 26));
+        Assert.Equal(On("There is not enough space on the disk.", "no space left on device"), Text(112, 28));
+        Assert.Equal("what .NET says", GoOs.Errno(new IOException("what .NET says")).Message); // no number of the system
+
+        // a real one: a folder that isn't empty
+        File_("full/x.txt");
+        var ex = Assert.ThrowsAny<IOException>(() => Directory.Delete(At("full")));
+        Assert.Equal(On("The directory is not empty.", "directory not empty"), GoOs.Errno(ex).Message);
+    }
+
+    [Fact]
+    public void Names_that_the_system_refuses_give_its_own_error()
+    {
+        var longName = At(new string('x', 300));
+        var tooLong = On("The filename, directory name, or volume label syntax is incorrect.", "file name too long");
+        Assert.Equal($"mkdir <W>/{longName[(_dir.Length + 1)..]}: {tooLong}", Error(() => GoOs.Mkdir(longName, 0x1FF)));
+        Assert.Equal($"remove <W>/{longName[(_dir.Length + 1)..]}: {tooLong}", Error(() => GoOs.RemovePath(longName)));
+        Assert.EndsWith(": " + tooLong, Error(() => GoOs.RenamePath(File_("short.txt"), longName)));
+        Assert.EndsWith(": " + tooLong, Error(() => GoOs.StatInfo(longName)));
+        Assert.EndsWith(": " + On("The system cannot find the path specified.", "not a directory"), Error(() => GoOs.StatInfo(At("short.txt/a"))));
+        foreach (var call in new Action[] { () => GoOs.Mkdir(At("a\0b"), 0x1FF), () => GoOs.MkdirAll(At("a\0b"), 0x1FF), () => GoOs.RemovePath(At("a\0b")), () => GoOs.RenamePath(At("short.txt"), At("a\0b")) })
+            Assert.EndsWith(": invalid argument", Error(call));
+        Assert.Equal("mkdir <W>/none/a: " + On("The system cannot find the path specified.", "no such file or directory"), Error(() => GoOs.Mkdir(At("none/a"), 0x1FF)));
+        Assert.Equal("mkdir <W>/short.txt: " + On("Cannot create a file when that file already exists.", "file exists"), Error(() => GoOs.Mkdir(At("short.txt"), 0x1FF)));
+        Assert.Equal("mkdir <W>/short.txt/a: " + On("The system cannot find the path specified.", "not a directory"), Error(() => GoOs.Mkdir(At("short.txt/a"), 0x1FF)));
+    }
+
+    [Fact]
+    public void Every_call_takes_a_path_beyond_the_260_characters_of_Windows()
+    {
+        var deep = _dir + string.Concat(Enumerable.Range(0, 12).Select(i => $"/a-folder-with-a-long-name-{i:00}"));
+        Assert.True(deep.Length > 320);
+        GoOs.MkdirAll(deep, 0x1FF);
+        Assert.True(GoOs.StatInfo(deep).IsDir());
+        Assert.True(GoOs.LstatInfo(deep).IsDir());
+        File.WriteAllText(deep + "/a.txt", "text");
+        Assert.Equal(4, GoOs.StatInfo(deep + "/a.txt").Size());
+        GoOs.RenamePath(deep + "/a.txt", deep + "/b.txt");
+        Assert.Equal(["b.txt"], GoOs.ReadDir(deep).Select(e => e.Name));
+        GoOs.Truncate(deep + "/b.txt", 2);
+        Assert.Equal("te", File.ReadAllText(deep + "/b.txt"));
+        GoOs.RemovePath(deep + "/b.txt");
+        GoOs.Mkdir(deep + "/c", 0x1FF);
+        GoOs.RemovePath(deep + "/c");
+        Assert.Empty(GoOs.ReadDir(deep));
+        Assert.Equal(On("GetFileAttributesEx", "stat") + " <W>" + deep[_dir.Length..] + "/none: " + On("The system cannot find the file specified.", "no such file or directory"), Error(() => GoOs.StatInfo(deep + "/none")));
+        // a relative path counts with the current folder
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), deep);
+        if (!Path.IsPathRooted(relative)) Assert.True(GoOs.StatInfo(relative).IsDir());
+        File.WriteAllText(deep + "/d.txt", "text");
+        GoOs.RemoveAll(At("a-folder-with-a-long-name-00"));
+        Assert.False(Directory.Exists(At("a-folder-with-a-long-name-00")));
+    }
+
+    [Fact]
     public void Rename_moves_files_and_folders_and_replaces_a_file()
     {
         GoOs.RenamePath(File_("a.txt", "new"), File_("b.txt", "old"));

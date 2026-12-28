@@ -125,7 +125,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the embedded admin UI works, and how its load cost compares with PocketBase's.
 - **What it does:**
   1. **Load cost:** cold loads in new browser contexts, interleaved between the two servers, median of N runs. It measures time to the sign-in form, bytes transferred, and time from sign-in to the collections list.
-  2. **Walk-through:** 46 steps, each checked against the REST API:
+  2. **Walk-through:** 48 steps, each checked against the REST API:
      - sign in
      - open a collection
      - filter
@@ -154,6 +154,8 @@ To see that a new test catches the change, run it once against a build without i
      - superuser "Forgotten password": the recovery email's link opens the new-password form (not submitted, so the test's superuser session stays valid)
      - restore a backup: a note added after the backup is gone
      - upload a backup, download it from its link, delete it
+     - restore a backup made by PocketBase, and sign in with its superuser
+     - a late answer to an earlier question is dropped (another collection opened, a log filter, a search in the relation picker)
      - truncate a collection (B23): the Truncate button empties a collection of 3 records
      - settings: a rate limit rule limits guests, and automatic backups are scheduled (B35)
      - field options (B37): a new collection with a select, a relation and limits, then a changed option and a new field order
@@ -412,7 +414,7 @@ To see that a new test catches the change, run it once against a build without i
   - The NuGet package holds the 5 static SQLite libraries, and the sample published from it in AlmaLinux 8 passes its 12 checks (`tests/sample/sample.mjs --no-build`).
   - Linux and Windows archives must be one file (`tools/release/pack-archive.mjs` refuses a shared library beside the program).
 - **Run:** a dry run at Actions > Release > Run workflow (no release is made), or a tag `vX.Y.Z` on `main` (`docs/RELEASING.md`). About 15 minutes either way.
-- **Last result:** a complete build of version 0.2.0 ([dry run of 2026-12-27](https://github.com/TejpallPathak/smrutibase/actions/runs/52076517183)): all 6 platforms, the package, the sample and the checksums passed.
+- **Last result:** a complete build of version 0.2.1 ([dry run of 2026-12-28](https://github.com/TejpallPathak/smrutibase/actions/runs/52177914096)): all 6 platforms, the package, the sample and the checksums passed.
 - **Locally (Windows):**
   - `node tools/release/smoke-binary.mjs --exe=artifacts/smrutibase-win-x64/smrutibase.exe --expect-version=<v>`;
   - `node tools/release/pack-archive.mjs --rid=win-x64 --version=<v> --from=artifacts/smrutibase-win-x64 --out=<folder>`.
@@ -422,12 +424,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 94 probes, about 104,600 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 100 probes, about 108,600 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 94 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 94 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 100 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 100 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -479,7 +481,7 @@ To see that a new test catches the change, run it once against a build without i
   - `rare-js-probe.mjs` (B9 phase 2 step 6, 2026-12-24: the rare members of the JS API, 708 lines, identical: every kind of flag and flag group, completions and help templates of a hooks file's commands, query hooks and log functions, column types, `trigger`, `e.router`, file system and mail hooks, `intercept`, XML bodies, `multipartReader`, `scan` and `unmarshalJSON`, the OAuth2 `providerClient`, and lists, store objects and errors changed or caught by a script; group names as a third argument run only those)
   - `vm-memory-probe.mjs` (C9, 2026-12-24: the server's memory while more JS handlers run at once than the pool has VMs; it must level off. `SMRUTIBASE_EXE` measures another build)
   - `extras-js-probe.mjs` (B9 phase 2 step 4 part 11, 2026-12-22: `$apis.gzip`, `static`, `recordAuthResponse` and `enrichRecord(s)`, hooks bound on `$app`, `Buffer`, the logger, field, collection and settings methods, query contexts, `drySubmit`, 29 command lines on commands a hooks file adds, and the members the types probe found; 305 lines, identical; group names as a third argument run only those)
-  - `app-js-probe.mjs` (B9 phase 2 step 4 part 10, 2026-12-22: the rest of `$app` and of a record in JS hooks, 392 lines in 25 groups, each script sent to a route that runs it: counting, filter functions, tokens, expands with a fetch function, `RequestInfo` and access rules, the auth-support finders, logs, tables, views, imports, transactions with `txInfo().onComplete`, contexts, time zones, the cron scheduler, a real SSE client that reads what the script sends, raw record values and backups; name groups to run only those; set `ZONEINFO` to Go's `zoneinfo.zip` to compare named zones on Windows; 390 lines identical to PocketBase, the 2 known differences are in its header)
+  - `app-js-probe.mjs` (B9 phase 2 step 4 part 10, 2026-12-22: the rest of `$app` and of a record in JS hooks, 396 lines in 25 groups, each script sent to a route that runs it: counting, filter functions, tokens, expands with a fetch function, `RequestInfo` and access rules, the auth-support finders, logs, tables, views, imports, transactions with `txInfo().onComplete`, contexts, time zones, the cron scheduler, a real SSE client that reads what the script sends, raw record values and backups; name groups to run only those; set `ZONEINFO` to Go's `zoneinfo.zip` to compare named zones on Windows; identical to PocketBase but for 1 known difference, which `expected.mjs` explains)
   - `request-js-probe.mjs` (B9 phase 2 step 4 part 9, 2026-12-22: 82 requests to routes that use `Cookie`, `e.setCookie`, `e.request`'s cookies, form values, multipart form, basic auth, `protoAtLeast` and body, `e.bindBody` with good and bad bodies, `e.xml`, `e.stream`, `e.flush` and `e.fileFS` with ranges and conditions, and `$apis.bodyLimit` met while a chunked body is read; status, chosen headers and body; 81 identical, the other is a JSON syntax error's text)
   - `public-files-probe.mjs` (B33, 2026-12-22: the public folder's content types, folders, missing files, ranges, conditional requests and HEAD, 34 cases; 33 identical, the other is Windows' registry type for `.js`, which Go reads)
   - `forms-js-probe.mjs` (B9 phase 2 step 4 part 8, 2026-12-21: the four forms in JS hooks, each case a line of values run in one route: their fields and JSON, `validate()` errors (ozzo's `Length` counted in bytes), `TestEmailSendForm.submit()` to the fake SMTP server (the subject and recipient of each email), `TestS3FilesystemForm` with S3 off, on the fake S3 server (each request it got) and on a closed port, `AppleClientSecretCreateForm` with P-256, P-384, RSA, SEC 1 and broken keys (each secret decoded and checked with the public key, its times shown as `exp - iat`), `RecordUpsertForm` on a base collection (hidden fields, modifiers, access levels, the save's errors) and on `users` and `_superusers` (email, verified and password checks), `setApp` and `setRecord` with their goja errors, five Go panics (500), then the settings routes that use the same forms and the identity length of `auth-with-password`; the S3 test's random prefix masked and the routes' JSON parsed and written again (B16); 38 lines, identical)
@@ -497,7 +499,13 @@ To see that a new test catches the change, run it once against a build without i
   - `dev-probe.mjs [pb|sb] [timeout]` (B22: what `--dev` prints, request by request, then `--queryTimeout=1` on a slow filter and the request log details of failed lists; `timeout` runs only the second part; identical, 161 lines)
   - `complete-probe.mjs` (B22: cobra's `__complete` for 40 command lines; identical, 121 lines, with each program's descriptions masked)
   - `collection-case-probe.mjs` (B21: collection names in another letter case on every route, in filters, rules and expands, batch items and realtime topics; identical)
-  - `backups-folder-probe.mjs` (B18: what a backup holds and what a restore replaces, with extra files and folders in the data folder and handlers that change the exclude lists; the zips are identical, the restore section compares only on Linux and macOS because PocketBase refuses restores on Windows)
+  - `pocketbase-data-probe.mjs` (B67: an app from PocketBase 0.43.3, 0.36.0 and 0.23.0 moved to SmrutiBase, restored from its backup and opened as a folder; every answer compared with PocketBase's own on the same data. The older versions' backups are in `tests/lib/pocketbase-data/`, made by `tools/gen-pocketbase-backups.mjs`)
+  - `dynamic-model-js-probe.mjs` (B70: every kind of field of a `DynamicModel` with values of every kind, its lists and maps changed in place, a query's rows that a script changes and sends, and `e.bindBody` from forms, JSON and XML, 1,831 lines, 1 known difference)
+  - `dates-js-probe.mjs` (B71: every text that becomes a date with one character changed at each place, layouts, a time's own readers, arithmetic, a JavaScript `Date` as text, date fields; identical, 1,599 lines)
+  - `look-path-js-probe.mjs` (T6: how `$os.cmd` finds a program by its name when the server runs with another PATH: relative folders, quotes, gaps, the same program twice, on Windows other lists of endings; Linux and macOS have cases of their own; identical, 288 lines on Windows)
+  - `storage-js-probe.mjs` (B69: the storage on disk at its edges: odd file names, copies, damaged side files, folders, thumb sizes, very long paths; identical)
+  - `backups-safety-probe.mjs` (B66: SmrutiBase alone; files deleted while a backup is made, 18 good and damaged backups restored or refused, a data folder that can't be moved, a restore inside a transaction, migrations newer than the backup. A large file in the data folder makes the requests meet the backup on purpose. Release 0.2.1 fails it)
+  - `backups-folder-probe.mjs` (B18: what a backup holds and what a restore replaces, with extra files and folders and a link in the data folder, and handlers that change the exclude lists; the zips are identical, the restore section compares only on Linux and macOS because PocketBase refuses restores on Windows)
   - `collections-edit-probe.mjs` (B13: a PATCH with a new field list, collection renames and the views that follow, system collections and fields, every field type's settings checks, indexes, bodies that can't be decoded; identical)
   - `regex-probe.mjs` (B13: Go's regexp syntax errors, matching with Go's meaning, autogenerate patterns; identical)
   - `field-checks-probe.mjs` (B12: URL and email values and domain lists, text, editor, date and JSON limits, primary key checks, field options as stored; identical since B13)
@@ -538,7 +546,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Shows:** which lines and methods of the server and the JavaScript binding no test runs. Use it to choose what to test next, not as a goal: a line that ran may still give a wrong answer that nobody compares.
 - **Run:** `node tools/coverage.mjs` on Windows x64 with Visual Studio's C++ tools (about five minutes). `--report --file=Backups` reads the last run again for one file, `--only=compat,unit` runs some suites.
 - **How:** it builds the server, the C# test hosts and the unit tests without Native AOT, lets Microsoft's `dotnet-coverage` count their lines, and runs the probes, compat, the hooks suites, migrations, the skill, the admin UI and the unit tests on them. The probe `cli-flags` always fails there: it copies the program alone, and these builds are more than one file.
-- **Last result:** 60,869 of 67,187 lines (90.6%), 2026-12-28. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
+- **Last result:** 61,208 of 67,333 lines (90.9%), 2026-12-28. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
 
 ### 10. JavaScript engine check: `tests/jsengine/`
 

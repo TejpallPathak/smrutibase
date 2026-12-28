@@ -51,8 +51,10 @@ internal static class LiveViews
         public void Dispose() => vm.Free(Value);
     }
 
-    static IList ListOf(SliceKind kind, JsVm vm, ReadOnlySpan<JSValue> args) =>
-        vm.GetGoValue(JsVm.Arg(args, 0)) is { } value ? kind.List(value) : throw new JsErrorException(JsErrorKind.TypeError, "not a Go slice");
+    static object Owner(JsVm vm, ReadOnlySpan<JSValue> args) =>
+        vm.GetGoValue(JsVm.Arg(args, 0)) ?? throw new JsErrorException(JsErrorKind.TypeError, "not a Go slice");
+
+    static IList ListOf(SliceKind kind, JsVm vm, ReadOnlySpan<JSValue> args) => kind.List(Owner(vm, args));
 
     static JSValue Get(SliceKind kind, JsVm vm, ReadOnlySpan<JSValue> args)
     {
@@ -64,29 +66,30 @@ internal static class LiveViews
     }
 
     // slice.length = n and slice[i] = v grow the slice with zero values as goja does; a length past Go's own limit fails
-    static void Resize(SliceKind kind, IList list, long length)
+    static void Resize(SliceKind kind, object owner, IList list, long length)
     {
-        if (length > int.MaxValue / 8 || (length > list.Count && kind.Zero is null)) throw new JsErrorException(JsErrorKind.RangeError, "Invalid array length");
+        if (length > int.MaxValue / 8 || (length > list.Count && !kind.HasZero)) throw new JsErrorException(JsErrorKind.RangeError, "Invalid array length");
         while (list.Count > length) list.RemoveAt(list.Count - 1);
-        while (list.Count < length) list.Add(kind.Zero!());
+        while (list.Count < length) list.Add(kind.ZeroOf(owner));
     }
 
-    static void Put(SliceKind kind, JsVm vm, IList list, string name, long index, JSValue v)
+    static void Put(SliceKind kind, JsVm vm, object owner, string name, long index, JSValue v)
     {
+        var list = kind.List(owner);
         if (name == "length")
         {
             var d = vm.ToNumber(v);
             if (!(d >= 0 && d <= uint.MaxValue && d == Math.Floor(d))) throw new JsErrorException(JsErrorKind.RangeError, "Invalid array length");
-            Resize(kind, list, (long)d);
+            Resize(kind, owner, list, (long)d);
             return;
         }
-        var value = kind.FromJs(vm, v);
+        var value = kind.Convert is { } convert ? convert(vm, owner, v, index < list.Count ? list[(int)index] : null) : kind.FromJs(vm, v);
         if (index < list.Count)
         {
             list[(int)index] = value;
             return;
         }
-        if (index > list.Count) Resize(kind, list, index);
+        if (index > list.Count) Resize(kind, owner, list, index);
         list.Add(value);
     }
 
@@ -99,7 +102,7 @@ internal static class LiveViews
             var throws = vm.CallerThrows;
             try
             {
-                Put(kind, vm, ListOf(kind, vm, args), name, index, JsVm.Arg(args, 2));
+                Put(kind, vm, Owner(vm, args), name, index, JsVm.Arg(args, 2));
             }
             catch (JsErrorException e) when (!throws && e.Kind == JsErrorKind.TypeError)
             {
@@ -122,8 +125,9 @@ internal static class LiveViews
         var (index, name) = MailBinds.Key(vm, JsVm.Arg(args, 1));
         if (name == "length") return JSValue.Bool(false);
         if (index < 0) return MailBinds.Reflect(vm, "deleteProperty", args);
-        var list = ListOf(kind, vm, args);
-        if (index < list.Count && kind.Zero is not null) list[(int)index] = kind.Zero();
+        var owner = Owner(vm, args);
+        var list = kind.List(owner);
+        if (index < list.Count && kind.HasZero) list[(int)index] = kind.ZeroOf(owner);
         return JSValue.Bool(true);
     }
 
@@ -163,7 +167,7 @@ internal static class LiveViews
         var value = vm.Get(descriptor, "value");
         try
         {
-            Put(kind, vm, ListOf(kind, vm, args), name, index, value);
+            Put(kind, vm, Owner(vm, args), name, index, value);
         }
         finally
         {
@@ -224,6 +228,18 @@ internal sealed record SliceKind(string GoType, Func<JsVm, JSValue, object?> Fro
 {
     /// <summary>[]any.</summary>
     public static readonly SliceKind Any = new("interface {}", JsConvert.Export, () => null, LiveViews.ToJs, l => (SliceValue)l);
+
+    /// <summary>
+    /// For a type whose slices know their element type themselves, in place of <c>FromJs</c>: the VM, the object that the list
+    /// stands for, the value, and the element that is there now (null for a new one).
+    /// </summary>
+    public Func<JsVm, object, JSValue, object?, object?>? Convert { get; init; }
+
+    /// <summary>The same in place of <c>Zero</c>.</summary>
+    public Func<object, object?>? ZeroFor { get; init; }
+
+    internal bool HasZero => Zero is not null || ZeroFor is not null;
+    internal object? ZeroOf(object owner) => ZeroFor is { } of ? of(owner) : Zero!();
 
     /// <summary>A pointer to a []any: every change goes to the slice it points to.</summary>
     public static readonly SliceKind AnyPointer = Any with { GoType = "*[]interface {}", List = l => (IList)l };

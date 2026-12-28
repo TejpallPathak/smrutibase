@@ -463,6 +463,9 @@ const cases = {
     t("createBackup", () => { const r = $app.createBackup("probe.zip"); return [r === undefined, $app.newBackupsFilesystem().exists("probe.zip")] })
     t("createBackup again", () => { $app.createBackup("probe.zip"); return 1 })
     t("createBackup with a bad name", () => $app.createBackup("a/b"))
+    t("createBackup in a transaction", () => $app.runInTransaction((tx) => { tx.createBackup("probe4.zip") }))
+    t("createBackup in a transaction of the logs", () => $app.auxRunInTransaction((tx) => { tx.createBackup("probe4.zip") }))
+    t("the database after them", () => { $app.save($app.findCollectionByNameOrId("users")); return $app.newBackupsFilesystem().exists("probe4.zip") })
     t("createBackup while one runs", () => { $app.store().set("@activeBackup", "x"); try { $app.createBackup("probe3.zip") } finally { $app.store().remove("@activeBackup") } })`,
 };
 

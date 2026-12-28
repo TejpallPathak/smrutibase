@@ -67,7 +67,7 @@ internal sealed class FileBlobDriver : IBlobDriver
         {
             try
             {
-                GoOs.MkdirAll(absdir);
+                GoOs.MkdirAll(absdir, 0x1FF);
             }
             catch (GoNetError me)
             {
@@ -278,7 +278,7 @@ internal sealed class FileBlobDriver : IBlobDriver
     public Task<IBlobDriverWriter> NewTypedWriterAsync(string key, string contentType, BlobWriterOptions opts, CancellationToken ct)
     {
         var path = PathOf(key);
-        GoOs.MkdirAll(GoFilepath.Dir(path));
+        GoOs.MkdirAll(GoFilepath.Dir(path), 0x1FF);
         var (f, name) = CreateTemp(path, _opts.NoTempDir);
         if (_opts.MetadataDontWrite)
         {
@@ -328,10 +328,10 @@ internal sealed class FileBlobDriver : IBlobDriver
     {
         var path = PathOf(key);
         s_types.TryRemove(path, out _);
-        GoOs.Remove(path);
+        GoOs.RemovePath(path);
         try
         {
-            GoOs.Remove(path + AttrsExt);
+            GoOs.RemovePath(path + AttrsExt);
         }
         catch (GoNetError e) when (GoOs.IsNotExist(e)) { }
         return Task.CompletedTask;
@@ -484,11 +484,28 @@ internal sealed class FileBlobDriver : IBlobDriver
             return sb.ToString();
         }
 
-        public static XAttrs Parse(ReadOnlySpan<byte> json)
+        private static readonly GoShape Shape = GoShape.Struct("fileblob.xattrs",
+            ("user.cache_control", GoShape.String), ("user.content_disposition", GoShape.String), ("user.content_encoding", GoShape.String),
+            ("user.content_language", GoShape.String), ("user.content_type", GoShape.String), ("user.metadata", GoShape.Map(GoShape.String)),
+            ("md5", GoShape.Custom("[]uint8", v =>
+            {
+                if (v.ValueKind == JsonValueKind.Null) return null;
+                if (v.ValueKind != JsonValueKind.String) return "";
+                var text = v.GetString()!;
+                try { GoBase64.Std.Decode(text); }
+                catch (GoBase64Exception e) { return e.Message; }
+                var line = text.AsSpan().IndexOfAny('\r', '\n'); // Go's base64 skips them, its JSON doesn't
+                return line < 0 ? null : $"illegal character '{(text[line] == '\r' ? "\\r" : "\\n")}' at offset {line}";
+            })));
+
+        /// <summary>json.Unmarshal (v2) of a side file, with Go's errors.</summary>
+        public static XAttrs Parse(byte[] json)
         {
-            using var doc = Json.Parse(json.ToArray());
+            if (GoJsonText.FirstError(json, whole: true) is { } broken) throw new GoNetError(GoStr.FromText(Shape.FirstError(broken, exactNames: true)));
+            using var doc = Json.Parse(json);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) throw new JsonException("json: cannot unmarshal into Go value of type fileblob.xattrs");
+            if (Shape.Check(root, exactNames: true) is { } error) throw new GoNetError(GoStr.FromText(error));
+            if (root.ValueKind != JsonValueKind.Object) return new XAttrs(); // null
             string Str(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
             Dictionary<string, string>? md = null;
             if (root.TryGetProperty("user.metadata", out var m) && m.ValueKind == JsonValueKind.Object)
@@ -500,7 +517,7 @@ internal sealed class FileBlobDriver : IBlobDriver
             if (root.TryGetProperty("md5", out var h) && h.ValueKind == JsonValueKind.String)
             {
                 var text = h.GetString()!;
-                md5 = text.Length == 0 ? [] : Convert.FromBase64String(text);
+                md5 = text.Length == 0 ? [] : GoBase64.Std.Decode(text);
             }
             return new XAttrs
             {
@@ -526,14 +543,7 @@ internal sealed class FileBlobDriver : IBlobDriver
             if (GoOs.IsNotExist(err)) return new XAttrs { ContentType = "application/octet-stream" };
             throw new GoPathError("open", name, err);
         }
-        try
-        {
-            return XAttrs.Parse(data);
-        }
-        catch (Exception e) when (e is JsonException or FormatException)
-        {
-            throw new GoNetError(GoStr.FromText(e.Message));
-        }
+        return XAttrs.Parse(data);
     }
 
     /// <summary>setAttrs: writes "&lt;path&gt;.attrs" (removed again if the write fails).</summary>
@@ -635,7 +645,7 @@ internal sealed class FileBlobDriver : IBlobDriver
                 }
                 try
                 {
-                    GoOs.Rename(tempName, path);
+                    GoOs.RenamePath(tempName, path);
                 }
                 catch (GoNetError)
                 {

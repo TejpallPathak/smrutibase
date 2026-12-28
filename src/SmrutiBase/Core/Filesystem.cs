@@ -123,7 +123,7 @@ internal sealed partial class Filesystem
     /// <summary>filesystem.NewLocal: the folder is made when missing; temporary files are written beside their targets.</summary>
     public static Filesystem NewLocal(string dirPath)
     {
-        GoOs.MkdirAll(dirPath);
+        GoOs.MkdirAll(dirPath, 0x1FF);
         return new(FileBlobDriver.New(dirPath, new FileBlobOptions { NoTempDir = true }));
     }
 

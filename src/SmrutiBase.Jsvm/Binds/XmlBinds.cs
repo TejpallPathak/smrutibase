@@ -46,7 +46,7 @@ internal static class XmlBinds
                 set(nested);
                 Struct(xml, nested, depth);
                 return;
-            case GoKind.Ptr when t.Elem is { Kind: GoKind.Struct } el:
+            case GoKind.Ptr when t.Elem is { Kind: GoKind.Struct or GoKind.Slice } el:
                 Element(xml, el, existing, set, depth);
                 return;
             case GoKind.Ptr when t.Elem is { } el:
@@ -75,7 +75,15 @@ internal static class XmlBinds
                     Append(null);
                 }
                 return;
-            case GoKind.String or GoKind.Bool or GoKind.Int64 or GoKind.Float64 or GoKind.Time or GoKind.DateTime:
+            case GoKind.DateTime: // a struct to encoding/xml, whose only field it can't see
+                Skip(xml);
+                return;
+            case GoKind.Time:
+                var time = Text(xml);
+                set(t.Zero()); // UnmarshalText leaves the zero time when the text is none
+                set(TimeBinds.ParseText(time));
+                return;
+            case GoKind.String or GoKind.Bool or GoKind.Int64 or GoKind.Float64:
                 set(Scalar(t, Text(xml)));
                 return;
             default:
@@ -102,7 +110,6 @@ internal static class XmlBinds
     static object? Scalar(DbxType t, string text)
     {
         if (t.Kind == GoKind.String) return text;
-        if (t.Kind is GoKind.Time or GoKind.DateTime) return RequestBinds.ParseTime(t, text);
         if (text.Length == 0) return t.Zero();
         var trimmed = text.Trim();
         string Failed(string function, bool range) => "strconv." + function + ": parsing " + Payload.GoQuote(trimmed) + (range ? ": value out of range" : ": invalid syntax");

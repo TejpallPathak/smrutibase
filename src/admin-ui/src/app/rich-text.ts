@@ -1,5 +1,6 @@
 import { Component, computed, effect, ElementRef, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { CollectionModel } from 'pocketbase';
+import { Newest } from './newest';
 import { errorText, Pb } from './pb';
 import { cleanPasted, escapeHtml, safeAddress, tidy } from './rich-text-html';
 
@@ -474,7 +475,10 @@ export class RichText {
     }
   }
 
+  private readonly newest = new Newest();
+
   async listFiles(name: string): Promise<void> {
+    const wanted = this.newest.ask();
     this.files.set(null);
     this.error.set('');
     const collection = this.sources().find((c) => c.name === name);
@@ -483,12 +487,13 @@ export class RichText {
       const fields = collection.fields.filter((f) => f.type === 'file' && !f['protected'] && !f.hidden).map((f) => f.name);
       const sort = collection.fields.some((f) => f.name === 'created') ? '-created' : '';
       const { items } = await this.pb.client.collection(name).getList(1, 50, { sort, filter: fields.map((f) => `${f}:length > 0`).join(' || '), skipTotal: true });
+      if (!wanted()) return;
       this.files.set(items.flatMap((r) => fields.flatMap((f) => [r[f]].flat().filter(Boolean)).flatMap((file: string) => {
         const kind = KINDS.find(([ending]) => ending.test(file))?.[1];
         return kind ? [{ kind, name: file, url: this.pb.client.files.getURL(r, file), thumb: this.pb.client.files.getURL(r, file, { thumb: '100x100' }) }] : [];
       })));
     } catch (err) {
-      this.error.set(errorText(err));
+      if (wanted()) this.error.set(errorText(err));
     }
   }
 

@@ -77,7 +77,7 @@ internal static unsafe class GoUnixAt
         }
     }
 
-    public static void Mkdirat(SafeFileHandle folder, string name, uint mode)
+    public static void Mkdirat(SafeFileHandle? folder, string name, uint mode)
     {
         fixed (byte* p = Name(name))
         {
@@ -91,7 +91,7 @@ internal static unsafe class GoUnixAt
     }
 
     /// <summary>unlinkat for a file or a link, or with <paramref name="isFolder"/> for an empty folder.</summary>
-    public static void Unlinkat(SafeFileHandle folder, string name, bool isFolder)
+    public static void Unlinkat(SafeFileHandle? folder, string name, bool isFolder)
     {
         fixed (byte* p = Name(name))
         {
@@ -104,7 +104,7 @@ internal static unsafe class GoUnixAt
         }
     }
 
-    public static void Renameat(SafeFileHandle from, string oldName, SafeFileHandle to, string newName)
+    public static void Renameat(SafeFileHandle? from, string oldName, SafeFileHandle? to, string newName)
     {
         fixed (byte* a = Name(oldName), b = Name(newName))
         {
@@ -145,7 +145,7 @@ internal static unsafe class GoUnixAt
     }
 
     /// <summary>readlinkat: what a link holds; EINVAL when the name is no link.</summary>
-    public static string Readlinkat(SafeFileHandle folder, string name)
+    public static string Readlinkat(SafeFileHandle? folder, string name)
     {
         var buffer = new byte[256];
         fixed (byte* p = Name(name))

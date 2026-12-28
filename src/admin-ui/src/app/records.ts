@@ -6,6 +6,7 @@ import { CollectionField, CollectionModel, RecordModel } from 'pocketbase';
 import { ApiPreview } from './api-preview';
 import { CollectionForm } from './collection-form';
 import { ConfirmName } from './confirm-name';
+import { Newest } from './newest';
 import { errorText, Pb } from './pb';
 import { RecordForm } from './record-form';
 import { plainText } from './rich-text-html';
@@ -177,6 +178,7 @@ export class Records {
   readonly editing = signal<RecordModel | null | undefined>(undefined);
   readonly editingCollection = signal(false);
   readonly showingApi = signal(false);
+  private readonly newest = new Newest();
   filter = '';
 
   constructor() {
@@ -196,19 +198,22 @@ export class Records {
   async load(): Promise<void> {
     const c = this.collection();
     if (!c) return;
+    const wanted = this.newest.ask();
     this.loading.set(true);
     this.error.set('');
     try {
       const res = await this.pb.client.collection(c.name).getList(this.page(), 30, { filter: this.filter, sort: this.sort() });
+      if (!wanted()) return;
       this.items.set(res.items);
       this.selected.set([]);
       this.total.set(res.totalItems);
       this.pages.set(res.totalPages);
     } catch (err) {
+      if (!wanted()) return;
       this.error.set(errorText(err));
       this.items.set([]);
     } finally {
-      this.loading.set(false);
+      if (wanted()) this.loading.set(false);
     }
   }
 

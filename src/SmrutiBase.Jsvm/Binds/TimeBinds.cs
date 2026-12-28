@@ -130,12 +130,12 @@ internal static partial class TimeBinds
             var data = SecurityBinds.Bytes(vm, a, 0);
             if (data.AsSpan().SequenceEqual("null"u8)) return JSValue.Undefined;
             if (data.Length < 2 || data[0] != '"' || data[^1] != '"') throw new GoNetError("Time.UnmarshalJSON: input is not a JSON string");
-            Set(s, ParseStrict(s, data[1..^1]));
+            Set(s, ParseInto(s, data[1..^1]));
             return JSValue.Undefined;
         }),
         new("unmarshalText", 1, (vm, s, a) =>
         {
-            Set(s, ParseStrict(s, SecurityBinds.Bytes(vm, a, 0)));
+            Set(s, ParseInto(s, SecurityBinds.Bytes(vm, a, 0)));
             return JSValue.Undefined;
         }),
         new("weekday", 0, (vm, s, _) => vm.ToJs(new GoWeekdayValue(T(s).Weekday()))),
@@ -236,35 +236,39 @@ internal static partial class TimeBinds
         }
     }
 
-    // parseStrictRFC3339 as UnmarshalJSON and UnmarshalText assign it: on an error the time becomes the zero time,
-    // then the error is returned
-    static GoTime ParseStrict(object box, byte[] data)
+    // UnmarshalJSON and UnmarshalText: on an error the time becomes the zero time
+    static GoTime ParseInto(object box, byte[] data)
+    {
+        try
+        {
+            return ParseText(Encoding.UTF8.GetString(data));
+        }
+        catch (GoNetError)
+        {
+            Set(box, ZeroTime);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// A time.Time from a text, as a form, XML and the time's own UnmarshalText and UnmarshalJSON read it: Go's
+    /// parseStrictRFC3339, whose strict checks are switched off in Go (go.dev/issue/54580).
+    /// </summary>
+    internal static GoTime ParseText(string text) => GoTime.Parse("2006-01-02T15:04:05Z07:00", text);
+
+    /// <summary>A time.Time from a string in JSON as json v2 reads it, which does make those checks.</summary>
+    internal static GoTime ParseStrict(byte[] data)
     {
         const string Rfc3339 = "2006-01-02T15:04:05Z07:00";
         var text = Encoding.UTF8.GetString(data);
-        GoNetError? error = null;
-        GoTime t = default;
-        try
-        {
-            t = GoTime.Parse(Rfc3339, text);
-            // the checks the layout can't express (go.dev/issue/54580)
-            int Num2(int at) => 10 * (data[at] - '0') + (data[at + 1] - '0');
-            if (data.Length > 12 && data[12] == ':')
-                error = ParseError(text, "15", text.Substring(11, 1), "");
-            else if (data.Length > 19 && data[19] == ',')
-                error = ParseError(text, ".", ",", "");
-            else if (data[^1] != 'Z' && Num2(data.Length - 5) >= 24)
-                error = ParseError(text, "Z07:00", text[^6..], ": timezone hour out of range");
-            else if (data[^1] != 'Z' && Num2(data.Length - 2) >= 60)
-                error = ParseError(text, "Z07:00", text[^6..], ": timezone minute out of range");
-        }
-        catch (GoNetError e)
-        {
-            error = e;
-        }
-        if (error is null) return t;
-        Set(box, new GoTime(GoInstant.Zero, 0, "UTC", null));
-        throw error;
+        var t = GoTime.Parse(Rfc3339, text);
+        // the checks the layout can't express (go.dev/issue/54580)
+        int Num2(int at) => 10 * (data[at] - '0') + (data[at + 1] - '0');
+        if (data.Length > 12 && data[12] == ':') throw ParseError(text, "15", text.Substring(11, 1), "");
+        if (data.Length > 19 && data[19] == ',') throw ParseError(text, ".", ",", "");
+        if (data[^1] != 'Z' && Num2(data.Length - 5) >= 24) throw ParseError(text, "Z07:00", text[^6..], ": timezone hour out of range");
+        if (data[^1] != 'Z' && Num2(data.Length - 2) >= 60) throw ParseError(text, "Z07:00", text[^6..], ": timezone minute out of range");
+        return t;
     }
 
     // time.ParseError.Error() for RFC 3339
@@ -273,6 +277,32 @@ internal static partial class TimeBinds
             ? "parsing time " + GoDate.Quote(value) + message
             : "parsing time " + GoDate.Quote(value) + " as " + GoDate.Quote("2006-01-02T15:04:05Z07:00") + ": cannot parse " + GoDate.Quote(valueElem) + " as " + GoDate.Quote(layoutElem)));
 
+    // The texts of a JavaScript Date that QuickJS-ng writes in another way than goja, with goja's layouts (its date.go)
+    static readonly (string Name, string Layout)[] DateTexts =
+    [
+        ("toString", "Mon Jan 02 2006 15:04:05 GMT-0700 (MST)"), ("toTimeString", "15:04:05 GMT-0700 (MST)"),
+        ("toLocaleString", "01/02/2006, 15:04:05"), ("toLocaleTimeString", "15:04:05"),
+    ];
+
+    /// <summary>Gives Date's texts the zone's name and a clock of 24 hours, as they have in PocketBase's scripts.</summary>
+    internal static void BindDate(JsRuntime rt)
+    {
+        var vm = rt.Vm;
+        var date = rt.GetGlobal("Date");
+        var proto = vm.Get(date, "prototype");
+        vm.Free(date);
+        foreach (var (name, layout) in DateTexts)
+            vm.Define(proto, name, vm.NewFunction(name, 0, (v, th, _) =>
+            {
+                if (!v.IsDate(th)) throw new JsErrorException(JsErrorKind.TypeError, "Method Date.prototype." + name + " is called on incompatible receiver " + SecurityBinds.GoString(v, th));
+                var ms = v.ToNumber(th);
+                if (!double.IsFinite(ms)) return v.NewString("Invalid Date");
+                var sec = (long)Math.Floor(ms / 1000);
+                return v.NewString(GoTime.Local(new GoInstant(sec, (int)(ms - sec * 1000.0) * 1_000_000)).Format(layout));
+            }), enumerable: false);
+        vm.Free(proto);
+    }
+
     /// <summary>A time.Time parameter as goja converts one (<see cref="TryTime"/>); what is no time is a TypeError.</summary>
     public static GoTime TimeArg(JsVm vm, ReadOnlySpan<JSValue> a, int index) =>
         TryTime(vm, JsVm.Arg(a, index), ZeroTime, out var error) ?? throw SecurityBinds.Param(index, error);
@@ -280,8 +310,15 @@ internal static partial class TimeBinds
     /// <summary>A time.Time field set by a script; a value that is no time is ignored, or refused in strict code.</summary>
     public static void SetTime(JsVm vm, JSValue v, GoTime current, Action<GoTime> set)
     {
-        if (TryTime(vm, v, current, out var error) is { } t) set(t);
-        else FilesystemBinds.Fail(vm, error);
+        if (Assign(vm, v, current, set) is { } error) FilesystemBinds.Fail(vm, error);
+    }
+
+    /// <summary>The same, with goja's words for a value that is no time.</summary>
+    internal static string? Assign(JsVm vm, JSValue v, GoTime current, Action<GoTime> set)
+    {
+        if (TryTime(vm, v, current, out var error) is not { } t) return error;
+        set(t);
+        return null;
     }
 
     static GoTime ZeroTime => new(GoInstant.Zero, 0, "UTC", null);

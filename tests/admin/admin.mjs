@@ -937,6 +937,28 @@ try {
     await button.click();
   };
   const fieldBox = (name) => page.locator(`.field[data-field="${name}"]`);
+  // Keeps the first answer to such a request back, until the returned function lets it through and the page has it.
+  const holdFirst = async (pattern) => {
+    let release, first = true, arrived;
+    const free = new Promise((r) => { release = r; });
+    const handler = async (route) => {
+      if (!first) return route.continue();
+      first = false;
+      const response = await route.fetch();
+      await free;
+      arrived = page.waitForEvent('requestfinished', { predicate: (r) => r === route.request() });
+      await route.fulfill({ response });
+    };
+    await page.route(pattern, handler);
+    return async () => {
+      if (first) throw new Error(`nothing asked for ${pattern}`);
+      release();
+      await until('the late answer', async () => arrived);
+      await arrived;
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.unroute(pattern, handler);
+    };
+  };
 
   await step('field options: a select, limits and a relation in a new collection, then changed and reordered', async () => {
     await page.click('nav[aria-label=Collections] a:has-text("+ New")');
@@ -1058,13 +1080,15 @@ try {
     const dialog = page.locator('dialog[open]').first();
     await dialog.locator('input[name=heading]').fill('picked');
     if (!(await dialog.innerText()).includes('Lower case only')) throw new Error('the help text is missing');
+    const wholeList = await holdFirst(/\/api\/collections\/notes\/records\?/);
     await dialog.locator('button[aria-label="Pick note"]').click();
     const picker = page.locator('sb-record-picker dialog[open]');
     await picker.waitFor();
     await picker.locator('input[name=pickerSearch]').fill('note 2');
     await picker.locator('button:has-text("Search")').click();
     await picker.locator('li', { hasText: 'seed note 2' }).waitFor();
-    await until('one match', async () => (await picker.locator('li').count()) === 1);
+    await wholeList(); // the list from before the search comes only now
+    if ((await picker.locator('li').count()) !== 1) throw new Error(`the search shows ${await picker.locator('li').count()} records`);
     await picker.locator('li input').check();
     await picker.locator('button:text-is("Use")').click();
     await picker.waitFor({ state: 'detached' });
@@ -1081,6 +1105,29 @@ try {
     const n = await count('ui_opts', `note = '${note.id}'`);
     if (n !== 2) throw new Error(`${n} records point to the note`);
     return 'found by text, saved, and duplicated with the same relation';
+  });
+  await step('lists: a late answer to an earlier question is dropped', async () => {
+    await visit('settings');
+    const notes = await holdFirst(/\/api\/collections\/notes\/records\?/);
+    await page.click('nav[aria-label=Collections] a:has-text("notes")');
+    await page.locator('h1', { hasText: 'notes' }).waitFor();
+    await page.click('nav[aria-label=Collections] a:has-text("ui_opts")');
+    await page.locator('tbody tr', { hasText: 'picked again' }).waitFor();
+    await notes();
+    const rows = await page.locator('tbody tr.clickable').allInnerTexts();
+    if (rows.length !== (await count('ui_opts')) || !rows.some((r) => r.includes('picked again'))) throw new Error(`the table of ui_opts shows ${JSON.stringify(rows)}`);
+
+    const logs = await holdFirst(/\/api\/logs\?/);
+    await page.click('nav[aria-label=System] a:has-text("Logs")');
+    await page.locator('h1', { hasText: 'Logs' }).waitFor();
+    const filtered = page.waitForResponse((r) => /\/api\/logs\?.*NONE/.test(r.url()));
+    await page.fill('input[name=filter]', "data.method = 'NONE'");
+    await page.keyboard.press('Enter');
+    await filtered;
+    await logs();
+    const entries = await page.locator('tbody tr.clickable').count();
+    if (entries !== 0) throw new Error(`the filter that nothing matches shows ${entries} entries`);
+    return 'a collection opened over another one, and a log filter';
   });
   await step('records: hide a column, then delete the ticked ones', async () => {
     await open('ui_opts');
@@ -1439,6 +1486,30 @@ try {
     } finally {
       await guest.close();
     }
+  });
+  await step('backups: one made by PocketBase is restored, and leads to the sign-in with its own superuser', async () => {
+    // the last step: the server has PocketBase's data from here on
+    const p = servers.pb;
+    const signedIn = await (await fetch(`${p.url}/api/collections/_superusers/auth-with-password`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity: p.email, password: p.password }) })).json();
+    const asPb = (path, init = {}) => fetch(p.url + path, { ...init, headers: { authorization: signedIn.token, 'content-type': 'application/json' } });
+    await asPb('/api/collections', { method: 'POST', body: JSON.stringify({ name: 'from_pocketbase', type: 'base', fields: [{ name: 'title', type: 'text' }] }) });
+    await asPb('/api/collections/from_pocketbase/records', { method: 'POST', body: JSON.stringify({ title: 'made in PocketBase' }) });
+    await asPb('/api/backups', { method: 'POST', body: JSON.stringify({ name: 'moved.zip' }) });
+    const { token } = await (await asPb('/api/files/token', { method: 'POST' })).json();
+    const bytes = Buffer.from(await (await fetch(`${p.url}/api/backups/moved.zip?token=${token}`)).arrayBuffer());
+    await page.click('nav[aria-label=System] a:has-text("Backups")');
+    await page.setInputFiles('input[name=upload]', { name: 'moved.zip', mimeType: 'application/zip', buffer: bytes });
+    const errorsBefore = consoleErrors.length;
+    await page.locator('tbody tr', { hasText: 'moved.zip' }).locator('button:has-text("Restore")').click();
+    await page.locator('[role=status]', { hasText: 'moved.zip is restored, with its own superusers.' }).waitFor({ timeout: 30_000 });
+    consoleErrors.push(...consoleErrors.splice(errorsBefore).filter((m) => !/status of 401/.test(m))); // the old session's
+    if (!page.url().endsWith('/_/#/login')) throw new Error(`the page is ${page.url()}`);
+    await page.fill('input[name=email]', p.email);
+    await page.fill('input[name=password]', p.password);
+    await page.click('button[type=submit]');
+    await page.locator('nav[aria-label=Collections] a', { hasText: 'from_pocketbase' }).click();
+    await page.locator('tbody td', { hasText: 'made in PocketBase' }).waitFor({ timeout: 10_000 });
+    return 'signed in with the superuser of PocketBase, whose collection and record are there';
   });
   report.functional.push({ name: 'console errors', ok: consoleErrors.length === 0, ms: 0, detail: consoleErrors.slice(0, 3).join(' | ') || 'none' });
   await context.close();

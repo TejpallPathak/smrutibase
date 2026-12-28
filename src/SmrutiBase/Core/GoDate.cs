@@ -185,10 +185,19 @@ internal static class GoDate
     /// <summary>
     /// Go's time.Parse(layout, value) with the instant in <paramref name="t"/>. With <paramref name="keepZone"/> false the
     /// date and clock read are taken as UTC whatever zone the value names (cast's re-dating of layouts without a numeric
-    /// zone). Zone names other than UTC and GMT±h count as offset 0, as Go does for a name the local zone doesn't have.
+    /// zone). A zone name counts as offset 0, but GMT±h moves the clock by its hours: Go reads the clock as UTC and shows it in
+    /// that zone, and cast takes what it shows ("00:00:00 GMT+3" is 03:00 UTC).
     /// </summary>
-    public static bool Parse(string layout, string value, bool keepZone, out GoInstant t) =>
-        Parse(layout, value, keepZone, out t, out _, out _, out _);
+    public static bool Parse(string layout, string value, bool keepZone, out GoInstant t)
+    {
+        if (!Parse(layout, value, keepZone, out t, out var offset, out var name, out var utc)) return false;
+        if (!keepZone && !utc && offset == -1) t = new(t.Sec + GmtOffset(name), t.Nsec);
+        return true;
+    }
+
+    /// <summary>The offset in seconds that the zone names GMT+h and GMT-h stand for; 0 for any other name.</summary>
+    internal static int GmtOffset(string name) =>
+        name.Length > 3 && name.StartsWith("GMT", StringComparison.Ordinal) && Atoi(name[3..], out var hours) ? hours * 3600 : 0;
 
     /// <summary>
     /// As <see cref="Parse(string, string, bool, out GoInstant)"/>, with the zone the value gave: a numeric offset in
@@ -479,13 +488,7 @@ internal static class GoDate
             if (day < 1 || day > DaysIn(month, year)) return Fail(": day out of range");
 
             var wall = DaysFromCivil(year, month, day) * 86400 + hour * 3600L + min * 60L + sec;
-            var offset = 0;
-            if (keepZone && !utcZone)
-            {
-                if (zoneOffset != -1) offset = zoneOffset;
-                else if (zoneName.Length > 3 && zoneName.StartsWith("GMT", StringComparison.Ordinal))
-                    offset = (Atoi(zoneName[3..], out var gmt) ? gmt : 0) * 3600;
-            }
+            var offset = keepZone && !utcZone && zoneOffset != -1 ? zoneOffset : 0;
             result = new GoInstant(wall - offset, nsec);
             return true;
         }

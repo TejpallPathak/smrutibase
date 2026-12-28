@@ -2,18 +2,19 @@
 // excluded entries (backups, its temporary folder, .notify, .autocert_cache, lost+found, and what an onBackupCreate
 // handler adds) and restores everything but the restore's exclude list. Section 1 lists the zip of a data folder with
 // extra files and folders, section 2 a zip whose handler changed the exclude list, section 3 the data folder after
-// restores (one of them with a handler that keeps a folder).
+// restores (one of them with a handler that keeps a folder). Section 2c has a link to a folder among them.
 // Usage: node tests/probe/backups-folder-probe.mjs [pb|sb]
 // Both keep a FILE.attrs sidecar beside each stored file and each local backup (the type, original name and MD5 the
 // filesystem stored with it), so the listings show them; a backup's MD5 is masked (the databases in it differ).
 // Left out of the listings: types.d.ts, which each server writes with its own version. Section 3 compares only on Linux and macOS: PocketBase refuses restores on
 // Windows ("restore is not supported on Windows"), and SmrutiBase restores in-process on every OS.
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inflateRawSync } from 'node:zlib';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
+import { zipEntries, zipRead } from '../lib/zip.mjs';
 
 const kind = process.argv[2] ?? 'pb';
 const hooksDir = mkdtempSync(join(tmpdir(), `${kind}-backup-hooks-`));
@@ -45,29 +46,6 @@ const put = (path, text) => {
   mkdirSync(join(dir, ...path.split('/').slice(0, -1)), { recursive: true });
   writeFileSync(join(dir, ...path.split('/')), text);
 };
-
-// The zip's central directory: each entry's name, method and size, in the zip's order.
-function zipEntries(buf) {
-  let eocd = buf.length - 22;
-  while (eocd >= 0 && buf.readUInt32LE(eocd) !== 0x06054b50) eocd--;
-  const count = buf.readUInt16LE(eocd + 10);
-  let off = buf.readUInt32LE(eocd + 16);
-  const out = [];
-  for (let i = 0; i < count; i++) {
-    const method = buf.readUInt16LE(off + 10);
-    const csize = buf.readUInt32LE(off + 20), usize = buf.readUInt32LE(off + 24);
-    const nlen = buf.readUInt16LE(off + 28), elen = buf.readUInt16LE(off + 30), clen = buf.readUInt16LE(off + 32);
-    const local = buf.readUInt32LE(off + 42);
-    out.push({ name: buf.toString('utf8', off + 46, off + 46 + nlen), method, csize, usize, local });
-    off += 46 + nlen + elen + clen;
-  }
-  return out;
-}
-function zipRead(buf, e) {
-  const start = e.local + 30 + buf.readUInt16LE(e.local + 26) + buf.readUInt16LE(e.local + 28);
-  const data = buf.subarray(start, start + e.csize);
-  return e.method === 0 ? data : inflateRawSync(data);
-}
 
 let ids = {};
 const mask = (s) => {
@@ -133,6 +111,25 @@ try {
     if (name.endsWith('.attrs')) text = text.replace(/"md5":"[^"]*"/, '"md5":"<md5>"');
     console.log(`  ${name}${name.endsWith('.attrs') ? ` ${text}` : ''}`);
   }
+
+  console.log('== 2c. a link to a folder');
+  // Neither server can put it in the zip, and neither leaves it out without a word: the backup fails. The reason is in
+  // the request log.
+  const linked = mkdtempSync(join(tmpdir(), `${kind}-linked-`));
+  writeFileSync(join(linked, 'a.txt'), 'on another disk');
+  symlinkSync(linked, join(dir, 'linked'), 'junction');
+  try {
+    await su.backups.create('linked.zip');
+    console.log('created');
+  } catch (e) {
+    console.log(`${e.status} ${JSON.stringify(e.response)}`);
+  }
+  unlinkSync(join(dir, 'linked'));
+  rmSync(linked, { recursive: true });
+  await logsStored(srv.url, su.authStore.token);
+  const [failed] = (await su.logs.getList(1, 1, { filter: 'data.status = 400 && data.url = "/api/backups"', sort: '-created' })).items;
+  console.log(`log: ${failed?.data.details.replace(join(dir, 'linked'), '<data folder>/linked')}`);
+  console.log(`backups: ${(await su.backups.getFullList()).map((b) => b.key).join(', ')}`);
 
   console.log('== 3. restores');
   // the data folder's files and the records after a restore (backups, the temporary folder and the databases left out)

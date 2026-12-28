@@ -19,11 +19,12 @@ const strictDelete = 'the engine words the error of a strict-mode delete itself 
 const goTrace = [/(\s|\\n)*goroutine \d+ \[running\].*?(?="|$)/g, '']; // the stack trace of a Go panic
 
 export const expected = {
-  'app-js': { seconds: 8, lines: 393, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
+  'app-js': { seconds: 8, lines: 396, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
   'api-preview': { seconds: 46, lines: 111, limit: 300 },
   'apple-secret': { seconds: 6, lines: 65 },
   'auth-options': { seconds: 9, lines: 212, anyOrder: [/^auth-methods with fields: /] },
   backups: { seconds: 16, lines: 48, mask: [[/"\d+ bytes"/, '"<size> bytes"']], why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
+  'backups-safety': { check: true, seconds: 11, lines: 45, args: [] },
   'backups-cron': { seconds: 91, ignore: [/^\d+s: /] }, // what it saw every 5 seconds; the RESULT line counts
   'backups-folder': { seconds: 72, lines: 40, why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
   batch: {
@@ -85,6 +86,7 @@ export const expected = {
     seconds: 6, lines: 364,
     why: ["a list's methods, a rule and a record's prototype aren't shown as goja shows them (RESULTS §8)", 'rare members of Go\'s own types that SmrutiBase has no counterpart for: a server\'s TLS settings, reflect.Type, a query\'s log functions'],
   },
+  'look-path-js': { seconds: 9, lines: 170 },
   'log-queue': { check: true, seconds: 25, args: ['sb', '20000'], alone: true },
   mail: { seconds: 23, lines: 2466 },
   memory: { check: true, seconds: 40, lines: 8, alone: true, args: ['sb', '--seconds=6', '--rounds=4'] },
@@ -93,6 +95,8 @@ export const expected = {
   'models-js': { seconds: 10, lines: 8000 },
   'go-templates-js': { seconds: 10, lines: 8000 },
   'structs-js': { seconds: 10, lines: 1200 },
+  'dates-js': { seconds: 5, lines: 1500 },
+  'dynamic-model-js': { seconds: 8, lines: 1700, why: ['reverse() of the rows of arrayOf(model): PocketBase gives one row twice and loses another (goja swaps two views of the same places); SmrutiBase reverses them'] },
   'http-answers-js': { seconds: 10, lines: 2200 },
   'smtp-answers': { seconds: 20, lines: 1400, why: ["a mail server's extensions count in any letter case, as RFC 5321 wants; Go knows only capitals and then sends without STARTTLS"] },
   oauth2: { seconds: 31, lines: 897 },
@@ -121,6 +125,7 @@ export const expected = {
   'otp-mfa': { seconds: 22, lines: 108 },
   'png-thumbs': { seconds: 6, lines: 24, mask: [[/ bytes=\d+/, '']], ignore: [/^(total bytes|first requests)/] },
   'public-files': { seconds: 5, lines: 34, why: ['Go reads content types from the Windows registry, which can name JavaScript differently'] },
+  'pocketbase-data': { check: true, seconds: 17, lines: 14, args: [] },
   'quoted-printable': { seconds: 5, lines: 267 },
   'rare-js': { seconds: 4, lines: 708 },
   ratelimit: { seconds: 17, lines: 96 },
@@ -134,6 +139,7 @@ export const expected = {
   settings: { seconds: 6, lines: 554 },
   'settings-edge': { seconds: 20, lines: 88, mask: [[/"execTime":[\d.e-]+/g, '"execTime":0']], why: ['a body of null makes PocketBase panic; SmrutiBase changes nothing'] },
   'slow-reads': { check: true, seconds: 12, alone: true, args: ['sb', '--most=50'] },
+  'storage-js': { seconds: 5, lines: 330 },
   'superuser-tools': {
     seconds: 16, lines: 163, anyOrder: [/^dry with \?fields: /],
     why: ['a transaction the SQL console leaves open is rolled back; PocketBase leaves it on a pooled connection, which reads old data'],

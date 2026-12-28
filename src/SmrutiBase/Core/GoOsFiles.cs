@@ -247,19 +247,14 @@ internal static partial class GoOs
         return CodeOf(e) is { } code ? GoErrno.Of(code) : GoErrno.Of(5);
     }
 
-    // ENOENT, or ENOTDIR when one of the path's folders is a file
+    // Why a path isn't there: ENOENT, ENOTDIR when one of its folders is a file, ENAMETOOLONG, ... It asks with readlink,
+    // because Lstatat comes back here where the system refuses statx.
     internal static int MissingErrno(string path)
     {
-        var dir = GoFilepath.Dir(path);
-        while (dir.Length > 0 && dir != "." && dir != "/")
-        {
-            if (File.Exists(dir)) return 20;
-            if (Directory.Exists(dir)) break;
-            var up = GoFilepath.Dir(dir);
-            if (up == dir) break;
-            dir = up;
-        }
-        return 2;
+        try { GoUnixAt.Readlinkat(null, path); }
+        catch (GoErrno e) when (e.Code != 22) { return e.Code; }
+        catch (GoErrno) { } // EINVAL: it is there, and isn't a link
+        return 2; // a link whose target is missing
     }
 
     // ---- open --------------------------------------------------------------------------------------------------------
@@ -339,19 +334,7 @@ internal static partial class GoOs
             if (!GoWin.CreateDirectory(name, 0)) throw new GoPathError("mkdir", name, GoErrno.Of(GoWin.LastError));
             return;
         }
-        if (name.Length == 0) throw new GoPathError("mkdir", name, GoErrno.Of(2));
-        if (Path.Exists(name) || File.Exists(name) || Directory.Exists(name)) throw new GoPathError("mkdir", name, GoErrno.Of(17));
-        var parent = GoFilepath.Dir(name);
-        if (!Directory.Exists(parent))
-            throw new GoPathError("mkdir", name, GoErrno.Of(File.Exists(parent) ? 20 : MissingErrno(name)));
-        try
-        {
-            Directory.CreateDirectory(name, (UnixFileMode)(perm & 0xFFF));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new GoPathError("mkdir", name, UnixErrno(e, name));
-        }
+        if (UnixCall(() => GoUnixAt.Mkdirat(null, name, perm & 0xFFF)) is { } err) throw new GoPathError("mkdir", name, err);
     }
 
     /// <summary>os.MkdirAll (Go 1.27): Stat first, then the parent, then Mkdir, with the Lstat double check.</summary>
@@ -424,42 +407,25 @@ internal static partial class GoOs
         throw new GoPathError("remove", name, rmdirErr.Code != 20 ? rmdirErr : unlinkErr);
     }
 
-    // unlink(2): the error, or null when the file or link is gone. For a folder EISDIR on Linux, EPERM on macOS.
-    static GoErrno? UnixUnlink(string name)
+    // One system call of GoUnixAt: the system's own error, or null.
+    static GoErrno? UnixCall(Action call)
     {
-        if (name.Length == 0) return GoErrno.Of(2);
-        if (name.Contains('\0')) return GoErrno.Of(22);
-        var isLink = new FileInfo(name).LinkTarget is not null;
-        if (!isLink && Directory.Exists(name)) return GoErrno.Of(OperatingSystem.IsMacOS() ? 1 : 21);
-        if (!isLink && !File.Exists(name)) return GoErrno.Of(MissingErrno(name));
         try
         {
-            File.Delete(name);
+            call();
             return null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (GoErrno e)
         {
-            return UnixErrno(ex, name);
+            return e;
         }
     }
 
+    // unlink(2): the error, or null when the file or link is gone. For a folder EISDIR on Linux, EPERM on macOS.
+    static GoErrno? UnixUnlink(string name) => UnixCall(() => GoUnixAt.Unlinkat(null, name, isFolder: false));
+
     // rmdir(2): the error, or null when the folder is gone; ENOTDIR for a file
-    static GoErrno? UnixRmdir(string name)
-    {
-        if (name.Length == 0) return GoErrno.Of(2);
-        if (name.Contains('\0')) return GoErrno.Of(22);
-        if (new FileInfo(name).LinkTarget is not null || File.Exists(name)) return GoErrno.Of(20);
-        if (!Directory.Exists(name)) return GoErrno.Of(MissingErrno(name));
-        try
-        {
-            Directory.Delete(name, recursive: false);
-            return null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return UnixErrno(ex, name);
-        }
-    }
+    static GoErrno? UnixRmdir(string name) => UnixCall(() => GoUnixAt.Unlinkat(null, name, isFolder: true));
 
     /// <summary>os.RemoveAll (Go's removeall_at): nothing for "" or a missing path, EINVAL for a path ending in ".".</summary>
     public static void RemoveAll(string path)
@@ -597,24 +563,7 @@ internal static partial class GoOs
             if (newPath == oldPath || !same) throw Fail(EExist());
             if (from == to) return;
         }
-        // rename(2)
-        if (oldPath.Length == 0 || newPath.Length == 0) throw Fail(GoErrno.Of(2));
-        if (oldPath.Contains('\0') || newPath.Contains('\0')) throw Fail(EInval());
-        try
-        {
-            if (UnixIsFolder(oldPath))
-            {
-                if (File.Exists(newPath)) throw Fail(GoErrno.Of(20));
-                Directory.Move(oldPath, newPath);
-                return;
-            }
-            if (!File.Exists(oldPath) && new FileInfo(oldPath).LinkTarget is null) throw Fail(GoErrno.Of(MissingErrno(oldPath)));
-            File.Move(oldPath, newPath, overwrite: true);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw Fail(UnixErrno(e, oldPath));
-        }
+        if (UnixCall(() => GoUnixAt.Renameat(null, oldPath, null, newPath)) is { } error) throw Fail(error);
     }
 
     // a folder itself, not a link to one

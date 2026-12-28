@@ -1,6 +1,7 @@
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { ClientResponseError } from 'pocketbase';
 import { errorText, Pb } from './pb';
 
 /** Shape of GET /api/backups items (the SDK does not export its own type). */
@@ -24,7 +25,7 @@ interface BackupFileInfo {
         <button class="primary" [disabled]="busy()" (click)="create()">{{ busy() ? 'Working…' : 'Create backup' }}</button>
       </div>
     </header>
-    <p class="muted">A backup is a zip of the database (copied with SQLite's online backup API, so the app keeps running), the request log and uploaded files. Restoring replaces all of them with the backup's content.</p>
+    <p class="muted">A backup is a zip of the database (copied with SQLite's online backup API, so the app keeps running), the request log and uploaded files. Restoring replaces all of them with the backup's content. A backup made by PocketBase 0.23 or newer can be uploaded and restored too.</p>
     @if (schedule(); as s) {
       <p class="muted" data-schedule>@if (s.cron) { Automatic backups: <code>{{ s.cron }}</code> (UTC), the newest {{ s.keep }} kept. } @else { Automatic backups are off. } <a routerLink="/settings">Change</a></p>
     }
@@ -64,6 +65,7 @@ interface BackupFileInfo {
 })
 export class Backups implements OnInit {
   private readonly pb = inject(Pb);
+  private readonly router = inject(Router);
   readonly items = signal<BackupFileInfo[]>([]);
   readonly schedule = signal<{ cron: string; keep: number } | null>(null);
   readonly busy = signal(false);
@@ -91,7 +93,7 @@ export class Backups implements OnInit {
     this.message.set('');
     try {
       this.message.set(await action());
-      await this.load();
+      if (this.pb.isSuperuser()) await this.load();
     } catch (err) {
       this.error.set(errorText(err));
     } finally {
@@ -133,9 +135,18 @@ export class Backups implements OnInit {
   }
 
   restore(key: string): Promise<void> {
-    if (!confirm(`Restore ${key}? All current data, logs and files are replaced with the backup's content.`)) return Promise.resolve();
+    if (!confirm(`Restore ${key}? All current data, logs, files and superusers are replaced with the backup's content.`)) return Promise.resolve();
     return this.run(async () => {
       await this.pb.client.backups.restore(key);
+      try {
+        await this.pb.client.collection('_superusers').authRefresh();
+      } catch (err) {
+        if (!(err instanceof ClientResponseError) || err.status !== 401) throw err;
+        // the superuser of this session isn't in the backup, or has another password there
+        this.pb.signOut();
+        await this.router.navigateByUrl('/login', { state: { notice: `${key} is restored, with its own superusers. Sign in with one of them.` } });
+        return '';
+      }
       await Promise.all([this.pb.loadCollections(), this.pb.loadSettings()]);
       return `Restored ${key}.`;
     });

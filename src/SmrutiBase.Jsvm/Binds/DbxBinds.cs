@@ -273,33 +273,50 @@ internal static class DbxBinds
     // A DynamicModel: its fields are the object's own accessors (see DefineFields); the prototype has nothing.
     static readonly JsClass<DbxStruct> DynamicModelClass = new("DynamicModel");
 
-    // arrayOf(model): a real array of the slice's items, standing for the slice.
-    static readonly JsClass<GoSlice> SliceClass = new JsClass<GoSlice>("Slice").ArrayOf(s => s.Items);
+    // arrayOf(model): the slice itself, so what a script does to the rows of a query (sort, push, rows[0] = ...) is what
+    // e.json and every other Go function gets.
+    static readonly JsClass<GoSlice> SliceClass = new JsClass<GoSlice>("Slice")
+        .SliceOf(s => s.Items, new("*[]model", JsConvert.Export, null, LiveViews.ToJs, s => ((GoSlice)s).Items)
+        {
+            Convert = (vm, s, v, current) =>
+            {
+                var elem = ((GoSlice)s).Elem;
+                var made = current ?? elem.Zero();
+                return Assign(vm, elem, v, made, x => made = x) is { } error ? throw new JsErrorException(JsErrorKind.TypeError, "Go type conversion error: " + error) : made;
+            },
+            ZeroFor = s => ((GoSlice)s).Elem.Zero(),
+        });
 
     // A pointer (the null helpers, a pointer field once set): its JSON is the value's, and a number, string or boolean
     // is its value in an expression, as goja's wrapper of one is.
     static readonly JsClass<GoPtr> PtrClass = new JsClass<GoPtr>("Ptr")
         .Method("valueOf", 0, (c, p) => p.Value is string or long or double or bool ? c.Return(p.Value) : c.Vm.Dup(c.This))
-        .Method("toString", 0, (c, p) => c.Vm.NewString(p.Value is string or long or bool ? GoCast.ToString(p.Value)
-            : p.Value is double d ? JsConvert.Format(d) : "[object Object]"))
+        .Method("toString", 0, (c, p) => c.Vm.NewString(p.Value switch
+        {
+            string or bool => GoCast.ToString(p.Value),
+            long or double => c.Vm.ToNetString(JSValue.Float64(Convert.ToDouble(p.Value))), // as JavaScript writes the number
+            _ => "[object Object]",
+        }))
         .Json(p => p.MarshalGoJson());
 
     // types.JSONMap[any]: its methods only (goja doesn't show a named map type's entries); its JSON is the map's.
-    static readonly JsClass<GoJsonMap> JsonMapClass = new JsClass<GoJsonMap>("JSONMap")
-        .Method("get", 1, (c, m) => c.Return(m.Map is { } map && map.TryGetValue(c.String(0), out var v) ? v : null))
+    static readonly JsClass<GoJsonMap> JsonMapClass = MapMembers(new JsClass<GoJsonMap>("JSONMap"), m => m);
+
+    static JsClass<T> MapMembers<T>(JsClass<T> c, Func<T, GoJsonMap> of) => c
+        .Method("get", 1, (c, m) => c.Return(of(m).Map is { } map && map.TryGetValue(c.String(0), out var v) ? v : null))
         .Action("set", 2, (c, m) =>
         {
             var key = c.String(0);
             var value = Norm(c.AnyMarkingFunctions(1));
-            if (m.Map is null) throw new GoPanicException("assignment to entry in nil map");
-            m.Map[key] = value;
+            if (of(m).Map is not { } map) throw new GoPanicException("assignment to entry in nil map");
+            map[key] = value;
         })
-        .Method("string", 0, (c, m) => c.Vm.NewString(m.Json()))
-        .Method("value", 0, (c, m) => c.Vm.NewString(m.Json()))
-        .Action("scan", 1, ScanMap)
-        .MarshalJson(m => m.Json())
-        .Stringer(m => m.Json())
-        .Json(m => m.Json());
+        .Method("string", 0, (c, m) => c.Vm.NewString(of(m).Json()))
+        .Method("value", 0, (c, m) => c.Vm.NewString(of(m).Json()))
+        .Action("scan", 1, (c, m) => ScanMap(c, of(m)))
+        .MarshalJson(m => of(m).Json())
+        .Stringer(m => of(m).Json())
+        .Json(m => of(m).Json());
 
     // JSONMap.Scan: the JSON's entries over the map's own; a map that couldn't be read is empty
     static void ScanMap(JsCall c, GoJsonMap m)
@@ -327,14 +344,44 @@ internal static class DbxBinds
 
     static readonly GoShape MapShape = GoShape.Map(GoShape.Any, "types.JSONMap[interface {}]");
 
-    // types.JSONArray[any]: an array of its items.
-    static readonly JsClass<GoJsonArray> JsonArrayClass = new JsClass<GoJsonArray>("JSONArray")
-        .ArrayOf(a => a.Items ?? (System.Collections.IEnumerable)Array.Empty<object?>());
+    // types.JSONArray[any]: the list itself, so a script can change it in place, with the type's own methods.
+    static readonly JsClass<GoJsonArray> JsonArrayClass = ListMembers(new JsClass<GoJsonArray>("JSONArray"), DbxType.JsonArray.Name, a => a);
+
+    static JsClass<T> ListMembers<T>(JsClass<T> c, string goType, Func<T, GoJsonArray> of) => c
+        .SliceOf(a => of(a).Items ?? [], new(goType, (vm, v) => Norm(JsConvert.ExportMarkingFunctions(vm, v)), () => null, LiveViews.ToJs, a => of((T)a).Items ??= []))
+        .Action("scan", 1, (c, a) => ScanArray(c, of(a)))
+        .Method("string", 0, (c, a) => c.Vm.NewString(of(a).Json()))
+        .Method("value", 0, (c, a) => c.Vm.NewString(of(a).Json()))
+        .MarshalJson(a => of(a).Json())
+        .Stringer(a => of(a).Json());
+
+    // JSONArray.Scan: the JSON's items instead of the list's own
+    static void ScanArray(JsCall c, GoJsonArray a)
+    {
+        var data = c.Any(0) switch
+        {
+            null => [],
+            string s => System.Text.Encoding.UTF8.GetBytes(s),
+            byte[] b => b,
+            _ => throw new GoError("failed to unmarshal JSONArray value: " + CommandBinds.Sprintf("%q", c, 0)),
+        };
+        using var doc = ModelBinds.DecodeJson(data.Length == 0 ? "[]"u8.ToArray() : data, ArrayShape);
+        a.Items = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array ? [.. doc.RootElement.EnumerateArray().Select(x => GoCast.Plain(x))] : null;
+    }
+
+    static readonly GoShape ArrayShape = GoShape.Slice(GoShape.Any, DbxType.JsonArray.Name);
+
+    // The pointers that nullArray() and nullObject() give show the list and the map behind them, as goja shows a pointer.
+    static readonly JsClass<GoPtr> ArrayPtrClass = ListMembers(new JsClass<GoPtr>("JSONArray", register: false), "*" + DbxType.JsonArray.Name,
+        p => p.Value as GoJsonArray ?? (GoJsonArray)(p.Value = new GoJsonArray(null)));
+    static readonly JsClass<GoPtr> MapPtrClass = MapMembers(new JsClass<GoPtr>("JSONMap", register: false),
+        p => p.Value as GoJsonMap ?? (GoJsonMap)(p.Value = new GoJsonMap(null)));
 
     /// <summary>Registers the classes before any VM is made.</summary>
     public static void Init()
     {
         DbxHookBinds.Init();
+        PtrClass.Variant = p => ((GoPtr)p).Elem.Kind switch { GoKind.JsonArray => ArrayPtrClass, GoKind.JsonMap => MapPtrClass, _ => null };
         GC.KeepAlive(RawDbClass);
         GC.KeepAlive(HashExpClass);
         GC.KeepAlive(LikeExpClass);
@@ -725,22 +772,13 @@ internal static class DbxBinds
         if (c.Vm.GetHost(c[index]) is Rec) c.Vm.SetHost(c[index], found);
     }
 
-    // all() and column(): the slice the array stands for is filled, then the array shows it (also after an error,
-    // as Go's slice keeps what was appended).
+    // all() and column() add to the slice that the list shows
     internal static JSValue Fill(JsCall c, Action<object?> fill) => Fill(c, 0, fill);
 
     /// <summary>As <see cref="Fill(JsCall, Action{object})"/> for another argument than the first.</summary>
     internal static JSValue Fill(JsCall c, int index, Action<object?> fill)
     {
-        var target = c.Any(index);
-        try
-        {
-            fill(target);
-        }
-        finally
-        {
-            if (target is GoSlice slice && c.Vm.IsArray(c[index])) JsRuntime.Of(c.Vm).FillArray(c[index], slice.Items);
-        }
+        fill(c.Any(index));
         return JSValue.Undefined;
     }
 
@@ -808,6 +846,7 @@ internal static class DbxBinds
                 Dictionary<string, object?> map => (DbxType.JsonMap, (object?)new GoJsonMap(Reparse(map, isMap: true) as Dictionary<string, object?>)),
                 List<object?> list => (DbxType.JsonArray, new GoJsonArray(Reparse(list, isMap: false) as List<object?>)),
                 GoPtr or DbxStruct or Rec or Collection or GoSlice => (GoTypes.TypeOf(value)!, null),
+                DateTime date => (DbxType.Time, GoTime.From(date)),
                 _ => (GoTypes.TypeOf(value)!, value),
             };
             fields[i] = new DbxField(key, goName, JsName(goName), type, def);
@@ -907,7 +946,7 @@ internal static class DbxBinds
                 set = vm.NewFunction("set", 1, (v, th, args) =>
                 {
                     if (v.GetHost(th) is DbxStruct s && s.Shape.ByKey.TryGetValue(key, out var i))
-                        s.Values[i] = FieldValue(v, s.Shape.Fields[i].Type, JsVm.Arg(args, 0));
+                        if (Assign(v, s.Shape.Fields[i].Type, JsVm.Arg(args, 0), s.Values[i], x => s.Values[i] = x) is { } error) FilesystemBinds.Fail(v, error);
                     return JSValue.Undefined;
                 });
             }
@@ -931,47 +970,136 @@ internal static class DbxBinds
         }
     }
 
-    // goja's conversion of an assigned value to the field's Go type.
-    static object? FieldValue(JsVm vm, DbxType t, JSValue v)
+    /// <summary>
+    /// goja's conversion of an assigned value to the Go type of a field or an element: null and undefined give the type's zero
+    /// value; for a value that is none of the type, what goja says, and nothing is set.
+    /// </summary>
+    static string? Assign(JsVm vm, DbxType t, JSValue v, object? current, Action<object?> set)
     {
+        string Wrong() => "could not convert " + SecurityBinds.GoString(vm, v) + " to " + t.Name;
         switch (t.Kind)
         {
             case GoKind.String:
-                return vm.ToNetString(v);
+                set(v.IsNullish ? "" : SecurityBinds.GoString(vm, v));
+                return null;
             case GoKind.Int64:
-            {
-                var d = vm.ToNumber(v);
-                if (double.IsNaN(d)) return 0L;
-                if (d >= 9.2233720368547758E18) return long.MaxValue;
-                if (d <= -9.2233720368547758E18) return long.MinValue;
-                return (long)d;
-            }
+                set(JsConvert.Int(vm, v));
+                return null;
             case GoKind.Float64:
-                return vm.ToNumber(v);
+                set(v.IsNullish ? 0d : vm.ToNumber(v));
+                return null;
             case GoKind.Bool:
-                return vm.ToBoolean(v);
+                set(vm.ToBoolean(v));
+                return null;
+            case GoKind.Time:
+                return TimeBinds.Assign(vm, v, (GoTime)current!, x => set(x));
+            case GoKind.DateTime:
+                if (v.IsNullish) set(GoInstant.Zero);
+                else if (vm.GetHost(v) is GoInstant date) set(date);
+                else if (!v.IsObject) return Wrong();
+                return null; // another object has nothing that a DateTime shows, so the field stays
+            case GoKind.Record or GoKind.Collection:
+                if (v.IsNullish) set(null);
+                else if (vm.GetHost(v) is { } model && (t.Kind == GoKind.Record ? model is Rec : model is Collection)) set(model);
+                else return Wrong();
+                return null;
             case GoKind.Ptr:
-                if (v.IsNullish) return null;
-                if (vm.GetHost(v) is GoPtr p && p.Elem.Name == t.Elem!.Name) return p;
-                return new GoPtr(t.Elem!, FieldValue(vm, t.Elem!, v));
+                return AssignPointer(vm, t.Elem!, v, current, set);
             case GoKind.JsonMap:
-                return Norm(JsConvert.ExportMarkingFunctions(vm, v)) switch
+                if (v.IsNullish) set(new GoJsonMap(null));
+                else if (vm.GetHost(v) is GoJsonMap same) set(same);
+                else if (!v.IsObject) return Wrong();
+                else if (vm.ProxyGoValue(v) is Dictionary<string, object?> shared) set(new GoJsonMap(shared));
+                else
                 {
-                    null => new GoJsonMap(null),
-                    GoJsonMap m => m,
-                    Dictionary<string, object?> d => new GoJsonMap(d),
-                    var other => throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + GoTypes.NameOf(other, deref: false) + " to " + t.Name),
-                };
+                    var map = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    vm.ForEachEntry(v, (key, item) => map[SecurityBinds.GoString(vm, key)] = Norm(JsConvert.ExportMarkingFunctions(vm, item)));
+                    set(new GoJsonMap(map));
+                }
+                return null;
+            case GoKind.JsonArray or GoKind.Slice when v.IsNullish:
+                set(t.Zero());
+                return null;
             case GoKind.JsonArray:
-                return Norm(JsConvert.ExportMarkingFunctions(vm, v)) switch
+                var list = new List<object?>();
+                if (EachElement(vm, v, t.Name, (item, _) => list.Add(Norm(JsConvert.ExportMarkingFunctions(vm, item)))) is { } error) return error;
+                set(new GoJsonArray(list));
+                return null;
+            case GoKind.Slice when t.Elem is { Kind: not GoKind.Interface } elem:
+                // the elements after a wrong one stay the zero value; only an array's error says which one it was
+                var items = new List<object?>();
+                string? wrong = null;
+                if (EachElement(vm, v, t.Name, (item, i) =>
                 {
-                    null => new GoJsonArray(null),
-                    GoJsonArray a => a,
-                    List<object?> l => new GoJsonArray(l),
-                    var other => throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + GoTypes.NameOf(other, deref: false) + " to " + t.Name),
-                };
+                    var made = elem.Zero();
+                    if (wrong is null && Assign(vm, elem, item, made, x => made = x) is { } why)
+                        wrong = vm.IsArray(v) ? ElementError(vm, item, t.Name, i) + why : why;
+                    items.Add(made);
+                }) is { } notList) return notList;
+                set(new GoSlice(elem) { Items = items });
+                return wrong;
             default:
-                return Norm(JsConvert.ExportMarkingFunctions(vm, v));
+                set(Norm(JsConvert.ExportMarkingFunctions(vm, v)));
+                return null;
         }
+    }
+
+    // A pointer: null for null, a pointer of the type as it is; anything else goes into what the pointer points to, which is
+    // made when there is none. A pointer to a struct, a slice or a model is the struct, the slice or the model itself here.
+    static string? AssignPointer(JsVm vm, DbxType elem, JSValue v, object? current, Action<object?> set)
+    {
+        if (v.IsNullish)
+        {
+            set(null);
+            return null;
+        }
+        if (elem.Kind is GoKind.Record or GoKind.Collection) return Assign(vm, elem, v, current, set);
+        var given = vm.GetHost(v) ?? vm.GetGoValue(v) ?? vm.ProxyGoValue(v);
+        if (elem is { Kind: GoKind.Struct, Shape: { } shape })
+        {
+            if (given is DbxStruct same && same.Shape.Type.Name == elem.Name)
+            {
+                set(same);
+                return null;
+            }
+            var target = current as DbxStruct ?? DbxStruct.Zero(shape);
+            set(target);
+            if (!v.IsObject) return "could not convert " + SecurityBinds.GoString(vm, v) + " to " + elem.Name;
+            for (var i = 0; i < shape.Fields.Length; i++)
+            {
+                var (field, at) = (shape.Fields[i], i);
+                if (!vm.Has(v, field.JsName)) continue;
+                var value = vm.Get(v, field.JsName);
+                try
+                {
+                    if (Assign(vm, field.Type, value, target.Values[at], x => target.Values[at] = x) is { } error)
+                        return "could not convert struct value " + SecurityBinds.GoString(vm, value) + " to " + field.Type.Name + " for field " + field.GoName + ": " + error;
+                }
+                finally
+                {
+                    vm.Free(value);
+                }
+            }
+            return null;
+        }
+        if (elem is { Kind: GoKind.Slice, Elem: { } item })
+        {
+            if (given is GoSlice taken && taken.Elem.Name == item.Name)
+            {
+                set(taken);
+                return null;
+            }
+            var slice = current as GoSlice ?? new GoSlice(item);
+            set(slice);
+            return Assign(vm, elem, v, slice, x => slice.Items = ((GoSlice)x!).Items);
+        }
+        if (given is GoPtr p && p.Elem.Name == elem.Name)
+        {
+            set(p);
+            return null;
+        }
+        var pointer = current as GoPtr ?? new GoPtr(elem, elem.Zero());
+        set(pointer);
+        return Assign(vm, elem, v, pointer.Value, x => pointer.Value = x);
     }
 }
