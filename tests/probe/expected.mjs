@@ -86,6 +86,7 @@ export const expected = {
     seconds: 6, lines: 364,
     why: ["a list's methods, a rule and a record's prototype aren't shown as goja shows them (RESULTS §8)", 'rare members of Go\'s own types that SmrutiBase has no counterpart for: a server\'s TLS settings, reflect.Type, a query\'s log functions'],
   },
+  'look-path-js': { seconds: 9, lines: 170 },
   'log-queue': { check: true, seconds: 25, args: ['sb', '20000'], alone: true },
   mail: { seconds: 23, lines: 2466 },
   memory: { check: true, seconds: 40, lines: 8, alone: true, args: ['sb', '--seconds=6', '--rounds=4'] },
@@ -136,7 +137,7 @@ export const expected = {
   settings: { seconds: 6, lines: 554 },
   'settings-edge': { seconds: 20, lines: 88, mask: [[/"execTime":[\d.e-]+/g, '"execTime":0']], why: ['a body of null makes PocketBase panic; SmrutiBase changes nothing'] },
   'slow-reads': { check: true, seconds: 12, alone: true, args: ['sb', '--most=50'] },
-  'storage-js': { seconds: 5, lines: 338 },
+  'storage-js': { seconds: 5, lines: 330 },
   'superuser-tools': {
     seconds: 16, lines: 163, anyOrder: [/^dry with \?fields: /],
     why: ['a transaction the SQL console leaves open is rolled back; PocketBase leaves it on a pooled connection, which reads old data'],

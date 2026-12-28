@@ -47,6 +47,23 @@ public sealed class GoOsTests : IDisposable
     }
 
     [Fact]
+    public void Names_that_the_system_refuses_give_its_own_error()
+    {
+        var longName = At(new string('x', 300));
+        var tooLong = On("The filename, directory name, or volume label syntax is incorrect.", "file name too long");
+        Assert.Equal($"mkdir <W>/{longName[(_dir.Length + 1)..]}: {tooLong}", Error(() => GoOs.Mkdir(longName, 0x1FF)));
+        Assert.Equal($"remove <W>/{longName[(_dir.Length + 1)..]}: {tooLong}", Error(() => GoOs.RemovePath(longName)));
+        Assert.EndsWith(": " + tooLong, Error(() => GoOs.RenamePath(File_("short.txt"), longName)));
+        Assert.EndsWith(": " + tooLong, Error(() => GoOs.StatInfo(longName)));
+        Assert.EndsWith(": " + On("The system cannot find the path specified.", "not a directory"), Error(() => GoOs.StatInfo(At("short.txt/a"))));
+        foreach (var call in new Action[] { () => GoOs.Mkdir(At("a\0b"), 0x1FF), () => GoOs.MkdirAll(At("a\0b"), 0x1FF), () => GoOs.RemovePath(At("a\0b")), () => GoOs.RenamePath(At("short.txt"), At("a\0b")) })
+            Assert.EndsWith(": invalid argument", Error(call));
+        Assert.Equal("mkdir <W>/none/a: " + On("The system cannot find the path specified.", "no such file or directory"), Error(() => GoOs.Mkdir(At("none/a"), 0x1FF)));
+        Assert.Equal("mkdir <W>/short.txt: " + On("Cannot create a file when that file already exists.", "file exists"), Error(() => GoOs.Mkdir(At("short.txt"), 0x1FF)));
+        Assert.Equal("mkdir <W>/short.txt/a: " + On("The system cannot find the path specified.", "not a directory"), Error(() => GoOs.Mkdir(At("short.txt/a"), 0x1FF)));
+    }
+
+    [Fact]
     public void Every_call_takes_a_path_beyond_the_260_characters_of_Windows()
     {
         var deep = _dir + string.Concat(Enumerable.Range(0, 12).Select(i => $"/a-folder-with-a-long-name-{i:00}"));

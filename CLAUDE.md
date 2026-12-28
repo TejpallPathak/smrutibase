@@ -212,7 +212,7 @@ node tools/build-sqlite.mjs --rid=win-x64                       # Windows only: 
 dotnet publish src/SmrutiBase.Server -c Release -r win-x64 -o artifacts/smrutibase-win-x64   # must print zero IL/AOT warnings
 (cd tests && npm ci)
 dotnet test --project tests/unit -c Release                     # expect "failed: 0"
-node tests/probe/run.mjs                                        # expect "Probes: all 97 passed"; --only=<name> for one
+node tests/probe/run.mjs                                        # expect "Probes: all 98 passed"; --only=<name> for one
 node tests/compat/compat.mjs                                    # expect "Identical: 488/488; known gaps: 0; same status code: 488/488"
 node tests/hooks/hooks.mjs                                      # expect "Identical: 186/186; same status code: 186/186"
 node tests/jshooks/jshooks.mjs                                  # expect "Identical: 197/198; known differences: 1; same status code: 198/198"
