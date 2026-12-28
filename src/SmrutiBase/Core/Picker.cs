@@ -83,7 +83,7 @@ internal sealed partial class Picker
                 open.Push((itemFields, false));
             }
             else if (pick.Modifier is { } excerpt && reader.TokenType == JsonTokenType.String) w.WriteStringValue(excerpt.Apply(reader.GetString()!));
-            else Copy(ref reader, w);
+            else Json.Copy(ref reader, w, decoded: true);
 
             // on to the next value to write
             while (true)
@@ -120,28 +120,6 @@ internal sealed partial class Picker
     // `ahead` is a copy: the caller's reader stays where it is.
     private static bool StartsWithObject(Utf8JsonReader ahead) =>
         ahead.TokenType == JsonTokenType.StartArray && ahead.Read() && ahead.TokenType == JsonTokenType.StartObject;
-
-    // The value the reader is at, up to its last token.
-    private static void Copy(ref Utf8JsonReader reader, Utf8JsonWriter w)
-    {
-        for (var depth = reader.CurrentDepth; ; reader.Read())
-        {
-            switch (reader.TokenType)
-            {
-                case JsonTokenType.StartObject: w.WriteStartObject(); continue;
-                case JsonTokenType.StartArray: w.WriteStartArray(); continue;
-                case JsonTokenType.PropertyName: w.WritePropertyName(reader.GetString()!); continue;
-                case JsonTokenType.EndObject: w.WriteEndObject(); break;
-                case JsonTokenType.EndArray: w.WriteEndArray(); break;
-                case JsonTokenType.String when !reader.ValueIsEscaped: w.WriteStringValue(reader.ValueSpan); break;
-                case JsonTokenType.String: w.WriteStringValue(reader.GetString()); break;
-                case JsonTokenType.Number: w.WriteRawValue(reader.ValueSpan, skipInputValidation: true); break;
-                case JsonTokenType.True or JsonTokenType.False: w.WriteBooleanValue(reader.TokenType == JsonTokenType.True); break;
-                default: w.WriteNullValue(); break;
-            }
-            if (reader.CurrentDepth == depth) return;
-        }
-    }
 
     /// <summary>The picker of a request's ?fields= (its first value, as Go's Query().Get reads it).</summary>
     public static Picker? FromQuery(IQueryCollection query) => Parse(query["fields"] is { Count: > 0 } v ? v[0] : null);

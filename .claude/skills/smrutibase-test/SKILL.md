@@ -13,8 +13,9 @@ Every test starts its own throwaway servers on free `127.0.0.1` ports, with temp
 node tools/check.mjs --pr                    # before every push (D24): the guard, the build, then everything CI runs, in parallel
 node tools/check.mjs                         # build + the same tests one by one, stops at the first failure
 node tools/check.mjs --no-build              # tests only, on the existing build
-node tools/check.mjs --only=unit,compat      # chosen steps: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations, https, skill, probes, sample, admin, frontends
+node tools/check.mjs --only=unit,compat      # chosen steps: pocketbase, admin-ui, quickjs, sqlite, publish, unit, tools, jsvm, compat, routes, jshooks, migrations, https, skill, probes, fuzz, storm, sample, admin, frontends
 node tests/probe/run.mjs --only=dbx,views    # chosen probes (--list shows them all)
+node tests/fuzz/fuzz.mjs --seed=7 --count=1000   # look for mistakes: random requests to both servers (--areas=filters,rules)
 node tools/steady.mjs --probes=dbx --rounds=10   # many times, on 4, 2 and 1 CPUs in turn: does it need luck? (--changed, --probes=all, --suites=admin, --unit=GoOsTests)
 ```
 
@@ -26,7 +27,9 @@ To test another binary, set `SMRUTIBASE_EXE=<path>`. To test another PocketBase,
 |---|---|---|
 | unit | `failed: 0` | `tests/unit` (xUnit v3): PocketBase's own Go test tables on the ports, crypto against published vectors and the platform, hooks and cron, file types, the database layer, one version number, and that documents and skills name what exists. One class: `dotnet test --project tests/unit -c Release --filter-class "*PickerTests"` |
 | tools | `fail 0` | `node --test "tests/tools/*.test.mjs"`: the tools' own tests, and the admin UI's functions that need no browser |
-| probes | `Probes: all 101 passed` | `tests/probe/run.mjs`: every probe on both servers, compared line by line. Both outputs of a failing one are in `artifacts/probes/` |
+| fuzz | `Fuzz: 0 kinds of differences` | `tests/fuzz/fuzz.mjs`: about 7,000 random requests from seed 1 to both servers. A difference shows its step, the request and both answers. Put the shortest request that shows a mistake into the probe of its feature |
+| storm | `Storm: all held` | `tests/fuzz/storm.mjs`: 24 clients at once while fields, settings and backups change; then records, files and counted numbers must be right. `STORM_WHY=1` explains files without a record |
+| probes | `Probes: all 107 passed` | `tests/probe/run.mjs`: every probe on both servers, compared line by line. Both outputs of a failing one are in `artifacts/probes/` |
 | compat | `Identical: 488/488; known gaps: 0; same status code: 488/488` | No known gaps. Any difference is a bug, unless you add it to `knownGaps` in `tests/compat/compat.mjs` with its reason |
 | routes | `Identical: 186/186; same status code: 186/186` | `tests/hooks/hooks.mjs`: the same custom routes, middlewares, request hooks, `OnRecordEnrich`, bootstrap/terminate hooks, cron jobs and App/record API calls as a `pb_hooks` file on PocketBase and as a C# host (`tests/hooks/host`) on SmrutiBase. The terminate step runs only off Windows (SIGTERM); on Windows use `tests/probe/terminate-probe.mjs` |
 | jsvm | `jsvm: all checks passed (275 checks)` | `tests/jsvm/jsvm.mjs`: builds QuickJS-ng from the pinned source (`tools/build-quickjs.mjs`), publishes `tests/jsvm` with Native AOT (any IL/AOT warning fails it) and runs the binding checks: values and strings both ways, host functions and objects, exceptions both ways, deep recursion on every kind of thread (a RangeError, never a crash), the time and memory limits, `Interrupt()`, threads, a 3,000-round leak check, and that a hooks VM with the whole JS API lets go of everything when it ends (a new binding that keeps a value must free it with the VM: `JsRuntime.Item`). It prints a stack table and timings; a changed recursion depth on a target needs a look before the numbers in the docs change |

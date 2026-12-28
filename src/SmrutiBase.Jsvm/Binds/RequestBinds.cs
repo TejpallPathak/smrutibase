@@ -372,7 +372,7 @@ internal static class RequestBinds
             return Task.CompletedTask;
         }
 
-        var path = e.Request.Path.Value ?? "/";
+        var path = GoRequestPath.Decoded(e.HttpContext);
         if (isDir)
         {
             if (!path.EndsWith('/')) return e.Redirect(301, Apis.SafeRedirectPath(path + "/"));

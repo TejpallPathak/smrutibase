@@ -50,6 +50,7 @@ public sealed class Field
 
     internal string SqlType => Type switch
     {
+        "text" when PrimaryKey => PrimaryKeyType,
         "number" => "NUMERIC DEFAULT 0 NOT NULL",
         "bool" => "BOOLEAN DEFAULT FALSE NOT NULL",
         "json" => "JSON DEFAULT NULL",
@@ -99,8 +100,8 @@ public sealed class Field
                 keys["thumbs"] = () => WriteList(w, "thumbs", Thumbs);
                 break;
             case "number":
-                keys["max"] = () => { if (Max is { } v) w.WriteNumber("max", v); else w.WriteNull("max"); };
-                keys["min"] = () => { if (Min is { } v) w.WriteNumber("min", v); else w.WriteNull("min"); };
+                keys["max"] = () => { if (Max is { } v) GoFloat.Write(w, "max", v); else w.WriteNull("max"); };
+                keys["min"] = () => { if (Min is { } v) GoFloat.Write(w, "min", v); else w.WriteNull("min"); };
                 keys["onlyInt"] = () => w.WriteBoolean("onlyInt", OnlyInt);
                 break;
             case "editor":
@@ -264,7 +265,6 @@ public sealed class Collection : IModel
     // Derived, rebuilt by Prepare().
     internal FrozenDictionary<string, int> ColumnIndex = FrozenDictionary<string, int>.Empty;
     internal Field[] Columns = [];
-    internal string SelectSql = "";
     /// <summary>`table`.`col1`, `table`.`col2`, ... for queries that add joins.</summary>
     internal string SelectColumns = "";
     internal string Quoted = "";
@@ -329,6 +329,7 @@ public sealed class Collection : IModel
                 // Databases from before B6 created these indexes without listing them.
                 EnsureAuthIndexes();
             }
+            else Auth = AuthOptions.Zero.Clone();
             ViewQuery = Field.Str(opt.RootElement, "viewQuery");
         }
         return legacy;
@@ -357,7 +358,6 @@ public sealed class Collection : IModel
         // SQL can lose a column its fields still list (SQLite renames a source column inside the view's query). A
         // table always has its fields' columns, so it names them.
         SelectColumns = IsView ? Quoted + ".*" : string.Join(", ", Columns.Select(f => Quoted + "." + Q(f.Name)));
-        SelectSql = "SELECT " + SelectColumns + " FROM " + Quoted;
         HookTags = [Name, Id];
         // PocketBase serialises records with alphabetically sorted keys.
         OutputKeys = [.. new[] { "collectionId", "collectionName" }
@@ -403,7 +403,7 @@ public sealed class Collection : IModel
     /// <summary>PocketBase's initDefaultFields: the id field first, then (for auth collections) the auth system fields.</summary>
     internal void EnsureSystemFields()
     {
-        if (IsView) return;
+        if (Type is not ("base" or "auth")) return; // a view's fields come from its query, and an unknown type has none
         // A field of the name but another type counts as missing, as PocketBase's GetByName(...).(*TextField) does.
         if (Fields.FirstOrDefault(f => f.Name == "id" && f.Type == "text") is { } id)
         {
@@ -501,8 +501,7 @@ public sealed class Collection : IModel
     internal string CreateTableSql()
     {
         // PocketBase's SyncRecordTableSchema creates the table with dbx's CreateTable, which sorts the column names
-        var cols = new List<(string Name, string Type)> { ("id", Field.PrimaryKeyType) };
-        foreach (var f in Fields.Where(f => f.Name != "id")) cols.Add((f.Name, f.SqlType));
+        var cols = Fields.GroupBy(f => f.Name, StringComparer.Ordinal).Select(g => (Name: g.Key, Type: g.Last().SqlType)).ToList();
         cols.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
         var sb = new StringBuilder("CREATE TABLE ").Append(Quoted).Append(" (");
         for (var i = 0; i < cols.Count; i++)

@@ -101,6 +101,17 @@ internal static class GoFloat
         return sb.ToString();
     }
 
+    /// <summary>A member with this number as Go's json writes it: .NET writes 1E+15 and 1E-05 where Go writes the digits, or its own 1e+21.</summary>
+    public static void Write(Utf8JsonWriter w, string key, double d)
+    {
+        if (Math.Abs(d) is var abs && double.IsFinite(d) && (abs >= 1e15 || (abs < 1e-4 && abs != 0)))
+        {
+            w.WritePropertyName(key);
+            w.WriteRawValue(Json(d), skipInputValidation: true);
+        }
+        else w.WriteNumber(key, d);
+    }
+
     /// <summary>encoding/json for a float32: its own shortest digits, with the same switch to exponent form as <see cref="Json"/>.</summary>
     public static string Json32(float f)
     {

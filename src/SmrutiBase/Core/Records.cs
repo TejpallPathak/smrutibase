@@ -257,7 +257,7 @@ public sealed partial class Rec : IModel
     internal Action? PendingDeleteEvent { get; set; }
 
     /// <summary>Sets a password field from plain text (PocketBase's PasswordField setter): validation checks the text,
-    /// and the hash is made just before the write. An empty text leaves the field as it is.</summary>
+    /// and the hash is made just before the write. An empty text leaves the field as it is (Set empties it).</summary>
     internal void SetPassword(string field, string plain)
     {
         if (Collection.GetField(field) is not { Type: "password" }) return;
@@ -377,37 +377,68 @@ internal sealed class RecordStore(Db db)
     public Rec? FindById(Collection c, string id)
     {
         using var lease = db.Read();
-        using var cmd = Db.Command(lease.Connection, null, c.SelectSql + " WHERE " + c.Quoted + ".`id` = $id LIMIT 1");
-        cmd.Parameters.AddWithValue("$id", id);
-        using var r = cmd.ExecuteReader();
-        return r.Read() ? Rec.Read(c, r) : null;
+        return Selecting(lease.Connection, null, c, columns =>
+        {
+            using var cmd = Db.Command(lease.Connection, null, $"SELECT {columns} FROM {c.Quoted} WHERE {c.Quoted}.`id` = $id LIMIT 1");
+            cmd.Parameters.AddWithValue("$id", id);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? Rec.Read(c, r) : null;
+        });
+    }
+
+    /// <summary>
+    /// Runs a SELECT of the collection's columns. A field can be removed or renamed after the request took the collection
+    /// from the cache: then its column is gone, and the field is read as empty, as in PocketBase, which selects
+    /// <c>table.*</c>. An unknown column anywhere else in the statement stays an error.
+    /// </summary>
+    private static T Selecting<T>(SqliteConnection conn, SqliteTransaction? tx, Collection c, Func<string, T> run)
+    {
+        try { return run(c.SelectColumns); }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && !c.IsView && ex.Message.Contains("no such column", StringComparison.Ordinal))
+        {
+            var there = new HashSet<string>(StringComparer.Ordinal);
+            using (var cmd = Db.Command(conn, tx, "SELECT name FROM pragma_table_info($table)"))
+            {
+                cmd.Parameters.AddWithValue("$table", c.Name);
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) there.Add(r.GetString(0));
+            }
+            if (there.Count == 0 || c.Columns.All(f => there.Contains(f.Name))) throw;
+            return run(string.Join(", ", c.Columns.Select(f => there.Contains(f.Name) ? c.Quoted + "." + Collection.Q(f.Name) : "NULL AS " + Collection.Q(f.Name))));
+        }
     }
 
     /// <summary>The first record whose <paramref name="field"/> equals <paramref name="value"/> (case-insensitively with <paramref name="nocase"/>).</summary>
     public Rec? FindByField(Collection c, string field, object value, bool nocase = false)
     {
         using var lease = db.Read();
-        using var cmd = Db.Command(lease.Connection, null,
-            c.SelectSql + " WHERE " + c.Quoted + "." + Collection.Q(field) + " = $v" + (nocase ? " COLLATE NOCASE" : "") + " LIMIT 1");
-        cmd.Parameters.AddWithValue("$v", value);
-        using var r = cmd.ExecuteReader();
-        return r.Read() ? Rec.Read(c, r) : null;
+        return Selecting(lease.Connection, null, c, columns =>
+        {
+            using var cmd = Db.Command(lease.Connection, null,
+                $"SELECT {columns} FROM {c.Quoted} WHERE {c.Quoted}.{Collection.Q(field)} = $v{(nocase ? " COLLATE NOCASE" : "")} LIMIT 1");
+            cmd.Parameters.AddWithValue("$v", value);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? Rec.Read(c, r) : null;
+        });
     }
 
     /// <summary>SELECT [DISTINCT] columns FROM table LEFT JOIN ... WHERE ... ORDER BY ... (joins come from relation paths in filters and rules).</summary>
-    public List<Rec> Query(Collection c, SqlQuery q, int limit, int offset)
+    public List<Rec> Query(Collection c, SqlQuery q, int limit, long offset)
     {
         using var lease = db.Read();
-        using var cmd = Db.Command(lease.Connection, null,
-            "SELECT " + (q.Distinct ? "DISTINCT " : "") + c.SelectColumns + " FROM " + c.Quoted + q.JoinSql + q.WhereSql + q.OrderSql +
-            " LIMIT $limit OFFSET $offset");
-        q.P.Apply(cmd);
-        cmd.Parameters.AddWithValue("$limit", limit);
-        cmd.Parameters.AddWithValue("$offset", offset);
-        using var r = cmd.ExecuteReader();
-        var list = new List<Rec>(limit > 0 ? Math.Min(limit, 64) : 16);
-        while (r.Read()) list.Add(Rec.Read(c, r));
-        return list;
+        return Selecting(lease.Connection, null, c, columns =>
+        {
+            using var cmd = Db.Command(lease.Connection, null,
+                "SELECT " + (q.Distinct ? "DISTINCT " : "") + columns + " FROM " + c.Quoted + q.JoinSql + q.WhereSql + q.OrderSql +
+                " LIMIT $limit OFFSET $offset");
+            q.P.Apply(cmd);
+            cmd.Parameters.AddWithValue("$limit", limit);
+            cmd.Parameters.AddWithValue("$offset", offset);
+            using var r = cmd.ExecuteReader();
+            var list = new List<Rec>(limit > 0 ? Math.Min(limit, 64) : 16);
+            while (r.Read()) list.Add(Rec.Read(c, r));
+            return list;
+        });
     }
 
     /// <summary>The ids of the rows matching <paramref name="q"/> (its joins and conditions).</summary>
@@ -426,7 +457,8 @@ internal sealed class RecordStore(Db db)
     public long Count(Collection c, SqlQuery q)
     {
         using var lease = db.Read();
-        var count = q.Joins.Count == 0 ? "COUNT(*)" : $"COUNT(DISTINCT {c.Quoted}.{(c.IsView ? "`id`" : "`_rowid_`")})";
+        // a view's ids can come more than once: PocketBase looks only at its first ten records when it is saved
+        var count = c.IsView ? $"COUNT(DISTINCT {c.Quoted}.`id`)" : q.Joins.Count == 0 ? "COUNT(*)" : $"COUNT(DISTINCT {c.Quoted}.`_rowid_`)";
         using var cmd = Db.Command(lease.Connection, null, "SELECT " + count + " FROM " + c.Quoted + q.JoinSql + q.WhereSql);
         q.P.Apply(cmd);
         return (long)cmd.ExecuteScalar()!;
@@ -452,7 +484,7 @@ internal sealed class RecordStore(Db db)
         var dummy = Go.Columnify(c.Name) + "__sb_new";
         // Like PocketBase, "verified" is unset so a manage or create rule can't rely on a value the caller chose.
         var cols = string.Join(", ", c.Columns.Select((f, i) =>
-            q.P.Add(c.IsAuth && f.Name == "verified" ? false : rec.Values[i]) + " AS " + Collection.Q(f.Name)));
+            q.P.Add(c.IsAuth && f.Name == "verified" ? false : f.Type == "password" && rule.Contains(f.Name, StringComparison.Ordinal) ? rec.PasswordHash(f) : rec.Values[i]) + " AS " + Collection.Q(f.Name)));
         var resolver = new RecordResolver(store, c, info, allowHidden: true, q.P, dummyTable: dummy);
         q.Wheres.Add(FilterBuilder.BuildExpr(rule, resolver));
         resolver.UpdateQuery(q);
@@ -482,13 +514,16 @@ internal sealed class RecordStore(Db db)
     {
         using var lease = db.Read();
         var col = c.Quoted + "." + Collection.Q(f.Name);
-        var sql = f.IsMulti
-            ? $"SELECT {c.SelectColumns} FROM {c.Quoted} INNER JOIN json_each(CASE WHEN json_valid({col}) THEN {col} ELSE json_array({col}) END) `_je_file` WHERE `_je_file`.`value` = $f LIMIT 1"
-            : $"SELECT {c.SelectColumns} FROM {c.Quoted} WHERE {col} = $f LIMIT 1";
-        using var cmd = Db.Command(lease.Connection, null, sql);
-        cmd.Parameters.AddWithValue("$f", filename);
-        using var r = cmd.ExecuteReader();
-        return r.Read() ? Rec.Read(c, r) : null;
+        return Selecting(lease.Connection, null, c, columns =>
+        {
+            var sql = f.IsMulti
+                ? $"SELECT {columns} FROM {c.Quoted} INNER JOIN json_each(CASE WHEN json_valid({col}) THEN {col} ELSE json_array({col}) END) `_je_file` WHERE `_je_file`.`value` = $f LIMIT 1"
+                : $"SELECT {columns} FROM {c.Quoted} WHERE {col} = $f LIMIT 1";
+            using var cmd = Db.Command(lease.Connection, null, sql);
+            cmd.Parameters.AddWithValue("$f", filename);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? Rec.Read(c, r) : null;
+        });
     }
 
     /// <summary>Whether a record of <paramref name="c"/> has the id <paramref name="id"/> in any letter case (TextField's primary key check).</summary>
@@ -514,6 +549,8 @@ internal sealed class RecordStore(Db db)
     /// <summary>The INSERT at the end of a create (the model layer's execute step).</summary>
     internal async Task InsertAsync(Rec rec)
     {
+        // only a program that changes the id after the checks gets here without one
+        if (rec.Id.Length == 0) throw new InvalidOperationException("empty primary key is not allowed when using the DBExporter interface");
         // the text is made before the writer is held
         var c = rec.Collection;
         var p = new SqlParams();
@@ -590,10 +627,13 @@ internal sealed class RecordStore(Db db)
     // The row's values now, read on the writer.
     private static object?[]? Current(SqliteConnection conn, SqliteTransaction tx, Collection c, string id)
     {
-        using var cmd = Db.Command(conn, tx, c.SelectSql + " WHERE " + c.Quoted + ".`id` = $id LIMIT 1");
-        cmd.Parameters.AddWithValue("$id", id);
-        using var r = cmd.ExecuteReader();
-        return r.Read() ? Rec.Read(c, r).Values : null;
+        return Selecting(conn, tx, c, columns =>
+        {
+            using var cmd = Db.Command(conn, tx, $"SELECT {columns} FROM {c.Quoted} WHERE {c.Quoted}.`id` = $id LIMIT 1");
+            cmd.Parameters.AddWithValue("$id", id);
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? Rec.Read(c, r).Values : null;
+        });
     }
 
     // In a transaction that is rolled back the row never got these values: the next save writes every field, as
@@ -653,10 +693,10 @@ internal static class RecordJson
             var i = c.ColumnIndex[key];
             var f = c.Columns[i];
             if (f.Hidden && !superuser) continue;
-            if (c.IsAuth && key == "email" && !superuser && !rec.ShowEmail && !(viewer?.Collection == c && viewer.Id == rec.Id) &&
+            if (c.IsAuth && key == "email" && !superuser && !rec.ShowEmail && !IsSame(viewer, rec) &&
                 !Equals(rec.RawGet("emailVisibility"), 1L))
                 continue;
-            WriteValue(w, key, f, rec.Values[i], pick);
+            WriteValue(w, key, f, rec.Values[i], pick, picker is not null);
         }
         if (expandPending) WriteExpand(w, rec, viewer, expand.Fields);
         w.WriteEndObject();
@@ -669,9 +709,11 @@ internal static class RecordJson
     /// A field's value with what ?fields= says about it. A modifier or a path under the field works on the value as the
     /// answer shows it, never on the stored one: a password field reads as "" whatever is asked.
     /// </summary>
-    private static void WriteValue(Utf8JsonWriter w, string key, Field f, object? v, Picker.Pick pick)
+    // With ?fields=, PocketBase reads the whole answer again before it picks, so the numbers in a json field are float64 there.
+    private static void WriteValue(Utf8JsonWriter w, string key, Field f, object? v, Picker.Pick pick, bool picked)
     {
-        if (pick.IsWhole) WriteValue(w, key, f, v);
+        if (picked && pick.IsWhole && f.Type == "json" && v is string { Length: > 1 }) WritePicked(w, key, pick, x => WriteValue(x, key, f, v));
+        else if (pick.IsWhole) WriteValue(w, key, f, v);
         else if (f.Type is "text" or "editor" && v is string text) WriteString(w, key, text, pick);
         else WritePicked(w, key, pick, x => WriteValue(x, key, f, v));
     }
@@ -742,10 +784,10 @@ internal static class RecordJson
             var f = c.Columns[i];
             if (!(custom ?? (!f.Hidden || superuser))) continue;
             if (c.IsAuth && key == "email" &&
-                !(rec.EmailVisibilityOverride ?? (superuser || rec.ShowEmail || (viewer?.Collection == c && viewer.Id == rec.Id))) &&
+                !(rec.EmailVisibilityOverride ?? (superuser || rec.ShowEmail || IsSame(viewer, rec))) &&
                 !Equals(rec.RawGet("emailVisibility"), 1L))
                 continue;
-            WriteValue(w, key, f, rec.Values[i], pick);
+            WriteValue(w, key, f, rec.Values[i], pick, picker is not null);
         }
         w.WriteEndObject();
     }
@@ -768,7 +810,7 @@ internal static class RecordJson
             case System.Text.Json.Nodes.JsonNode node: node.WriteTo(w); return;
             case JsonElement el: el.WriteTo(w); return;
             case Rec rec: Write(w, rec, viewer); return;
-            case DateTime dt: w.WriteStringValue(dt.ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss.fffZ", CultureInfo.InvariantCulture)); return;
+            case byte[] bytes: w.WriteBase64StringValue(bytes); return;
             case System.Collections.IDictionary map:
                 var entries = new List<(string Key, object? Value)>();
                 foreach (System.Collections.DictionaryEntry entry in map)
@@ -787,9 +829,13 @@ internal static class RecordJson
                 foreach (var item in list) WriteAny(w, item, viewer);
                 w.WriteEndArray();
                 return;
-            default: w.WriteStringValue(Convert.ToString(value, CultureInfo.InvariantCulture)); return;
+            // Go's own kinds of values (times, points, raw JSON, spans), as their MarshalJSON writes them
+            default: w.WriteRawValue(GoJsonWriter.TryMarshal(value) ?? "null", skipInputValidation: true); return;
         }
     }
+
+    // The signed-in record itself. By id: a realtime client keeps the collection that was cached when it signed in.
+    private static bool IsSame(AuthInfo? viewer, Rec rec) => viewer is not null && viewer.Id == rec.Id && viewer.Collection.Id == rec.Collection.Id;
 
     // `picker` holds the fields wanted under "expand", null for all of it.
     private static void WriteExpand(Utf8JsonWriter w, Rec rec, AuthInfo? viewer, Picker? picker)
@@ -810,6 +856,11 @@ internal static class RecordJson
                 foreach (var r in many) Write(w, r, viewer, pick.Fields);
                 w.WriteEndArray();
             }
+            else
+            {
+                // what a program put there itself (SetExpand)
+                WritePicked(w, name, pick, x => { x.WritePropertyName(name); WriteAny(x, value, viewer); });
+            }
         }
         w.WriteEndObject();
     }
@@ -820,17 +871,7 @@ internal static class RecordJson
         {
             case "number":
                 if (v is long l) w.WriteNumber(key, l);
-                else if (v is double d)
-                {
-                    // where .NET would write an exponent (1E+15, 1E-05) and Go writes the digits, or its own exponent (1e+21)
-                    if (Math.Abs(d) is var abs && double.IsFinite(d) && (abs >= 1e15 || (abs < 1e-4 && abs != 0)))
-                    {
-                        w.WritePropertyName(key);
-                        w.WriteRawValue(GoFloat.Json(d), skipInputValidation: true);
-                    }
-                    else w.WriteNumber(key, d);
-                }
-                else w.WriteNumber(key, Convert.ToDouble(v ?? 0, CultureInfo.InvariantCulture));
+                else GoFloat.Write(w, key, Convert.ToDouble(v ?? 0, CultureInfo.InvariantCulture));
                 return;
             case "bool":
                 w.WriteBoolean(key, v is long b ? b != 0 : v is true);
@@ -839,7 +880,7 @@ internal static class RecordJson
                 w.WriteString(key, "");
                 return;
             case "json":
-                if (v is string js && js.Length > 0) { w.WritePropertyName(key); w.WriteRawValue(js, skipInputValidation: true); }
+                if (v is string js && js.Length > 0) { w.WritePropertyName(key); Json.WriteStored(w, js); }
                 else w.WriteNull(key);
                 return;
             case "geoPoint":
@@ -977,6 +1018,10 @@ internal sealed class Payload : IDisposable
             if (ctx.Request.Body is GoRequestBody body) body.Reread();
             return;
         }
+        // Go decodes XML into the route's struct by its Go field names, and fails for the routes that take a map. No client
+        // of this API sends any, so it is a body that can't be read here, with the same answer.
+        if (type.StartsWith("text/xml", StringComparison.Ordinal) || type.StartsWith("application/xml", StringComparison.Ordinal))
+            throw new BodyLoadException("XML syntax error: the API takes JSON or form bodies");
         if (!type.StartsWith("multipart/form-data", StringComparison.Ordinal) && !type.StartsWith("application/x-www-form-urlencoded", StringComparison.Ordinal))
             throw ApiException.Create(400, "Unsupported Content-Type");
 

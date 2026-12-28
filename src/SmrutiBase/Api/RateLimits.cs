@@ -35,7 +35,7 @@ internal static class RateLimits
     /// <summary>The request's own labels: "METHOD /path" and "/path".</summary>
     internal static string[] DefaultLabels(RequestEvent e)
     {
-        var path = e.Request.Path.Value is { Length: > 0 } p ? p : "/";
+        var path = GoRequestPath.Decoded(e.HttpContext);
         return [e.Request.Method + " " + path, path];
     }
 

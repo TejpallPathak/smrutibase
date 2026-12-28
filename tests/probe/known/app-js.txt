@@ -1,2 +1,0 @@
-- collections / syncRecordTableSchema new: object ["a"]
-+ collections / syncRecordTableSchema new: object ["a","id"]

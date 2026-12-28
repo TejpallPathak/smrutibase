@@ -309,8 +309,27 @@ internal sealed class RouteEntry
     public bool IsRootMulti { get; }
     public Func<RequestEvent, Task>[] Chain { get; }
 
-    /// <summary>Go's ServeMux matching for this pattern: literal segments compared exactly, trailing slashes significant.</summary>
-    public bool Matches(string path)
+    /// <summary>
+    /// The path values of a path with escapes, each decoded by itself as Go does: "x%2Fy" is the value "x/y" of one segment.
+    /// </summary>
+    public void SetPathValues(HttpContext ctx, string rawPath)
+    {
+        var pos = 1;
+        foreach (var (kind, text) in _segments)
+        {
+            if (pos > rawPath.Length) return;
+            var end = kind == Kind.Multi ? -1 : rawPath.IndexOf('/', pos);
+            if (end < 0) end = rawPath.Length;
+            if (kind is Kind.Param or Kind.Multi && text.Length > 0) ctx.Request.RouteValues[text] = GoRequestPath.Unescape(rawPath[pos..end]);
+            pos = end + 1;
+        }
+    }
+
+    /// <summary>
+    /// Go's ServeMux matching for this pattern: literal segments compared exactly, trailing slashes significant. In
+    /// <paramref name="emptyAt"/> are the segments that are only an escaped slash: Go takes one for a trailing slash, so it is no value.
+    /// </summary>
+    public bool Matches(string path, List<int>? emptyAt = null)
     {
         var pos = 1;
         for (var i = 0; i < _segments.Length; i++)
@@ -322,7 +341,7 @@ internal sealed class RouteEntry
             var end = path.IndexOf('/', pos);
             if (end < 0) end = path.Length;
             var segment = path.AsSpan(pos, end - pos);
-            if (kind == Kind.Literal ? !segment.SequenceEqual(text) : segment.Length == 0) return false;
+            if (kind == Kind.Literal ? !segment.SequenceEqual(text) : segment.Length == 0 || emptyAt?.Contains(i) == true) return false;
             if (i == _segments.Length - 1) return end == path.Length;
             if (end == path.Length) return false;
             pos = end + 1;
@@ -338,19 +357,22 @@ internal sealed class RouteTable(SmrutiApp app, RouteEntry? rootGet, RouteEntry 
     {
         var path = ctx.Request.Path.Value is { Length: > 0 } p ? p : "/";
         var method = ctx.Request.Method;
-        if (Select(routes, method, path) is { } hit) return Run(hit, ctx);
+        List<int>? emptyAt = null;
+        if (GoRequestPath.Raw(ctx) is var raw && raw.Contains("/%2F", StringComparison.OrdinalIgnoreCase))
+            emptyAt = [.. raw.Split('/').Skip(1).Index().Where(s => s.Item.Equals("%2F", StringComparison.OrdinalIgnoreCase)).Select(s => s.Index)];
+        if (Select(routes, method, path, emptyAt) is { } hit) return Run(hit, ctx);
         // Go's ServeMux: a path that only matches with a trailing slash added is redirected there.
-        if (!path.EndsWith('/') && Select(routes, method, path + "/") is not null) return SubtreeRedirect(ctx, path + "/");
+        if (!path.EndsWith('/') && Select(routes, method, path + "/", emptyAt) is not null) return GoRequestPath.Redirect(ctx, raw + "/" + ctx.Request.QueryString);
         if (rootGet is not null && (method == "GET" || method == "HEAD")) return Run(rootGet, ctx);
         return Run(rootAny, ctx);
     }
 
-    private static RouteEntry? Select(RouteEntry[] routes, string method, string path)
+    private static RouteEntry? Select(RouteEntry[] routes, string method, string path, List<int>? emptyAt)
     {
         RouteEntry? viaGet = null;
         foreach (var r in routes)
         {
-            if (!r.Matches(path)) continue;
+            if (!r.Matches(path, emptyAt)) continue;
             if (r.Method.Length == 0 || r.Method == method) return r;
             if (viaGet is null && r.Method == "GET" && method == "HEAD") viaGet = r;
         }
@@ -361,6 +383,7 @@ internal sealed class RouteTable(SmrutiApp app, RouteEntry? rootGet, RouteEntry 
     {
         var e = new RequestEvent(app, ctx);
         e.State.Pattern = route.Pattern;
+        if (GoRequestPath.Raw(ctx) is var raw && raw.Contains('%')) route.SetPathValues(ctx, raw);
         try
         {
             await e.RunChain(route.Chain);
@@ -381,20 +404,5 @@ internal sealed class RouteTable(SmrutiApp app, RouteEntry? rootGet, RouteEntry 
         // to the request log.
         if (e.Written) return Task.CompletedTask;
         return ErrorWriter.WriteAsync(ctx, Apis.ToApiError(ex, logUnexpected: true));
-    }
-
-    // Go's http.Redirect with 307, as ServeMux answers a subtree root without its trailing slash (no middlewares run).
-    private static Task SubtreeRedirect(HttpContext ctx, string path)
-    {
-        var url = (ctx.Request.PathBase + new PathString(path)).ToUriComponent() + ctx.Request.QueryString;
-        ctx.Response.StatusCode = 307;
-        ctx.Response.Headers.Location = url;
-        if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsHead(ctx.Request.Method)) return Task.CompletedTask;
-        ctx.Response.ContentType = "text/html; charset=utf-8";
-        // fmt.Fprintln adds a second newline; Go's htmlEscape replaces only & ' < > ".
-        var escaped = url.Replace("&", "&amp;").Replace("'", "&#39;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&#34;");
-        var body = Encoding.UTF8.GetBytes("<a href=\"" + escaped + "\">Temporary Redirect</a>.\n\n");
-        ctx.Response.ContentLength = body.Length;
-        return HttpMethods.IsHead(ctx.Request.Method) ? Task.CompletedTask : ctx.Response.Body.WriteAsync(body).AsTask();
     }
 }

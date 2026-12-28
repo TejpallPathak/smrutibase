@@ -513,7 +513,7 @@ public static partial class Apis
             if (!isDir && !File.Exists(full))
                 return indexFallback && filename != "index.html" ? ServeFileAsync(e, root, "index.html") : throw FileNotFound();
 
-            var urlPath = e.Request.Path.Value ?? "/";
+            var urlPath = GoRequestPath.Decoded(e.HttpContext);
             if (isDir)
             {
                 if (!urlPath.EndsWith('/')) return e.Redirect(301, SafeRedirectPath(urlPath + "/"));

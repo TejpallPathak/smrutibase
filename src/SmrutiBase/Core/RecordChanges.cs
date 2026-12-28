@@ -70,18 +70,6 @@ public sealed partial class Rec
         SetSteps(column, steps);
     }
 
-    /// <summary>The records API's file modifiers, already applied to the value: only noted here.</summary>
-    internal void SetFileValue(Field f, string? stored, List<object> items, List<(string Key, object? Value)>? modifiers)
-    {
-        var column = Collection.ColumnIndex[f.Name];
-        var steps = modifiers is null ? null : StepsOf(column);
-        RawSet(f.Name, stored);
-        (FileChanges ??= new(StringComparer.Ordinal))[f.Name] = items;
-        if (steps is null) return;
-        steps.AddRange(modifiers!);
-        SetSteps(column, steps);
-    }
-
     /// <summary>
     /// What the row must still hold for the record's values to be the right ones to write: what each field had that
     /// wasn't set (the answer and the hooks show it), that was changed with modifiers, or that holds files (the replaced

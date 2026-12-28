@@ -111,6 +111,8 @@ internal static class AppHost
         builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostLifetime, AppLifetime>();
 
         var app = builder.Build();
+        app.Use(GoRequestPath.Handle);
+        app.UseRouting(); // after it: the routes see the path as Go reads it
 
         var router = NewRouter(s, o.Origins);
         if (www.Length > 0) router.Bind(HttpsFront.WwwRedirect(www));
@@ -207,15 +209,7 @@ internal static class AppHost
         var realtime = api.Group("/realtime");
         realtime.Get("", e => s.Realtime.ConnectAsync(e)).Bind(Apis.SkipSuccessActivityLog());
         realtime.Post("", e => s.Realtime.SubscribeAsync(e));
-        api.Group("/health").Get("", e => Respond.Json(e.HttpContext, 200, w =>
-        {
-            w.WriteStartObject();
-            w.WriteString("message", "API is healthy.");
-            w.WriteNumber("code", 200);
-            w.WriteStartObject("data");
-            w.WriteEndObject();
-            w.WriteEndObject();
-        }));
+        api.Group("/health").Get("", e => Health(e, s));
 
         router.Bind(Apis.Cors(origins));
         router.Get("/_/{path...}", e =>
@@ -225,4 +219,25 @@ internal static class AppHost
         });
         return router;
     }
+
+    private static readonly string[] ProxyHeaders = ["CF-Connecting-IP", "Fly-Client-IP", "X-Forwarded-For"];
+
+    // PocketBase's healthCheck: a superuser also sees whether a backup can start, the client's IP, and the header of a
+    // proxy that seems to be in front of the server.
+    private static Task Health(RequestEvent e, AppState s) => Respond.Json(e.HttpContext, 200, w =>
+    {
+        w.WriteStartObject();
+        w.WriteString("message", "API is healthy.");
+        w.WriteNumber("code", 200);
+        w.WriteStartObject("data");
+        if (e.HasSuperuserAuth())
+        {
+            w.WriteBoolean("canBackup", !s.App.Store().Has(BackupService.ActiveBackupKey));
+            w.WriteString("possibleProxyHeader", s.Settings.Current.TrustedProxy.Headers.Concat(ProxyHeaders)
+                .FirstOrDefault(h => e.Request.Headers.TryGetValue(h, out var v) && !string.IsNullOrEmpty(v.Count > 0 ? v[0] : null)) ?? "");
+            w.WriteString("realIP", e.RealIp());
+        }
+        w.WriteEndObject();
+        w.WriteEndObject();
+    });
 }

@@ -180,6 +180,13 @@ jobs:
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: node tests/jshooks/jshooks.mjs --json=artifacts/jshooks.json | tee artifacts/jshooks.txt
 
+      # Numbers, files and pictures differ by system and CPU: the same random requests to both servers, then many at once.
+      - name: Random requests and a storm
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        run: |
+          node tests/fuzz/fuzz.mjs
+          node tests/fuzz/storm.mjs
+
       - name: The skill for people who use SmrutiBase (its examples run)
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
         run: node tests/skill/skill.mjs

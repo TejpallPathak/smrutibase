@@ -52,7 +52,7 @@ internal static partial class FieldValidation
             case "number":
                 AddIf(e, "min", f.Min is { } nmin ? OnlyInt(f, nmin) : null);
                 AddIf(e, "max", f.Max is { } nmax ? OnlyInt(f, nmax) ?? (f.Min is { } lo && nmax < lo
-                    ? FieldError.With("validation_min_number_constraint", $"Must be greater or equal than {GoFloat.Json(lo)}.", "min", lo) : null) : null);
+                    ? FieldError.With("validation_min_number_constraint", $"Must be greater or equal than {GoFloat.G(lo)}.", "min", lo) : null) : null);
                 break;
             case "select":
                 if (f.Values.Count == 0) e.Add("values", AuthOptions.Required);
@@ -144,7 +144,7 @@ internal static partial class FieldValidation
         value != 0 && value > threshold ? FieldError.With("validation_max_less_equal_than_required", $"Must be no greater than {threshold}.", "threshold", threshold) : null;
 
     private static FieldError? OnlyInt(Field f, double v) =>
-        f.OnlyInt && v != Math.Truncate(v) ? ("validation_only_int_constraint", "Decimal numbers are not allowed.") : null;
+        f.OnlyInt && v != GoCast.Truncate(v) ? ("validation_only_int_constraint", "Decimal numbers are not allowed.") : null;
 
     /// <summary>
     /// PocketBase's validators.IsRegex: the pattern must compile with Go's regexp (the ported parser), and Go's error

@@ -12,7 +12,7 @@
 // --minutes: starts no more rounds after that, but three at least. What meets by chance on one machine never does on
 // another: a pass here doesn't replace the job "New and changed tests, many times" of CI.
 //
-// Suites: admin, compat, jshooks. It needs the published server (check.mjs builds it). Every failure's output is kept in
+// Suites: admin, compat, jshooks, https, fuzz, storm. It needs the published server (check.mjs builds it). Every failure's output is kept in
 // artifacts/steady/. On macOS a program can't be tied to CPUs, so there it only runs them at the same time.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,6 +26,8 @@ export const SUITES = {
   compat: { args: ['tests/compat/compat.mjs'], files: /^tests\/compat\// },
   jshooks: { args: ['tests/jshooks/jshooks.mjs'], files: /^tests\/jshooks\// },
   https: { args: ['tests/https/https.mjs'], files: /^(tests\/(https\/|lib\/(acme|x509)\.mjs)|tools\/pebble\/|src\/SmrutiBase\/Core\/Acme\/)/ },
+  fuzz: { args: ['tests/fuzz/fuzz.mjs'], files: /^tests\/fuzz\/(areas\/|fuzz|lib|grammar)/ },
+  storm: { args: ['tests/fuzz/storm.mjs'], files: /^tests\/fuzz\/(storm|lib)/ },
 };
 
 /** What to try again for these changed files: probes by name, suites, and classes of unit tests (each in a file of its name). */

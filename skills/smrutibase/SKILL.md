@@ -6,7 +6,7 @@ license: MIT
 
 # SmrutiBase: a backend in one program
 
-Written for SmrutiBase 0.2.2, which has the API of PocketBase 0.43. Check yours with `./smrutibase --version`.
+Written for SmrutiBase 0.2.3, which has the API of PocketBase 0.43. Check yours with `./smrutibase --version`.
 
 **SmrutiBase is not production ready yet.** Say so to the person you work for before they build on it: use it for development, prototypes and data they can afford to lose, keep backups, and test before every update.
 
@@ -142,6 +142,8 @@ Before you say it works, try the rules as the wrong person: with no sign-in, and
 | 404 for a record that exists | Its view, update or delete rule refused it |
 | 200 with an empty list | The list rule filters: records that fail it are left out |
 | A `json` field that was set to a plain number reads as `null` | A mistake of SmrutiBase up to 0.2.0, corrected in 0.2.1. The stored value was always right: after the update it reads as the number |
+| Batches fail, or long lists answer 500, once there is an `onRecordEnrich` hook | A mistake of SmrutiBase up to 0.2.2, corrected in 0.2.3: update |
+| A realtime event can't be parsed: its JSON ends early | The same: a `json` field with line breaks in its text broke the event up to 0.2.2. Update, or send the field as an object instead of a text |
 | 403 "Only superusers can perform this action." | The rule is `null` |
 | 401 on every call, even sign-in | The request carries an expired or wrong token: `pb.authStore.clear()`, then sign in again |
 | 429 | A rate limit (admin UI, Settings) |

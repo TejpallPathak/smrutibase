@@ -75,6 +75,24 @@ internal static class Thumbs
                 throw new ThumbException("image headers decoding failed: " + e.Message);
             }
         }
+        if (PngDecoder.IsPng(start[..n]))
+        {
+            // the size is in the first bytes; only a file with a palette may have much before its colors
+            for (var size = 4096; ; size *= 4)
+            {
+                var head = new byte[size];
+                header.Position = 0;
+                var read = header.ReadAtLeast(head, size, throwOnEndOfStream: false);
+                try
+                {
+                    return PngDecoder.ReadConfig(head[..read]);
+                }
+                catch (PngException e)
+                {
+                    if (read < size || e.Message != PngDecoder.UnexpectedEof) throw new ThumbException("image headers decoding failed: " + e.Message);
+                }
+            }
+        }
         var info = StbImageSharp.ImageInfo.FromStream(header);
         if (info is null) throw new ThumbException("image headers decoding failed: image: unknown format");
         return (info.Value.Width, info.Value.Height);
@@ -96,16 +114,20 @@ internal static class Thumbs
                 var (rgba, w, h) = BmpDecoder.Decode(bytes);
                 img = new Image(w, h, rgba);
             }
+            else if (PngDecoder.IsPng(bytes))
+            {
+                var (rgba, w, h) = PngDecoder.Decode(bytes);
+                img = new Image(w, h, rgba);
+            }
             else
             {
                 var decoded = StbImageSharp.ImageResult.FromMemory(bytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha);
                 img = FixOrientation(new Image(decoded.Width, decoded.Height, decoded.Data), ReadOrientation(bytes));
             }
         }
-        catch (Exception e) when (e is WebP.WebpException or BmpException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
+        catch (Exception e) when (e is WebP.WebpException or BmpException or PngException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
         {
-            // the PNG decoder names an unknown chunk by its four bytes, whatever they are
-            throw new ThumbException(e.Message.Any(char.IsControl) ? "png: invalid format: unknown chunk" : e.Message);
+            throw new ThumbException(e.Message);
         }
 
         var thumb = width == 0 || height == 0 ? Resize(img, width, height)
@@ -869,6 +891,9 @@ internal static class Thumbs
             BinaryPrimitives.WriteUInt32BigEndian(tail, crc);
             output.Write(tail);
         }
+
+        /// <summary>A chunk's checksum, over its type and its data.</summary>
+        internal static uint Checksum(ReadOnlySpan<byte> chunk) => Crc(0xffffffffu, chunk) ^ 0xffffffffu;
 
         private static uint Crc(uint crc, ReadOnlySpan<byte> data)
         {

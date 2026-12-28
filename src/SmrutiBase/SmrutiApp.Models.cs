@@ -188,7 +188,8 @@ public sealed partial class SmrutiApp
         {
             await _onModelDelete.Trigger(ev, e =>
             {
-                if (e.Model.IsNew || e.Model.PK.Length == 0)
+                // the id it was read or saved with: a hook may have set another one
+                if ((e.Model is Rec r ? r.LastSavedPK : e.Model.IsNew ? "" : e.Model.PK).Length == 0)
                     throw new InvalidOperationException("the model can be deleted only if it is existing and has a non-empty primary key");
                 return _onModelDeleteExecute.Trigger(e, x => DeleteRowAsync(x.Model, aux));
             });

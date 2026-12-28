@@ -275,16 +275,6 @@ internal static class DbxModel
         Value("System", o => ((Collection)o).System, "system", "bool"),
     ]);
 
-    // A base or view collection's auth options are Go's zero values (PocketBase reads only the type's own options).
-    private static readonly AuthOptions ZeroAuth = new()
-    {
-        AuthRule = null, ManageRule = null, AuthAlertEnabled = false, AuthAlertTemplate = new(), Providers = [],
-        OAuth2Enabled = false, PasswordEnabled = false, IdentityFields = [], MfaEnabled = false, MfaDuration = 0, MfaRule = "",
-        OtpEnabled = false, OtpDuration = 0, OtpLength = 0, OtpTemplate = new(), AuthToken = new(), PasswordResetToken = new(),
-        EmailChangeToken = new(), VerificationToken = new(), FileToken = new(), VerificationTemplate = new(),
-        ResetPasswordTemplate = new(), ConfirmEmailChangeTemplate = new(),
-    };
-
     private static AuthOptions A(object o) => (AuthOptions)o;
 
     private static readonly GoStructType EmailTemplateType = new("EmailTemplate", () =>
@@ -368,7 +358,7 @@ internal static class DbxModel
     private static readonly GoStructType CollectionType = new("Collection", () =>
     [
         Embedded("baseCollection", BaseCollectionType),
-        Embedded("collectionAuthOptions", AuthOptionsType, o => o is Collection { IsAuth: true } c ? c.Auth : ZeroAuth),
+        Embedded("collectionAuthOptions", AuthOptionsType, o => o is Collection { IsAuth: true } c ? c.Auth : AuthOptions.Zero),
         Embedded("collectionViewOptions", ViewOptionsType),
     ]);
 

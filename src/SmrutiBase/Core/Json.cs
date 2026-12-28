@@ -80,6 +80,134 @@ internal static class Json
         if (Cost(json) > MaxCost) throw new JsonException("exceeded max depth");
     }
 
+    private static readonly SearchValues<char> Outside = SearchValues.Create(" \t\r\n\""), Inside = SearchValues.Create("\"\\");
+
+    /// <summary>
+    /// A stored JSON text as a value of an answer: as PocketBase writes one, without white space between the tokens and with
+    /// only the escapes that are needed. A line break would also end the line of a realtime event. Numbers stay as they are.
+    /// </summary>
+    public static void WriteStored(Utf8JsonWriter w, string json)
+    {
+        if (!IsCompact(json))
+        {
+            try
+            {
+                w.WriteRawValue(WriteBytes(x =>
+                {
+                    var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(json), new JsonReaderOptions { MaxDepth = MaxDepth });
+                    reader.Read();
+                    Copy(ref reader, x);
+                }), skipInputValidation: true);
+                return;
+            }
+            catch (JsonException)
+            {
+                // another program stored it
+            }
+        }
+        w.WriteRawValue(json, skipInputValidation: true);
+    }
+
+    /// <summary>Whether a JSON text is already as <see cref="WriteStored"/> writes it.</summary>
+    internal static bool IsCompact(ReadOnlySpan<char> json)
+    {
+        while (true)
+        {
+            var at = json.IndexOfAny(Outside);
+            if (at < 0) return true;
+            if (json[at] != '"') return false;
+            json = json[(at + 1)..];
+            while (true)
+            {
+                at = json.IndexOfAny(Inside);
+                if (at < 0) return true;
+                var escape = json[at] == '\\';
+                json = json[(at + 1)..];
+                if (!escape) break;
+                if (json.Length > 0 && json[0] is '"' or '\\' or 'b' or 'f' or 'n' or 'r' or 't') json = json[1..];
+                // a control character without a name of its own
+                else if (json.Length > 4 && json.StartsWith("u00") && json[3] is '0' or '1' && json[4] is (>= '0' and <= '9') or (>= 'a' and <= 'f')
+                    && !(json[3] == '0' && json[4] is '8' or '9' or 'a' or 'c' or 'd')) json = json[5..];
+                else return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A string or a name. .NET refuses one with half of a surrogate pair (<c>"\ud83d"</c>); Go reads it as U+FFFD, which is what
+    /// <see cref="GoJsonEncoder"/> writes for a half that stands alone in a text.
+    /// </summary>
+    private static string Text(ref Utf8JsonReader reader)
+    {
+        if (!reader.ValueIsEscaped || reader.ValueSpan.IndexOf("\\ud"u8) < 0 && reader.ValueSpan.IndexOf("\\uD"u8) < 0) return reader.GetString()!;
+        var text = Encoding.UTF8.GetString(reader.ValueSpan);
+        var sb = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] != '\\') { sb.Append(text[i]); continue; }
+            switch (text[++i])
+            {
+                case 'u': sb.Append((char)ushort.Parse(text.AsSpan(i + 1, 4), System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture)); i += 4; break;
+                case 'b': sb.Append('\b'); break;
+                case 'f': sb.Append('\f'); break;
+                case 'n': sb.Append('\n'); break;
+                case 'r': sb.Append('\r'); break;
+                case 't': sb.Append('\t'); break;
+                case var c: sb.Append(c); break; // a quote, a slash, a backslash
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static readonly JsonDocumentOptions Strict = new() { MaxDepth = MaxDepth, AllowDuplicateProperties = false };
+
+    /// <summary>Whether a text is JSON for a json field: a name that comes twice in one object is a mistake.</summary>
+    public static bool IsValid(string json)
+    {
+        try
+        {
+            using var _ = Parse(Encoding.UTF8.GetBytes(json), Strict);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return Rec.IsValidJson(json); // a name with half of a surrogate pair can't be compared with the others
+        }
+    }
+
+    /// <summary>
+    /// The value the reader is at, up to its last token. <paramref name="decoded"/>: with the numbers as Go writes them after it
+    /// read them into an <c>any</c>, where all of them are float64.
+    /// </summary>
+    internal static void Copy(ref Utf8JsonReader reader, Utf8JsonWriter w, bool decoded = false)
+    {
+        for (var depth = reader.CurrentDepth; ; reader.Read())
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartObject: w.WriteStartObject(); continue;
+                case JsonTokenType.StartArray: w.WriteStartArray(); continue;
+                case JsonTokenType.PropertyName: w.WritePropertyName(Text(ref reader)); continue;
+                case JsonTokenType.EndObject: w.WriteEndObject(); break;
+                case JsonTokenType.EndArray: w.WriteEndArray(); break;
+                case JsonTokenType.String when !reader.ValueIsEscaped: w.WriteStringValue(reader.ValueSpan); break;
+                case JsonTokenType.String: w.WriteStringValue(Text(ref reader)); break;
+                // up to 15 digits are the same either way
+                case JsonTokenType.Number when decoded && (reader.ValueSpan.Length > 15 || reader.ValueSpan.IndexOfAnyExceptInRange((byte)'0', (byte)'9') >= 0) && reader.TryGetDouble(out var d) && double.IsFinite(d):
+                    w.WriteRawValue(GoFloat.Json(d), skipInputValidation: true);
+                    break;
+                case JsonTokenType.Number: w.WriteRawValue(reader.ValueSpan, skipInputValidation: true); break;
+                case JsonTokenType.True or JsonTokenType.False: w.WriteBooleanValue(reader.TokenType == JsonTokenType.True); break;
+                default: w.WriteNullValue(); break;
+            }
+            if (reader.CurrentDepth == depth) return;
+        }
+    }
+
     /// <summary>A JSON node's text, as deep as Go allows (<c>ToJsonString</c> stops at 1,000 levels).</summary>
     public static string Write(System.Text.Json.Nodes.JsonNode node) => Write(w => node.WriteTo(w));
 

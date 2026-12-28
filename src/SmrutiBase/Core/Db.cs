@@ -21,7 +21,7 @@ internal sealed class Db : IDisposable
     private static readonly int MaxReaders = Math.Max(4, Environment.ProcessorCount);
     private static readonly int CacheKb = Math.Min(32_000, 512_000 / MaxReaders);
 
-    private const int SqliteConfigMultiThread = 2, SqliteConfigMemStatus = 9, SqliteDbConfigDefensive = 1010;
+    private const int SqliteConfigMultiThread = 2, SqliteConfigMemStatus = 9, SqliteDbConfigDefensive = 1010, SqliteDbConfigDqsDml = 1013, SqliteDbConfigDqsDdl = 1014;
 
     static Db()
     {
@@ -72,6 +72,10 @@ internal sealed class Db : IDisposable
         c.Open();
         // PocketBase's _defensive=1: no statement may write to the schema table or damage the file in another way.
         SQLitePCL.raw.sqlite3_db_config(c.Handle, SqliteDbConfigDefensive, 1, out _);
+        // A name in double quotes that is no column is a text, as in PocketBase's build of SQLite: views and SQL that
+        // people bring along have coalesce(title, "").
+        SQLitePCL.raw.sqlite3_db_config(c.Handle, SqliteDbConfigDqsDml, 1, out _);
+        SQLitePCL.raw.sqlite3_db_config(c.Handle, SqliteDbConfigDqsDdl, 1, out _);
         using (var cmd = c.CreateCommand())
         {
             cmd.CommandText = Pragmas + CacheKb.ToString(CultureInfo.InvariantCulture);
@@ -221,9 +225,9 @@ internal sealed class Db : IDisposable
         foreach (var callback in callbacks)
         {
             try { await callback(txError); }
-            catch (Exception ex) { (errors ??= []).Add(ex); }
+            catch (Exception ex) when (ex is not GoPanicException) { (errors ??= []).Add(ex); }
         }
-        return errors is null ? null : errors.Count == 1 ? errors[0] : new AggregateException(errors);
+        return errors is null ? null : new AfterTransactionException(errors);
     }
 
     /// <summary>
@@ -501,4 +505,10 @@ internal sealed class Db : IDisposable
         _readers.Dispose();
         _writer.Dispose();
     }
+}
+
+/// <summary>What the handlers that waited for a transaction's end threw: the transaction's result, although its commit stands.</summary>
+internal sealed class AfterTransactionException(IEnumerable<Exception> errors) : AggregateException(errors)
+{
+    public override string Message => "transaction afterFunc errors: " + string.Join("\n", InnerExceptions.Select(GoErrorText.Of));
 }

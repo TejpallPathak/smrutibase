@@ -162,10 +162,10 @@ public sealed partial class SmrutiApp
                 c.Prepare();
                 if (c.IsView)
                 {
-                    await State.Collections.SaveViewAsync(c, old);
                     // a view's fields come from its query here too, so a save without the checks (an import) gets them
                     var (viewFields, viewError) = await State.Collections.CreateViewFieldsAsync(c.ViewQuery);
                     if (viewError is not null) throw new InvalidOperationException(viewError);
+                    await State.Collections.SaveViewAsync(c, old);
                     c.Fields = viewFields;
                     c.Prepare();
                 }

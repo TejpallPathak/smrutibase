@@ -23,9 +23,6 @@ internal static class Req
 
     /// <summary>A query value as Go's Query().Get reads it: the first one of a repeated key, or "".</summary>
     public static string First(Microsoft.Extensions.Primitives.StringValues values) => values.Count > 0 ? values[0] ?? "" : "";
-
-    public static int Int(string? value, int fallback) =>
-        int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
 }
 
 internal static class Respond
@@ -140,24 +137,22 @@ internal static partial class RecordsApi
         if (c.ListRule is null && !superuser) throw ApiException.Forbidden();
         var q = ctx.Request.Query;
         CheckSuperuserOnlyFields(ctx, superuser);
-
-        var page = Math.Max(1, Req.Int(Req.First(q["page"]), 1));
-        var perPage = Math.Clamp(Req.Int(Req.First(q["perPage"]), 30), 1, 1000);
-        var skipTotal = Req.First(q["skipTotal"]) is "1" or "true";
+        Paging paging;
         var info = RequestInfo.From(ctx);
         var query = new SqlQuery();
         List<Rec> items;
         long total;
         try
         {
+            paging = Paging.Of(q);
             // The list rule may use hidden fields; the client's filter and sort may not (unless superuser).
             var resolver = new RecordResolver(s.Collections, c, info, allowHidden: true, query.P);
             if (!superuser && c.ListRule!.Length > 0) query.Wheres.Add(FilterBuilder.BuildExpr(c.ListRule, resolver));
             resolver.AllowHidden = superuser;
             FilterBuilder.ApplyListQuery(query, resolver, Req.First(q["filter"]), Req.First(q["sort"]), c.Name);
             resolver.UpdateQuery(query);
-            items = s.Records.Query(c, query, perPage, (page - 1) * perPage);
-            total = skipTotal ? -1 : s.Records.Count(c, query);
+            items = s.Records.Query(c, query, paging.PerPage, paging.Offset);
+            total = paging.SkipTotal ? -1 : s.Records.Count(c, query);
         }
         catch (Exception ex) when (ex is FilterException or StoredValueException or Microsoft.Data.Sqlite.SqliteException)
         {
@@ -166,7 +161,7 @@ internal static partial class RecordsApi
         }
         var result = new RecordsListResult
         {
-            Page = page, PerPage = perPage, TotalItems = total, TotalPages = skipTotal ? -1 : (total + perPage - 1) / perPage, Items = items,
+            Page = paging.ShortPage, PerPage = paging.PerPage, TotalItems = total, TotalPages = paging.Pages(total), Items = items,
         };
         await s.App.RecordsListRequestHook.Trigger(new RecordsListRequestEvent(e, c, items, result), async le =>
         {
@@ -181,6 +176,9 @@ internal static partial class RecordsApi
                 await RandomizedThrottle(500);
             }
             var res = le.Result;
+            // a handler gave the event other records: nobody showed a superuser the hidden fields of those in the answer
+            if (!ReferenceEquals(le.Records, res.Items) && superuser)
+                foreach (var rec in res.Items.Except(le.Records)) HideAgain(rec);
             var viewer = Req.Auth(le.HttpContext);
             await WriteAfterSuccessTx(true, s, () => Respond.WithPicker(ctx, 200, Picker.FromQuery(q), (w, picker) =>
             {
@@ -188,7 +186,7 @@ internal static partial class RecordsApi
                 w.WriteStartArray("items");
                 foreach (var rec in res.Items) RecordJson.Write(w, rec, viewer, picker);
                 w.WriteEndArray();
-                w.WriteNumber("page", res.Page);
+                w.WriteNumber("page", paging.Answer(res.Page));
                 w.WriteNumber("perPage", res.PerPage);
                 w.WriteNumber("totalItems", res.TotalItems);
                 w.WriteNumber("totalPages", res.TotalPages);
@@ -234,16 +232,22 @@ internal static partial class RecordsApi
     /// <summary>
     /// PocketBase replaces requestInfo.Body with recordDataFromRequest's result before the create and update request
     /// hooks: the request hook's handlers see the resolved values (modifiers applied, hidden fields dropped for
-    /// non-superusers). Done only when a handler is bound, since nothing else reads it afterwards.
+    /// non-superusers), and so do the rules asked after the save: the view rules of ?expand's relations and an auth
+    /// collection's manage rule. Done only when one of them can read it.
     /// </summary>
-    private static void ExposeResolvedBody(RequestEvent e, Rec rec, Payload payload, bool superuser)
+    private static void ExposeResolvedBody(RequestEvent e, Collection c, Rec rec, Payload payload, bool superuser, bool hooks)
     {
+        if (!hooks && !(c.IsAuth && !superuser) && !e.Request.Query.ContainsKey("expand")) return;
         var keepAlive = new List<JsonDocument>();
         var body = RuleBody(rec, payload, superuser, keepAlive);
         foreach (var d in keepAlive) e.Response.RegisterForDispose(d);
         e.State.Payload ??= payload;
         e.State.Info = RequestInfo.From(e.HttpContext, body);
     }
+
+    /// <summary>The request as the rules see it that are asked after a create or an update: with its body, when one of them can read it.</summary>
+    private static async Task<RequestInfo> InfoAfterWriteAsync(RequestEvent e) =>
+        e.State.Info is null ? RequestInfo.From(e.HttpContext) : await e.RequestInfoAsync();
 
     /// <summary>
     /// PocketBase's EnrichRecords: the records go through OnRecordEnrich (with the request's data), whose default
@@ -261,10 +265,12 @@ internal static partial class RecordsApi
             return;
         }
         var full = await e.RequestInfoAsync();
+        var enriched = false;
         try
         {
             await s.App.TriggerRecordEnrichAsync(full, recs, async () =>
             {
+                enriched = true;
                 s.App.ResolveRecordFlags(full, recs);
                 LogExpandErrors(s, await Expander.ApplyAsync(s, full, recs, expand));
             });
@@ -274,6 +280,18 @@ internal static partial class RecordsApi
             // firstApiError: an API error from a handler is the answer; anything else is this 500
             throw new ApiException(500, list ? "Failed to enrich records." : "Failed to enrich record.") { Details = ex.Message };
         }
+        // a handler that didn't call e.next(): nobody showed the superuser the hidden fields and the emails
+        if (!enriched && full.Superuser)
+            foreach (var r in recs) HideAgain(r);
+    }
+
+    // PocketBase shows a superuser the hidden fields and the emails in the enrich hooks' default action. Here the answer's
+    // writer does, so a record that didn't get there is marked.
+    internal static void HideAgain(Rec r)
+    {
+        foreach (var f in r.Collection.Columns)
+            if (f.Hidden && r.Visibility?.ContainsKey(f.Name) != true) r.Hide(f.Name);
+        r.EmailVisibilityOverride ??= false;
     }
 
     /// <summary>
@@ -358,8 +376,7 @@ internal static partial class RecordsApi
             var f = c.GetField(key) ?? c.GetField(key.TrimEnd('+', '-')) ?? c.GetField(key.TrimStart('+'));
             if (f is null) continue;
             body.Remove(key);
-            if (f.Type == "password") { if (payload.BindMap().TryGetValue(f.Name, out var plain)) body[f.Name] = plain; continue; }
-            var doc = global::SmrutiBase.Json.Parse(Json.Write(w => WriteRuleValue(w, f, result.RawGet(f.Name))));
+            var doc = global::SmrutiBase.Json.Parse(Json.Write(w => WriteRuleValue(w, f, f.Type == "password" ? result.Get(f.Name) : result.RawGet(f.Name))));
             keepAlive.Add(doc);
             body[f.Name] = doc.RootElement;
         }
@@ -408,16 +425,16 @@ internal static partial class RecordsApi
         if (c.CreateRule is null && !superuser) throw ApiException.Forbidden();
 
         var rec = Rec.New(c);
+        if (given is null) await CheckUploadsAsync(e, c);
+        Apply(rec, payload, superuser);
         // The id is checked when the record is saved, with the id field's own options (TextField's primary key checks).
         // Without one, it gets its random value now, so the rules see an id, as they do in PocketBase. A pattern that
         // can't generate leaves it empty, and the save reports it (TextField.Intercept).
-        var requestedId = payload.Fields.TryGetValue("id", out var idValue) ? GoCast.ToString(GoCast.Plain(idValue)) : "";
-        var idField = c.Columns[c.ColumnIndex["id"]];
-        rec.RawSet("id", requestedId.Length > 0 ? requestedId
-            : idField.AutogeneratePattern.Length > 0 ? GoRegexp.GoRandom.TryStringByRegex(idField.AutogeneratePattern) : "");
-
-        if (given is null) await CheckUploadsAsync(e, c);
-        Apply(rec, payload, superuser);
+        if (rec.Id.Length == 0 && c.Columns[c.ColumnIndex["id"]].AutogeneratePattern is { Length: > 0 } pattern)
+            rec.RawSet("id", GoRegexp.GoRandom.TryStringByRegex(pattern));
+        // PocketBase makes the row that its create rule is asked about first, and fails without a hash for a password
+        if (!superuser && c.Columns.Any(f => f.Type == "password" && RecordValidation.IsPasswordTooLong(rec, f)))
+            throw new ApiException(400, "Failed to create record.") { Details = "dummy DBExport error: " + RecordValidation.PasswordTooLong };
 
         // PocketBase checks the create rule against the unvalidated record first, then the manage rule, then the
         // auth form's checks, and only then saves (which validates the fields).
@@ -439,9 +456,8 @@ internal static partial class RecordsApi
             }
             finally { foreach (var d in keepAlive) d.Dispose(); }
         }
-        // The form has loaded the password (the save hashes it); its checks run in the hook's last step, with the save.
-        if (c.IsAuth && payload.GetString("password") is { Length: > 0 } password) rec.SetPassword("password", password);
-        if (s.App.RecordCreateRequestHook.Length > 0) ExposeResolvedBody(e, rec, payload, superuser);
+        // The form has the password (the save hashes it); its checks run in the hook's last step, with the save.
+        ExposeResolvedBody(e, c, rec, payload, superuser, s.App.RecordCreateRequestHook.Length > 0 || s.App.RecordEnrichHook.Length > 0);
 
         await s.App.RecordCreateRequestHook.Trigger(new RecordRequestEvent(e, c, rec), async ce =>
         {
@@ -450,7 +466,7 @@ internal static partial class RecordsApi
                 throw new ApiException(400, "Failed to create record.", formErrors);
             try { await s.App.SaveAsync(record); }
             catch (Exception ex) { throw SaveError("Failed to create record.", ex); }
-            await EnrichAsync(ce, s, RequestInfo.From(ce.HttpContext), [record]);
+            await EnrichAsync(ce, s, await InfoAfterWriteAsync(ce), [record]);
             await WriteAfterSuccessTx(writeAfterTx, s, () => Respond.Record(ctx, record));
         });
     }
@@ -462,6 +478,7 @@ internal static partial class RecordsApi
         try
         {
             var payload = given ?? await e.ReadPayloadAsync();
+            if (given is not null) e.State.Payload ??= given; // a batch item's event has no request of its own to read
             payload.BindMap();
             return payload;
         }
@@ -509,8 +526,7 @@ internal static partial class RecordsApi
             }
             finally { foreach (var d in keepAlive) d.Dispose(); }
         }
-        if (c.IsAuth && payload.GetString("password") is { Length: > 0 } password) rec.SetPassword("password", password);
-        if (s.App.RecordUpdateRequestHook.Length > 0) ExposeResolvedBody(e, rec, payload, superuser);
+        ExposeResolvedBody(e, c, rec, payload, superuser, s.App.RecordUpdateRequestHook.Length > 0 || s.App.RecordEnrichHook.Length > 0);
 
         await s.App.RecordUpdateRequestHook.Trigger(new RecordRequestEvent(e, c, rec), async ue =>
         {
@@ -519,7 +535,7 @@ internal static partial class RecordsApi
                 throw new ApiException(400, "Failed to update record.", formErrors);
             try { await s.App.SaveAsync(record); }
             catch (Exception ex) { throw SaveError("Failed to update record.", ex); }
-            await EnrichAsync(ue, s, RequestInfo.From(ue.HttpContext), [record]);
+            await EnrichAsync(ue, s, await InfoAfterWriteAsync(ue), [record]);
             await WriteAfterSuccessTx(writeAfterTx, s, () => Respond.Record(ctx, record));
         });
     }
@@ -529,6 +545,8 @@ internal static partial class RecordsApi
         var ctx = e.HttpContext;
         var c = Writable(s, name);
         RateLimits.CheckCollection(e, c, "delete");
+        // as PocketBase, which reads the request's data first: a body it can't read is a 400
+        if (writeAfterTx && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true) await ReadRecordBodyAsync(e, null);
         var rec = FindWithRule(ctx, s, c, id, c.DeleteRule, null);
         await s.App.RecordDeleteRequestHook.Trigger(new RecordRequestEvent(e, c, rec), async de =>
         {
@@ -551,50 +569,51 @@ internal static partial class RecordsApi
     }
 
     /// <summary>
-    /// Sets the submitted values on the record, as PocketBase's recordDataFromRequest does: file uploads and their
-    /// modifiers first (kept on the record until the save stores them), then ReplaceModifiers: every other body key that
-    /// is a field or one of its modifiers goes through the field's setter (<see cref="Rec.Set"/>), shortest key first
-    /// ("tags" before "+tags", "tags+" and "tags-"; keys of one length keep the body's order, where Go's map has none), so
-    /// a value the setter can't read becomes the field's zero value, as in PocketBase. A non-superuser's values for hidden fields are dropped, except an auth collection's password, which
-    /// is the auth form's; plain passwords are checked and hashed by the save.
+    /// Sets the submitted values on the record, as PocketBase's recordDataFromRequest does. First ReplaceModifiers: every
+    /// body key that is a field or one of its modifiers goes through the field's setter (<see cref="Rec.SetField"/>),
+    /// shortest key first ("tags" before "+tags", "tags+" and "tags-"; keys of one length keep the body's order, where
+    /// Go's map has none), so a value the setter can't read becomes the field's zero value. Then the uploads: a file
+    /// field's own key replaces its value with the names the body has for it and the new files, a modifier adds to it. A
+    /// non-superuser's values for hidden fields are dropped, except an auth collection's password. Nothing is checked
+    /// here: the save does that, hashes the passwords and stores the files.
     /// </summary>
     private static void Apply(Rec rec, Payload payload, bool superuser)
     {
         var c = rec.Collection;
-        foreach (var f in c.Columns)
-            if (f.Type == "file" && !(f.Hidden && !superuser)) ApplyFiles(rec, f, payload);
-
-        if (payload.Fields.Count == 0) return;
-        // a stable sort by length, as ReplaceModifiers' sort.SliceStable does (an insertion sort: bodies have few keys)
-        var keys = new string[payload.Fields.Count];
-        payload.Fields.Keys.CopyTo(keys, 0);
-        for (var i = 1; i < keys.Length; i++)
+        var body = payload.BindMap();
+        if (body.Count > 0)
         {
-            var k = keys[i];
-            var j = i - 1;
-            for (; j >= 0 && keys[j].Length > k.Length; j--) keys[j + 1] = keys[j];
-            keys[j + 1] = k;
-        }
-        foreach (var key in keys)
-        {
-            if (rec.FieldForKey(key) is not { } f) continue;
-            // a new record's id is set by Create; an update may send it, and the save refuses a change (validation_pk_change)
-            if ((f.Name == "id" && rec.IsNew) || f.Name == "tokenKey" || f.Type is "autodate" or "file") continue;
-            if (f.Hidden && !superuser && !(c.IsAuth && f.Name == "password")) continue;
-            var v = payload.Fields[key];
-            if (f.Type == "password")
+            // a stable sort by length, as ReplaceModifiers' sort.SliceStable does (an insertion sort: bodies have few keys)
+            var keys = body.Keys.ToArray();
+            for (var i = 1; i < keys.Length; i++)
             {
-                if (c.IsAuth && f.Name == "password") continue;
-                var plainText = v.ValueKind switch
-                {
-                    JsonValueKind.String => v.GetString()!,
-                    JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => v.GetRawText(),
-                    _ => "",
-                };
-                if (plainText.Length > 0) rec.SetPassword(f.Name, plainText);
-                continue;
+                var k = keys[i];
+                var j = i - 1;
+                for (; j >= 0 && keys[j].Length > k.Length; j--) keys[j + 1] = keys[j];
+                keys[j + 1] = k;
             }
-            rec.SetField(f, key, GoCast.Plain(v));
+            foreach (var key in keys)
+                if (rec.FieldForKey(key) is { } f && Allowed(f)) rec.SetField(f, key, GoCast.Plain(body[key]));
+        }
+        if (payload.Files.Count == 0) return;
+        foreach (var f in c.Columns)
+        {
+            if (f.Type != "file" || !Allowed(f)) continue;
+            if (payload.Files.TryGetValue(f.Name, out var files))
+            {
+                var kept = body.TryGetValue(f.Name, out var names) ? GoCast.ToUniqueStringSlice(GoCast.Plain(names)) : [];
+                rec.SetField(f, f.Name, new List<object>([.. kept, .. files.Select(x => Pending(f, x))]));
+            }
+            foreach (var key in (string[])["+" + f.Name, f.Name + "+"])
+                if (payload.Files.TryGetValue(key, out files)) rec.SetField(f, key, new List<object>(files.Select(x => Pending(f, x))));
+        }
+
+        bool Allowed(Field f) => superuser || !f.Hidden || (c.IsAuth && f.Name == "password");
+
+        static PendingFile Pending(Field f, IFormFile file)
+        {
+            var (name, type) = FileStorage.NormalizeName(file, f.MimeTypes.Count > 0);
+            return new PendingFile(FileUpload.FromForm(file, name, type), type);
         }
     }
 
@@ -605,87 +624,6 @@ internal static partial class RecordsApi
         null => 0,
         _ => Convert.ToDouble(v, CultureInfo.InvariantCulture),
     };
-
-    private static IEnumerable<string> Strings(JsonElement v) => v.ValueKind switch
-    {
-        JsonValueKind.Array => v.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString()! : x.GetRawText()).Where(x => x.Length > 0),
-        JsonValueKind.String when v.GetString() is { Length: > 0 } str => [str],
-        _ => [],
-    };
-
-    private static string JsonArray(IEnumerable<string> items) => Json.Write(w =>
-    {
-        w.WriteStartArray();
-        foreach (var i in items) w.WriteStringValue(i);
-        w.WriteEndArray();
-    });
-
-    /// <summary>
-    /// A file field's new value, as PocketBase's FileField setters make it. The plain key goes first: the body's names
-    /// plus that key's uploads replace the current files. Then the "+name" and "name+" uploads (or names) and the
-    /// "name-" names to remove. A single-file field keeps only its last file after each step. Uploads get their stored
-    /// names now; the save checks the value (RecordValidation) and stores the uploads.
-    /// </summary>
-    private static void ApplyFiles(Rec rec, Field f, Payload payload)
-    {
-        var current = Rec.ListValue(rec.RawGet(f.Name), f.IsMulti);
-        var value = new List<object>(current);
-        var hasNames = payload.Fields.TryGetValue(f.Name, out var names);
-        var uploads = payload.Files.GetValueOrDefault(f.Name);
-        var touched = false;
-        var modifiers = new List<(string Key, object? Value)>(); // to apply again if the record's files change meanwhile
-        if (hasNames || uploads is not null)
-        {
-            value = [];
-            if (hasNames) value.AddRange(UniqueStrings(names));
-            if (uploads is not null) value.AddRange(uploads.Select(Pending));
-            value = LastIfSingle(f, value);
-            touched = true;
-        }
-        if (Modifier("+" + f.Name) is { } prepend) { value = LastIfSingle(f, [.. prepend, .. value]); touched = true; modifiers.Add(("+" + f.Name, prepend)); }
-        if (Modifier(f.Name + "+") is { } append) { value = LastIfSingle(f, [.. value, .. append]); touched = true; modifiers.Add((f.Name + "+", append)); }
-        if (payload.Fields.TryGetValue(f.Name + "-", out var del))
-        {
-            var drop = UniqueStrings(del).ToHashSet(StringComparer.Ordinal);
-            value = LastIfSingle(f, [.. value.Where(v => v is not string n || !drop.Contains(n))]);
-            touched = true;
-            modifiers.Add((f.Name + "-", drop.ToList()));
-        }
-        if (!touched) return;
-
-        var final = value.Select(v => v as string ?? ((PendingFile)v).Name).ToList();
-        rec.SetFileValue(f, f.IsMulti ? JsonArray(final) : final.FirstOrDefault() ?? "", value, hasNames || uploads is not null ? null : modifiers);
-
-        PendingFile Pending(IFormFile file)
-        {
-            var (name, type) = FileStorage.NormalizeName(file, f.MimeTypes.Count > 0);
-            return new PendingFile(FileUpload.FromForm(file, name, type), type);
-        }
-
-        // "+name" / "name+": that key's uploads, or names sent in the body under it.
-        List<object>? Modifier(string key) =>
-            payload.Files.TryGetValue(key, out var files) ? [.. files.Select(Pending)]
-            : payload.Fields.TryGetValue(key, out var v) ? [.. UniqueStrings(v)]
-            : null;
-    }
-
-    private static List<object> LastIfSingle(Field f, List<object> files) => f.IsMulti || files.Count <= 1 ? files : [files[^1]];
-
-    /// <summary>PocketBase's list.ToUniqueStringSlice: a string (a JSON array inside one is parsed), or an array; empties and repeats dropped.</summary>
-    private static IEnumerable<string> UniqueStrings(JsonElement v)
-    {
-        if (v.ValueKind == JsonValueKind.String && v.GetString() is { } str && str.Contains('['))
-        {
-            try
-            {
-                using var doc = global::SmrutiBase.Json.Parse(str);
-                if (doc.RootElement.ValueKind == JsonValueKind.Array)
-                    return [.. doc.RootElement.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString()! : x.GetRawText()).Where(x => x.Length > 0).Distinct()];
-            }
-            catch (JsonException) { }
-        }
-        return Strings(v).Distinct();
-    }
 
     private static readonly FieldError Mismatch = ("validation_values_mismatch", "Values don't match.");
 
@@ -699,9 +637,8 @@ internal static partial class RecordsApi
     {
         var errors = new Dictionary<string, FieldError>();
         var isNew = original is null;
-        var password = payload.GetString("password") ?? "";
-        var confirm = payload.GetString("passwordConfirm") ?? "";
-        var old = payload.GetString("oldPassword") ?? "";
+        var body = payload.BindMap();
+        string password = Text("password"), confirm = Text("passwordConfirm"), old = Text("oldPassword");
         if (!isNew && !manage && (rec.RawGet("email") as string ?? "") != (original!.RawGet("email") as string ?? "")) errors["email"] = Mismatch;
         if (!manage && IsTrue(rec.RawGet("verified")) != (!isNew && IsTrue(original!.RawGet("verified")))) errors["verified"] = Mismatch;
         if ((isNew || confirm.Length > 0 || old.Length > 0) && password.Length == 0) errors["password"] = AuthOptions.Required;
@@ -715,6 +652,7 @@ internal static partial class RecordsApi
         }
         return errors;
 
+        string Text(string name) => body.TryGetValue(name, out var v) ? GoCast.ToString(GoCast.Plain(v)) : "";
         static bool IsTrue(object? v) => v is 1L or true;
     }
 

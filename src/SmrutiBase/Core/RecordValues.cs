@@ -270,7 +270,7 @@ public sealed partial class Rec
     }
 
     // The bcrypt hash of the pending plain password, or the stored hash (PasswordFieldValue.Hash).
-    private string PasswordHash(Field f)
+    internal string PasswordHash(Field f)
     {
         if (PlainPasswords?.GetValueOrDefault(f.Name) is not { Length: > 0 } plain) return RawGet(f.Name) as string ?? "";
         if (_hashes?.GetValueOrDefault(f.Name) is { } cached && cached.Plain == plain) return cached.Hash;
@@ -298,7 +298,7 @@ public sealed partial class Rec
         var map = GoCast.Plain(value is string s ? ParseJsonObject(s) : value) as System.Collections.IDictionary;
         if (map is not null)
             foreach (System.Collections.DictionaryEntry entry in map)
-                if (entry.Value is not null) expand[GoCast.ToString(entry.Key)] = entry.Value;
+                expand[GoCast.ToString(entry.Key)] = entry.Value!; // null stays: the JSON shows it
         Expand = expand;
 
         static object? ParseJsonObject(string text)
