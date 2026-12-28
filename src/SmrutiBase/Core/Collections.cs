@@ -709,10 +709,8 @@ internal sealed class CollectionStore(Db db)
     /// Throws when the collections in another database file (a backup's, before it is restored) can't be read, or when
     /// it has none.
     /// </summary>
-    internal static void CheckReadable(string databasePath)
+    internal static void CheckReadable(SqliteConnection c)
     {
-        using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
-        c.Open();
         using var cmd = c.CreateCommand();
         cmd.CommandText = SelectAll;
         if (ReadAll(cmd, []).Count == 0) throw new InvalidDataException("it has no collections");

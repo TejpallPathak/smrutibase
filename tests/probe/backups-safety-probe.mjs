@@ -8,6 +8,8 @@
 // 3. A restore that can't move the data folder's content puts back what it moved.
 // 4. A hook that restores inside a transaction gets an error. It waited for its own transaction, and every write of the
 //    server with it. (A backup there: app-js-probe.mjs, on both servers.)
+// 5. The app's migrations that are newer than the backup run after the restore, as they do at PocketBase's restart. One
+//    that fails is reported, and leaves the restored data as it is.
 //
 // Usage: node tests/probe/backups-safety-probe.mjs
 import { randomBytes } from 'node:crypto';
@@ -38,7 +40,14 @@ routerAdd('POST', '/restore-in-transaction', (e) => {
   return e.string(200, 'restored');
 });
 `);
-const srv = await startServer('sb', { extraArgs: [`--hooksDir=${hooks}`, '--hooksWatch=false'] });
+const migrations = join(scratch, 'migrations');
+mkdirSync(migrations);
+writeFileSync(join(migrations, '1_plans.js'), `migrate((app) => {
+  if (app.store().get('failing')) throw new Error('not today');
+  app.save(new Collection({ name: 'plans', type: 'base', fields: [{ name: 'title', type: 'text' }] }));
+})`);
+writeFileSync(join(hooks, 'failing.pb.js'), `routerAdd('POST', '/failing/{on}', (e) => { $app.store().set('failing', e.request.pathValue('on') === 'yes'); return e.noContent(204) });`);
+const srv = await startServer('sb', { extraArgs: [`--hooksDir=${hooks}`, '--hooksWatch=false', `--migrationsDir=${migrations}`] });
 const dir = srv.dataDir, tempDir = join(dir, '.sb_temp');
 
 const su = new PocketBase(srv.url);
@@ -203,6 +212,24 @@ try {
   const after = await fetch(srv.url + '/api/collections/docs/records', { method: 'POST', headers: { authorization: su.authStore.token }, body: form('after'), signal: AbortSignal.timeout(20_000) }).then((r) => r.status, String);
   check('and the server goes on writing', after === 200, String(after));
   check('with the data it had', (await docs.getFullList()).some((r) => r.t === 'before the transaction'));
+
+  console.log('== 5. migrations that are newer than the backup');
+  const withoutPlans = new FormData();
+  withoutPlans.append('file', new File([zipOf(withSql('DROP TABLE plans', "DELETE FROM _collections WHERE name = 'plans'", "DELETE FROM _migrations WHERE file = '1_plans.js'"))], 'older.zip', { type: 'application/zip' }));
+  await su.backups.upload(withoutPlans);
+  const plans = async () => (await su.collections.getFullList()).some((c) => c.name === 'plans');
+  await su.backups.restore('older.zip');
+  await signIn();
+  check('they run after the restore', await plans());
+  await fetch(srv.url + '/failing/yes', { method: 'POST' });
+  const told = await su.backups.restore('older.zip').then(() => 'restored', (e) => `${e.status} ${e.response.message}`);
+  check('one that fails is reported', told === '400 The backup is restored, but a migration that is newer than it failed.', told);
+  await signIn();
+  check('the restored data is there, without the change', !(await plans()) && (await docs.getFullList()).length === 2);
+  await fetch(srv.url + '/failing/no', { method: 'POST' });
+  await su.backups.restore('good.zip');
+  await signIn();
+  check('and the next restore works again', await plans());
 } finally {
   await srv.stop();
   rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

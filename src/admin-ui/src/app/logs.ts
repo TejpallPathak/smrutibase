@@ -3,6 +3,7 @@ import { DatePipe, JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { LogModel } from 'pocketbase';
+import { Newest } from './newest';
 import { errorText, Pb } from './pb';
 
 interface HourStat { date: string; total: number }
@@ -128,7 +129,10 @@ export class Logs implements OnInit {
     }
   }
 
+  private readonly newest = new Newest();
+
   async load(): Promise<void> {
+    const wanted = this.newest.ask();
     this.error.set('');
     const parts = [this.filter.trim(), this.errorsOnly ? 'level > 0' : ''].filter(Boolean).map((p) => `(${p})`);
     const filter = parts.join(' && ');
@@ -137,12 +141,13 @@ export class Logs implements OnInit {
         this.pb.client.logs.getList(this.page(), 50, { filter, sort: '-@rowid' }),
         this.pb.client.logs.getStats({ filter }),
       ]);
+      if (!wanted()) return;
       this.items.set(list.items);
       this.total.set(list.totalItems);
       this.pages.set(list.totalPages);
       this.stats.set(stats.slice(-48));
     } catch (err) {
-      this.error.set(errorText(err));
+      if (wanted()) this.error.set(errorText(err));
     }
   }
 }

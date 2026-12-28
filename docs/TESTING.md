@@ -125,7 +125,7 @@ To see that a new test catches the change, run it once against a build without i
 - **Proves:** the embedded admin UI works, and how its load cost compares with PocketBase's.
 - **What it does:**
   1. **Load cost:** cold loads in new browser contexts, interleaved between the two servers, median of N runs. It measures time to the sign-in form, bytes transferred, and time from sign-in to the collections list.
-  2. **Walk-through:** 46 steps, each checked against the REST API:
+  2. **Walk-through:** 48 steps, each checked against the REST API:
      - sign in
      - open a collection
      - filter
@@ -154,6 +154,8 @@ To see that a new test catches the change, run it once against a build without i
      - superuser "Forgotten password": the recovery email's link opens the new-password form (not submitted, so the test's superuser session stays valid)
      - restore a backup: a note added after the backup is gone
      - upload a backup, download it from its link, delete it
+     - restore a backup made by PocketBase, and sign in with its superuser
+     - a late answer to an earlier question is dropped (another collection opened, a log filter, a search in the relation picker)
      - truncate a collection (B23): the Truncate button empties a collection of 3 records
      - settings: a rate limit rule limits guests, and automatic backups are scheduled (B35)
      - field options (B37): a new collection with a select, a relation and limits, then a changed option and a new field order
@@ -422,12 +424,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 95 probes, about 104,600 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 96 probes, about 104,600 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 95 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 95 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 96 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 96 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -497,7 +499,8 @@ To see that a new test catches the change, run it once against a build without i
   - `dev-probe.mjs [pb|sb] [timeout]` (B22: what `--dev` prints, request by request, then `--queryTimeout=1` on a slow filter and the request log details of failed lists; `timeout` runs only the second part; identical, 161 lines)
   - `complete-probe.mjs` (B22: cobra's `__complete` for 40 command lines; identical, 121 lines, with each program's descriptions masked)
   - `collection-case-probe.mjs` (B21: collection names in another letter case on every route, in filters, rules and expands, batch items and realtime topics; identical)
-  - `backups-safety-probe.mjs` (B66: SmrutiBase alone; files deleted while a backup is made, 18 good and damaged backups restored or refused, a data folder that can't be moved, a restore inside a transaction. A large file in the data folder makes the requests meet the backup on purpose. Release 0.2.1 fails it)
+  - `pocketbase-data-probe.mjs` (B67: an app from PocketBase 0.43.3, 0.36.0 and 0.23.0 moved to SmrutiBase, restored from its backup and opened as a folder; every answer compared with PocketBase's own on the same data. The older versions' backups are in `tests/lib/pocketbase-data/`, made by `tools/gen-pocketbase-backups.mjs`)
+  - `backups-safety-probe.mjs` (B66: SmrutiBase alone; files deleted while a backup is made, 18 good and damaged backups restored or refused, a data folder that can't be moved, a restore inside a transaction, migrations newer than the backup. A large file in the data folder makes the requests meet the backup on purpose. Release 0.2.1 fails it)
   - `backups-folder-probe.mjs` (B18: what a backup holds and what a restore replaces, with extra files and folders and a link in the data folder, and handlers that change the exclude lists; the zips are identical, the restore section compares only on Linux and macOS because PocketBase refuses restores on Windows)
   - `collections-edit-probe.mjs` (B13: a PATCH with a new field list, collection renames and the views that follow, system collections and fields, every field type's settings checks, indexes, bodies that can't be decoded; identical)
   - `regex-probe.mjs` (B13: Go's regexp syntax errors, matching with Go's meaning, autogenerate patterns; identical)

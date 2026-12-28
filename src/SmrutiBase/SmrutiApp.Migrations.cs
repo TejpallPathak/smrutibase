@@ -4,7 +4,11 @@ namespace SmrutiBase;
 public sealed partial class SmrutiApp
 {
     /// <summary>Applies the pending system migrations (<see cref="Migrations.System"/>); every bootstrap does this.</summary>
-    public Task RunSystemMigrationsAsync() => new MigrationsRunner(this, Migrations.System).UpAsync();
+    public async Task RunSystemMigrationsAsync()
+    {
+        await new MigrationsRunner(this, Migrations.System).UpAsync();
+        if (PocketBaseData.MadeBy(this)) await new MigrationsRunner(this, PocketBaseData.Migrations).UpAsync();
+    }
 
     /// <summary>Applies the pending app migrations (<see cref="Migrations.App"/>).</summary>
     public Task RunAppMigrationsAsync() => new MigrationsRunner(this, Migrations.App).UpAsync();

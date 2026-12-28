@@ -32,7 +32,7 @@ Every number below comes from a script in this repo, and you can reproduce it ([
 | What if many users update one record at once? | Nothing is lost: 500 simultaneous `likes+` count 500, and 20 simultaneous uploads keep 20 files. PocketBase 0.43.3 counted 18 and kept 1 in the same test | `tests/probe/concurrent-updates-probe.mjs` (2026-12-23) |
 | Memory? | Peak working set under the same load: **262 MB** vs PocketBase's 3,265 MB. Idle working set a little higher (31.0 vs 24.4 MB), idle private bytes 2.1x lower | same benchmark |
 | JavaScript hooks? | The same `pb_hooks` files give the same answers, errors and logs in **197 of 198** steps (1 known difference; 2026-12-24). With them loaded, JS routes run 1.15x to 1.61x faster than on PocketBase with 1.8–2.6x less CPU, and peak memory is 214 MB against 1,270 MB | `tests/jshooks`; `tests/bench --hooks`, same machine, 5 interleaved rounds (2026-12-13) |
-| Admin UI? | Cold load 68–93 ms vs 89–149 ms; **98 KB** sent vs 592 KB. All 46 steps of the walk-through pass, each checked against the API | `tests/admin` |
+| Admin UI? | Cold load 68–93 ms vs 89–149 ms; **98 KB** sent vs 592 KB. All 48 steps of the walk-through pass, each checked against the API | `tests/admin` |
 | Which operating systems? | Linux, macOS and Windows, each on x64 and ARM64: all six give **487 of 487** identical SDK answers (2026-12-24). A Linux build with SQLite linked in runs on Ubuntu 20.04–24.04, Debian 11–13, RHEL 8–10 family, Fedora, Amazon Linux 2023, openSUSE 15.6, and on Alpine (musl build) | [Public GitHub Actions run](https://github.com/TejpallPathak/smrutibase/actions/runs/51486879868) and minimal container images ([RESULTS §7](docs/RESULTS.md)) |
 | Is SQLite the right database? | Yes. More than 20 embedded engines were reviewed and 5 benchmarked; SQLite's single writer handles about 20,000 commits/s, and queued writes share a commit, so the HTTP API stores 16,000 to 23,000 new records a second, depending on the run | `tests/dbbench` |
 
@@ -67,7 +67,9 @@ Ready-made programs for Linux (x64, ARM64, and Alpine x64), Windows (x64, ARM64)
 
 Then open the admin UI at `http://127.0.0.1:8090/_/`, and point the PocketBase JS SDK at `http://127.0.0.1:8090`. The data goes into `sb_data` beside the program; `--dir=<folder>` chooses another place. The `README.txt` in each archive has the first-run step for macOS and Windows, because the programs aren't signed.
 
-JavaScript hooks go into `sb_hooks/*.pb.js`, and migrations into `sb_migrations`. To use a PocketBase project's folders as they are, pass `--hooksDir=pb_hooks --migrationsDir=pb_migrations`. A PocketBase data folder (`pb_data`) can't be opened.
+JavaScript hooks go into `sb_hooks/*.pb.js`, and migrations into `sb_migrations`. To use a PocketBase project's folders as they are, pass `--hooksDir=pb_hooks --migrationsDir=pb_migrations`.
+
+**Moving from PocketBase** (0.23 or newer): upload a backup that PocketBase made in the admin UI, under Backups, and restore it. Collections, rules, records, files, settings and users come along, and the users keep their passwords and stay signed in. A copy of the stopped server's data folder works too: `./smrutibase serve --dir=pb_data`. Try it with a copy first, and keep the original.
 
 On a server with a domain of its own, `./smrutibase serve example.com` serves the app at `https://example.com`, with a certificate from Let's Encrypt that renews itself. The ports 80 and 443 must be free and reachable. How to run it as a service is in [the skill's page about servers](skills/smrutibase/references/deploy.md).
 

@@ -213,10 +213,10 @@ internal sealed partial class MigrationsRunner(SmrutiApp app, MigrationsList mig
         return reverted;
     }
 
-    /// <summary>Removes the records of applied migrations that are not in the list.</summary>
+    /// <summary>Removes the records of applied migrations that are not in the list (PocketBase's own stay: it needs them).</summary>
     public async Task RemoveMissingAppliedMigrationsAsync()
     {
-        var names = migrationsList.Items().Select(m => m.File).ToList();
+        var names = migrationsList.Items().Select(m => m.File).Union(PocketBaseData.SystemFiles).ToList();
         await app.State.Data.WriteAsync((c, tx) =>
         {
             // dbx writes an empty IN list as 0=1, so NOT(...) removes every record.

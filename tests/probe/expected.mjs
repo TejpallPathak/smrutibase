@@ -24,7 +24,7 @@ export const expected = {
   'apple-secret': { seconds: 6, lines: 65 },
   'auth-options': { seconds: 9, lines: 212, anyOrder: [/^auth-methods with fields: /] },
   backups: { seconds: 16, lines: 48, mask: [[/"\d+ bytes"/, '"<size> bytes"']], why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
-  'backups-safety': { check: true, seconds: 10, lines: 40, args: [] },
+  'backups-safety': { check: true, seconds: 11, lines: 45, args: [] },
   'backups-cron': { seconds: 91, ignore: [/^\d+s: /] }, // what it saw every 5 seconds; the RESULT line counts
   'backups-folder': { seconds: 72, lines: 40, why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
   batch: {
@@ -122,6 +122,7 @@ export const expected = {
   'otp-mfa': { seconds: 22, lines: 108 },
   'png-thumbs': { seconds: 6, lines: 24, mask: [[/ bytes=\d+/, '']], ignore: [/^(total bytes|first requests)/] },
   'public-files': { seconds: 5, lines: 34, why: ['Go reads content types from the Windows registry, which can name JavaScript differently'] },
+  'pocketbase-data': { check: true, seconds: 17, lines: 14, args: [] },
   'quoted-printable': { seconds: 5, lines: 267 },
   'rare-js': { seconds: 4, lines: 708 },
   ratelimit: { seconds: 17, lines: 96 },

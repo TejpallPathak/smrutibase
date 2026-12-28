@@ -132,7 +132,7 @@ Passwords and keys (SMTP, S3, OAuth2) never go into a migration: type them into 
 - A backup is a zip of the whole data folder: made by the schedule above, in the admin UI, or with `pb.backups.create("name.zip")` as a superuser. They are in `sb_data/backups`, so copy them to another machine, or keep them on S3 (Settings, Backups).
 - It holds the data of the moment it began. The app can go on reading and writing meanwhile, and files that are deleted meanwhile are still in it.
 - A link to a folder inside `sb_data` (for example `storage` on another disk) makes every backup fail: a zip can't hold it. Move the whole `sb_data` instead (`--dir`), or keep files on S3.
-- Restoring replaces the data, in the running program, on every system. A damaged backup is refused, and the server goes on with the data it has.
+- Restoring replaces the data, in the running program, on every system. Migrations that are newer than the backup run right after it. A damaged backup is refused, and the server goes on with the data it has.
 - Never copy `data.db` of a running server by itself: recent changes are in the files beside it.
 
 ## Updating
@@ -151,4 +151,11 @@ Passwords and keys (SMTP, S3, OAuth2) never go into a migration: type them into 
 
 - Its frontend works as it is: change the address given to `new PocketBase(...)`.
 - Its hooks and migrations load as they are: `./smrutibase serve --hooksDir=pb_hooks --migrationsDir=pb_migrations`. They must be written for PocketBase 0.23 or newer.
-- Its data folder (`pb_data`) can't be opened. Collections can be exported in one admin UI and imported in the other; records have to be copied through the API, and users have to set a new password.
+- Its data moves with everything in it: collections, rules, records, files, settings, logs, and the users with their passwords, sign-ins and linked accounts. Two ways:
+  - Make a backup in PocketBase, upload it in SmrutiBase's admin UI under Backups, and restore it. Then sign in with PocketBase's superuser: the backup's superusers replace the ones that were there.
+  - Stop PocketBase, copy its data folder, and start `./smrutibase serve --dir=<the copy>`. Never run both programs on one folder at the same time.
+- It must come from PocketBase 0.23 or newer. Older data is refused and not changed: start a current PocketBase with it once, which converts it.
+- If its settings are encrypted (`--encryptionEnv`), give SmrutiBase the same key.
+- Files on S3 stay where they are: the settings that come along point to them.
+- PocketBase can open the folder again afterwards, so you can go back.
+- A view that calls SQLite's `soundex()` doesn't work: SmrutiBase's SQLite lacks that function.

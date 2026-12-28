@@ -218,6 +218,7 @@ internal sealed partial class BackupService
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
                     logger.Warn(logPrefix + "failed to copy file in backup zip before delete", "error", ex.Message, "file", key);
+                    if (ex is not (FileNotFoundException or DirectoryNotFoundException)) zipper.Fail(ex);
                 }
             };
 
@@ -243,6 +244,7 @@ internal sealed partial class BackupService
 
             if (!IsExcluded(excluded, ".")) CopyDirToZip(zipper, _s.DataDir, "", excluded, written);
             zipper.Close();
+            if (zipper.Failure is { } failure) throw new IOException("a file that was deleted meanwhile couldn't be kept: " + failure.Message, failure);
         }
         finally
         {
@@ -320,40 +322,80 @@ internal sealed partial class BackupService
     /// at the fastest level with its modification time, and on Linux and macOS its permissions. A name is written once:
     /// the walk and a delete can meet at the same file.
     /// </summary>
-    private sealed class ZipWriter(string path) : IDisposable
+    internal sealed class ZipWriter(string path) : IDisposable
     {
-        private readonly Lock _lock = new();
+        private readonly Lock _writing = new(); // one file at a time
+        private readonly object _gate = new(); // the names, how many of them wait, and whether it is closed
         private readonly FileStream _file = File.Create(path);
-        private readonly ConcurrentDictionary<string, byte> _names = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _names = new(StringComparer.Ordinal);
         private ZipArchive? _zip;
+        private int _waiting;
         private bool _closed;
+
+        /// <summary>The first file that couldn't be written: the zip lacks it, or holds a part of it.</summary>
+        public Exception? Failure { get; private set; }
+
+        public void Fail(Exception ex)
+        {
+            lock (_gate) Failure ??= ex;
+        }
+
+        /// <summary>Whether a file is in the zip under this name, or open and waiting for its turn.</summary>
+        public bool Has(string zipName)
+        {
+            lock (_gate) return _names.Contains(zipName);
+        }
 
         public void CopyFile(string localPath, string zipName)
         {
             // read while others may write or delete it, as Go's os.Open allows
             using var source = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            // whoever took the name has the file open, so a delete needn't wait until it is copied
-            if (!_names.TryAdd(zipName, 0)) return;
-            lock (_lock)
+            // Whoever took the name has the file open, so a delete needn't wait until it is copied. From here on the
+            // file may be gone: everything about it is asked of the open file, never of its path.
+            var modified = File.GetLastWriteTime(source.SafeFileHandle);
+            var mode = OperatingSystem.IsWindows() ? 0 : File.GetUnixFileMode(source.SafeFileHandle);
+            lock (_gate)
             {
+                if (_names.Contains(zipName)) return;
                 if (_closed) throw new InvalidOperationException("zip writer is already closed");
-                _zip ??= new ZipArchive(_file, ZipArchiveMode.Create, leaveOpen: true);
-                var entry = _zip.CreateEntry(zipName, CompressionLevel.Fastest);
-                var modified = File.GetLastWriteTime(localPath);
-                entry.LastWriteTime = modified.Year is < 1980 or > 2107 ? new DateTime(1980, 1, 1) : modified;
-                if (!OperatingSystem.IsWindows())
-                    entry.ExternalAttributes = (int)((0x8000u | (uint)File.GetUnixFileMode(localPath)) << 16);
-                using var target = entry.Open();
-                source.CopyTo(target);
+                _names.Add(zipName);
+                _waiting++;
+            }
+            try
+            {
+                lock (_writing)
+                {
+                    _zip ??= new ZipArchive(_file, ZipArchiveMode.Create, leaveOpen: true);
+                    var entry = _zip.CreateEntry(zipName, CompressionLevel.Fastest);
+                    entry.LastWriteTime = modified.Year is < 1980 or > 2107 ? new DateTime(1980, 1, 1) : modified;
+                    if (!OperatingSystem.IsWindows()) entry.ExternalAttributes = (int)((0x8000u | (uint)mode) << 16);
+                    using var target = entry.Open();
+                    source.CopyTo(target);
+                }
+            }
+            catch (Exception ex)
+            {
+                Fail(ex);
+                throw;
+            }
+            finally
+            {
+                lock (_gate)
+                {
+                    _waiting--;
+                    Monitor.PulseAll(_gate);
+                }
             }
         }
 
+        /// <summary>Ends the zip, once every file that has its name in it is written: a delete may have gone on with that promise.</summary>
         public void Close()
         {
-            lock (_lock)
+            lock (_gate)
             {
                 if (_closed) return;
-                _closed = true;
+                _closed = true; // no new names from here on
+                while (_waiting > 0) Monitor.Wait(_gate);
                 (_zip ??= new ZipArchive(_file, ZipArchiveMode.Create, leaveOpen: true)).Dispose();
                 _file.Dispose();
             }
@@ -526,12 +568,19 @@ internal sealed partial class BackupService
             SystemTables.EnsureCollections(_s.Data);
             _s.Collections.Reload();
             _s.Collections.EnsureSystemCollectionsAsync(_s.App).GetAwaiter().GetResult();
+            _s.App.RunSystemMigrationsAsync().GetAwaiter().GetResult();
             _s.App.ReloadSettingsAsync().GetAwaiter().GetResult();
             _s.Realtime.DisconnectAll();
             // PocketBase restarts after a restore, which empties its in-memory store (the settings reload above already
             // dropped the rate limiters, when there were any).
             RateLimits.DestroyStore(_s.App);
             RecordsApi.ClearResendKeys();
+            // The app's migrations that are newer than the backup, as serve applies them at PocketBase's restart.
+            try { _s.App.RunAllMigrationsAsync().GetAwaiter().GetResult(); }
+            catch (MigrationException ex)
+            {
+                throw new ApiException(400, "The backup is restored, but a migration that is newer than it failed.") { Details = ex.Message };
+            }
         }
         finally
         {
@@ -548,12 +597,25 @@ internal sealed partial class BackupService
     // restarts, and stops (or starts empty, when there are no collections); here the server goes on with what it has.
     private void CheckDatabase(string data)
     {
-        try { CollectionStore.CheckReadable(data); }
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+        {
+            DataSource = data, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false,
+        }.ToString());
+        try
+        {
+            c.Open();
+            PocketBaseData.RefuseOld(c);
+            CollectionStore.CheckReadable(c);
+        }
+        catch (OldPocketBaseException)
+        {
+            throw ApiException.BadRequest("The backup is from PocketBase 0.22 or older. Start a current PocketBase with its data once, then make a new backup there.");
+        }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or System.Text.Json.JsonException or InvalidOperationException or InvalidDataException or InvalidCastException or FormatException)
         {
             throw new ApiException(400, "Missing or invalid backup file.") { Details = "data.db: " + ex.Message };
         }
-        try { _s.Settings.CheckReadable(data); }
+        try { _s.Settings.CheckReadable(c); }
         catch (Microsoft.Data.Sqlite.SqliteException ex)
         {
             throw new ApiException(400, "Missing or invalid backup file.") { Details = "data.db: " + ex.Message };

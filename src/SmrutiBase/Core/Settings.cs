@@ -648,13 +648,8 @@ internal sealed class SettingsStore
     /// Throws when the settings in another database file (a backup's, before it is restored) can't be read here: they are
     /// damaged, or encrypted with another key.
     /// </summary>
-    internal void CheckReadable(string databasePath)
+    internal void CheckReadable(Microsoft.Data.Sqlite.SqliteConnection c)
     {
-        using var c = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
-        {
-            DataSource = databasePath, Mode = Microsoft.Data.Sqlite.SqliteOpenMode.ReadOnly, Pooling = false,
-        }.ToString());
-        c.Open();
         using var exists = c.CreateCommand();
         exists.CommandText = "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = '_params'";
         if (exists.ExecuteScalar() is null) return;

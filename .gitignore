@@ -49,6 +49,7 @@ tools/bin/
 /pocketbase
 /pocketbase.exe
 *.zip
+!tests/lib/pocketbase-data/*.zip
 *.tar.gz
 *.tar.xz
 
