@@ -285,7 +285,7 @@ internal static class CollectionValidation
         if (c.Indexes.Count > 0) errors.Add("indexes", ("validation_indexes_not_supported", "View collections don't support indexes."));
         if (c.ViewQuery.Length == 0) errors.Add("viewQuery", ("validation_required", "Cannot be blank."));
         else if (queryError is not null)
-            errors.Add("viewQuery", ("validation_invalid_view_query", Go.Sentenize("Invalid query - " + (queryError.Length > 500 ? queryError[..500] : queryError))));
+            errors.Add("viewQuery", WithText("validation_invalid_view_query", "Invalid query - " + RecordValidation.CutUtf8(queryError, 500)));
     }
 
     /// <summary>
@@ -309,6 +309,9 @@ internal static class CollectionValidation
         if (c.IsAuth) c.Auth.Validate(c, original, rule => CheckRule(s, c, rule), errors);
     }
 
+    // An error whose text holds another error's: the answer makes it a sentence, an import and the log show it as it is.
+    private static FieldError WithText(string code, string text) => new(code, Go.Sentenize(text)) { GoText = text };
+
     /// <summary>PocketBase's checkRule: the rule must build with an empty request and hidden fields allowed.</summary>
     private static FieldError? CheckRule(AppState s, Collection c, string? rule)
     {
@@ -320,7 +323,7 @@ internal static class CollectionValidation
         }
         catch (FilterException ex)
         {
-            return ("validation_invalid_rule", Go.Sentenize("Invalid rule. Raw error: " + ex.Message));
+            return WithText("validation_invalid_rule", "Invalid rule. Raw error: " + ex.Message);
         }
     }
 }

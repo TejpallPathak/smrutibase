@@ -61,6 +61,7 @@ This holds for the maintainer, for agents, and for every contributor.
 | The engine's binding layer | `tests/jsvm/` |
 | Automatic HTTPS: certificates, TLS, the redirects | `tests/https/https.mjs`, and `tests/unit/Acme/` for what takes days |
 | Migrations or the command line | `tests/migrations/`, `cli-flags-probe.mjs` |
+| A mistake that the random tests found | The probe of its feature, with the shortest request that shows it: the random tests alone don't keep it |
 | Something that keeps memory, files or connections | `memory-probe.mjs` or `vm-memory-probe.mjs` |
 | Writes that meet at the same time | `concurrent-updates-probe.mjs`, `concurrent-sign-ins-probe.mjs`, `write-group-probe.mjs` |
 | The admin UI | A walk-through step in `tests/admin/admin.mjs` |
@@ -414,7 +415,7 @@ To see that a new test catches the change, run it once against a build without i
   - The NuGet package holds the 5 static SQLite libraries, and the sample published from it in AlmaLinux 8 passes its 12 checks (`tests/sample/sample.mjs --no-build`).
   - Linux and Windows archives must be one file (`tools/release/pack-archive.mjs` refuses a shared library beside the program).
 - **Run:** a dry run at Actions > Release > Run workflow (no release is made), or a tag `vX.Y.Z` on `main` (`docs/RELEASING.md`). About 15 minutes either way.
-- **Last result:** a complete build of version 0.2.1 ([dry run of 2026-12-28](https://github.com/TejpallPathak/smrutibase/actions/runs/52177914096)): all 6 platforms, the package, the sample and the checksums passed.
+- **Last result:** a complete build of version 0.2.2 ([dry run of 2026-12-28](https://github.com/TejpallPathak/smrutibase/actions/runs/52359153807)): all 6 platforms, the package, the sample and the checksums passed.
 - **Locally (Windows):**
   - `node tools/release/smoke-binary.mjs --exe=artifacts/smrutibase-win-x64/smrutibase.exe --expect-version=<v>`;
   - `node tools/release/pack-archive.mjs --rid=win-x64 --version=<v> --from=artifacts/smrutibase-win-x64 --out=<folder>`.
@@ -424,12 +425,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 101 probes, about 108,800 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 107 probes, about 112,500 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 101 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 101 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 107 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 107 on Windows x64 (2026-12-29). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -501,6 +502,12 @@ To see that a new test catches the change, run it once against a build without i
   - `collection-case-probe.mjs` (B21: collection names in another letter case on every route, in filters, rules and expands, batch items and realtime topics; identical)
   - `pocketbase-data-probe.mjs` (B67: an app from PocketBase 0.43.3, 0.36.0 and 0.23.0 moved to SmrutiBase, restored from its backup and opened as a folder; every answer compared with PocketBase's own on the same data. The older versions' backups are in `tests/lib/pocketbase-data/`, made by `tools/gen-pocketbase-backups.mjs`)
   - `command-js-probe.mjs` (T6: every method and field of a console command that a hooks file makes, asked in a request: texts, flags, groups, help and usage, contexts, argument checks, completion scripts; identical, 187 lines)
+  - `request-paths-probe.mjs` (B72: requests that the SDK never sends: odd paths and page numbers, other body types; identical, 129 lines)
+  - `record-bodies-probe.mjs` (B73: record bodies with odd values, and rules that read the body after the write; identical, 237 lines)
+  - `hook-answers-js-probe.mjs` (B74: what hooks do to answers, batches and long lists with an enrich hook; identical, 181 lines)
+  - `collections-odd-probe.mjs` (B75: collections with odd definitions, texts in double quotes, a realtime client while collections change; identical, 69 lines)
+  - `png-files-js-probe.mjs` (B76: 2,672 good and broken PNG files; identical)
+  - `json-values-js-probe.mjs` (B77: JSON texts in json fields, realtime events with them, half of a surrogate pair everywhere; 415 lines, 6 known differences)
   - `dynamic-model-js-probe.mjs` (B70: every kind of field of a `DynamicModel` with values of every kind, its lists and maps changed in place, a query's rows that a script changes and sends, and `e.bindBody` from forms, JSON and XML, 1,831 lines, 1 known difference)
   - `dates-js-probe.mjs` (B71: every text that becomes a date with one character changed at each place, layouts, a time's own readers, arithmetic, a JavaScript `Date` as text, date fields; identical, 1,599 lines)
   - `look-path-js-probe.mjs` (T6: how `$os.cmd` finds a program by its name when the server runs with another PATH: relative folders, quotes, gaps, the same program twice, on Windows other lists of endings; Linux and macOS have cases of their own; identical, 288 lines on Windows)
@@ -542,11 +549,21 @@ To see that a new test catches the change, run it once against a build without i
 - **Pass:** no differences, apart from the known ones each probe's task lists in `docs/TASKS.md` or the probe's header lists. PocketBase writes objects picked with `?fields=` in Go's random key order, so those lines can differ in order only.
 - **Last result (Windows x64, December 2026):** every probe is identical to PocketBase, apart from the differences its header or `docs/TASKS.md` lists. A few lines depend on chance in PocketBase itself: Go's random key order with `?fields=`, and request logs written in the same millisecond.
 
+### 9a. Random requests, a storm and a monkey: `tests/fuzz/`
+
+- **Proves:** what nobody thought of. `fuzz.mjs` makes requests up from a seed (records, filters, rules, files, collections, settings, system records, realtime, hooks, odd methods, paths and headers), sends each one to PocketBase and to SmrutiBase, and compares every answer. `storm.mjs` runs on SmrutiBase alone: 24 clients at once, while a superuser changes fields and settings and makes backups. Then every record, stored file and counted number must be there, and nothing else.
+- **Run:** `node tests/fuzz/fuzz.mjs` (half a minute) and `node tests/fuzz/storm.mjs` (25 seconds). Both are part of `check.mjs --pr`, of every pull request's CI and of the matrix, always with seed 1.
+- **Look for mistakes:** `node tests/fuzz/fuzz.mjs --seed=7 --count=1000`, one area with `--areas=filters`, a longer storm with `--seed=2 --seconds=60 --clients=48`. The same seed sends the same requests again, so a difference comes back.
+- **Read a difference:** the step, the request, and both answers from where they part. The first one of an area may cause the others. When it is a mistake of SmrutiBase, put the shortest request that shows it into the probe of its feature, then correct the program. When both servers only made up something else (an id, a time), hide that in `lib.mjs`.
+- **The admin UI:** `node tests/fuzz/monkey.mjs --seed=3` clicks and types in four windows and fails on a script error, a 5xx answer or an empty page. By hand, before a release: what it does depends on how fast the pages are.
+- **Pass:** `Fuzz: 0 kinds of differences in ... requests`, `Storm: all held` and `Monkey: ... nothing wrong`.
+- **Last result:** all three on Windows x64 (2026-12-29). Release 0.2.2 fails the first, and the second in three of four runs.
+
 ### 9b. Code that no test reaches: `tools/coverage.mjs`
 
 - **Shows:** which lines and methods of the server and the JavaScript binding no test runs. Use it to choose what to test next, not as a goal: a line that ran may still give a wrong answer that nobody compares.
 - **Run:** `node tools/coverage.mjs` on Windows x64 with Visual Studio's C++ tools (about five minutes). `--report --file=Backups` reads the last run again for one file, `--only=compat,unit` runs some suites.
-- **How:** it builds the server, the C# test hosts and the unit tests without Native AOT, lets Microsoft's `dotnet-coverage` count their lines, and runs the probes, compat, the hooks suites, migrations, the skill, the admin UI and the unit tests on them. The probe `cli-flags` always fails there: it copies the program alone, and these builds are more than one file.
+- **How:** it builds the server, the C# test hosts and the unit tests without Native AOT, lets Microsoft's `dotnet-coverage` count their lines, and runs the probes, compat, the hooks suites, migrations, the random requests, the skill, the admin UI and the unit tests on them. The probe `cli-flags` always fails there: it copies the program alone, and these builds are more than one file.
 - **Last result:** 61,208 of 67,333 lines (90.9%), 2026-12-28. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
 
 ### 10. JavaScript engine check: `tests/jsengine/`

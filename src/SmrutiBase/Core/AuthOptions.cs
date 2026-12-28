@@ -63,6 +63,16 @@ public sealed class AuthOptions
     public EmailTemplate ResetPasswordTemplate = DefaultTemplates.ResetPassword.Clone();
     public EmailTemplate ConfirmEmailChangeTemplate = DefaultTemplates.ConfirmEmailChange.Clone();
 
+    /// <summary>The options of a base or view collection, Go's zero values: PocketBase reads only the type's own options. Clone it.</summary>
+    internal static AuthOptions Zero { get; } = new()
+    {
+        AuthRule = null, ManageRule = null, AuthAlertEnabled = false, AuthAlertTemplate = new(), Providers = [],
+        OAuth2Enabled = false, PasswordEnabled = false, IdentityFields = [], MfaEnabled = false, MfaDuration = 0, MfaRule = "",
+        OtpEnabled = false, OtpDuration = 0, OtpLength = 0, OtpTemplate = new(), AuthToken = new(), PasswordResetToken = new(),
+        EmailChangeToken = new(), VerificationToken = new(), FileToken = new(), VerificationTemplate = new(),
+        ResetPasswordTemplate = new(), ConfirmEmailChangeTemplate = new(),
+    };
+
     public AuthOptions Clone()
     {
         var o = (AuthOptions)MemberwiseClone();

@@ -528,7 +528,14 @@ internal static class AppBinds
             };
         else if (vm.IsFunction(fn)) fetch = (field, ids) => Task.FromResult(CallFetch(vm, fn, field, ids));
         else throw SecurityBinds.Param(2, "could not convert " + SecurityBinds.GoString(vm, fn) + " to core.ExpandFetchFunc");
-        var failed = CoreBinds.WaitFor(Expander.ExpandRecordsAsync(app.State, records, paths, fetch));
+        // what a script expands keeps its hidden fields, also in an answer to a superuser (the enrich step shows them there)
+        Expander.Fetch asStored = async (field, ids) =>
+        {
+            var found = await fetch(field, ids);
+            foreach (var r in found) RecordsApi.HideAgain(r);
+            return found;
+        };
+        var failed = CoreBinds.WaitFor(Expander.ExpandRecordsAsync(app.State, records, paths, asStored));
         return c.Return(failed.ToDictionary(f => f.Path, f => ErrorValue(f.Error), StringComparer.Ordinal));
     }
 
@@ -566,14 +573,14 @@ internal static class AppBinds
     {
         Rec r => r,
         null => throw new GoPanicException(NilPanic),
-        var other => throw SecurityBinds.Param(index, "could not convert " + GoTypes.NameOf(other, deref: false) + " to core.Record"),
+        _ => throw SecurityBinds.Param(index, "could not convert " + SecurityBinds.GoString(c.Vm, c[index]) + " to core.Record"),
     };
 
     static Collection CollectionArg(JsCall c, int index) => c.Any(index) switch
     {
         Collection x => x,
         null => throw new GoPanicException(NilPanic),
-        var other => throw SecurityBinds.Param(index, "could not convert " + GoTypes.NameOf(other, deref: false) + " to core.Collection"),
+        _ => throw SecurityBinds.Param(index, "could not convert " + SecurityBinds.GoString(c.Vm, c[index]) + " to core.Collection"),
     };
 
     // SQLite's and the view parser's errors with PocketBase's texts
@@ -606,7 +613,8 @@ internal static class AppBinds
             .Method("findAllExternalAuthsByRecord", 1, (c, app) => c.Return(ByRecord(app, "_externalAuths", RecordArg(c, 0)).ConvertAll(r => new ModelBinds.ExternalAuth(r))))
             .Method("findAllExternalAuthsByCollection", 1, (c, app) => c.Return(ByCollection(app, "_externalAuths", CollectionArg(c, 0)).ConvertAll(r => new ModelBinds.ExternalAuth(r))))
             .Method("findFirstExternalAuthByExpr", 1, (c, app) =>
-                c.Return(new ModelBinds.ExternalAuth(One(DbxBinds.RecordQuery(app, "_externalAuths").AndWhere(DbxBinds.Expr(c, 0))))))
+                c.Return(new ModelBinds.ExternalAuth(One(DbxBinds.RecordQuery(app, "_externalAuths")
+                    .AndWhere(new DbxNotExp(Hash(("providerId", "")))).AndWhere(DbxBinds.Expr(c, 0)).OrderBy(["created DESC"])))))
             .Action("deleteAllExternalAuthsByRecord", 1, (c, app) => DeleteAll(app, ByRecord(app, "_externalAuths", RecordArg(c, 0))))
             .Action("deleteExpiredMFAs", 0, (_, app) => CoreBinds.Wait(AuthRecords.DeleteExpiredMfasAsync(app.State)))
             .Action("deleteExpiredOTPs", 0, (_, app) => CoreBinds.Wait(AuthRecords.DeleteExpiredOtpsAsync(app.State)));

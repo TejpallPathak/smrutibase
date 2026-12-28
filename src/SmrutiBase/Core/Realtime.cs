@@ -427,9 +427,9 @@ internal sealed class Realtime
                         foreach (var p in ho.EnumerateObject()) headers[Snakecase(p.Name)] = CastString(p.Value);
                 }
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the latter: half of a surrogate pair
             {
-                // PocketBase ignores options it can't decode
+                // PocketBase ignores options it can't decode, but keeps those before the mistake
             }
         }
         return new RealtimeSubscription(key, query, headers);

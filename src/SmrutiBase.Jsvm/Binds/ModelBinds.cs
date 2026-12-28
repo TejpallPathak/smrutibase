@@ -191,7 +191,7 @@ internal static class ModelBinds
         .Action("mergeExpand", 1, (c, r) =>
         {
             if (Arg(c, 0) is Dictionary<string, object?> map)
-                r.MergeExpand(map.Where(p => p.Value is not null).ToDictionary(p => p.Key, p => p.Value!, StringComparer.Ordinal));
+                r.MergeExpand(map.ToDictionary(p => p.Key, p => p.Value!, StringComparer.Ordinal));
         })
         .Method("expandedOne", 1, (c, r) => c.Return(r.Expand?.GetValueOrDefault(c.String(0)) switch
         {
@@ -328,7 +328,9 @@ internal static class ModelBinds
         })
         .Method("findAuthRecordByEmail", 2, (c, app) =>
         {
-            var collection = CollectionArg(app, c.Any(0));
+            Collection collection;
+            try { collection = CollectionArg(app, c.Any(0)); }
+            catch (GoError ex) { throw new GoError("failed to fetch auth collection: " + ex.Message); }
             if (!collection.IsAuth) throw new GoError("\"" + collection.Name + "\" is not an auth collection");
             return c.Return(app.FindAuthRecordByEmail(collection.Id, c.String(1)) ?? throw new GoError(NoRows));
         })
@@ -489,7 +491,8 @@ internal static class ModelBinds
     internal static Collection CollectionArg(SmrutiApp app, object? value) => value switch
     {
         Collection c => c,
-        _ => app.FindCollectionByNameOrId(GoCast.ToString(value)) ?? throw new GoError(NoRows),
+        string name => app.FindCollectionByNameOrId(name) ?? throw new GoError(NoRows),
+        _ => throw new GoError("unknown collection identifier - must be collection model, id or name"),
     };
 
     // The finders' errors as PocketBase gives them: an unknown collection is ErrNoRows, a bad filter its message.

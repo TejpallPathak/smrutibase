@@ -130,8 +130,12 @@ internal static class FilterParser
             if (IsSignStart(ch)) { Unread(); return ScanSign(); }
             if (ch is '&' or '|') { Unread(); return ScanJoin(); }
             if (ch == '/') { Unread(); return ScanComment(); }
-            return (new Token(TokenType.Unexpected, ch.ToString()), $"unexpected character {Go.QuoteRune(ch)}");
+            return (new Token(TokenType.Unexpected, ch.ToString()), $"unexpected character {Quoted(ch)}");
         }
+
+        // the character just read in quotes; one past 16 bits, such as an emoji, has a second half
+        private string Quoted(char ch) =>
+            char.IsHighSurrogate(ch) && _pos < data.Length && char.IsLowSurrogate(data[_pos]) ? $"'{ch}{data[_pos]}'" : Go.QuoteRune(ch);
 
         private char Read()
         {
@@ -344,7 +348,7 @@ internal static class FilterParser
                 if (IsIdentifierStart(ch)) { Unread(); kind = "identifier"; scanned = ScanIdentifier(funcDepth - 1); }
                 else if (IsNumberStart(ch)) { Unread(); kind = "number"; scanned = ScanNumber(); }
                 else if (IsTextStart(ch)) { Unread(); kind = "text"; scanned = ScanText(false); }
-                else return (Fn(), $"unsupported argument character {Go.QuoteRune(ch)} in function {Go.Quote(name)}");
+                else return (Fn(), $"unsupported argument character {Quoted(ch)} in function {Go.Quote(name)}");
                 var (arg, err) = scanned;
                 if (err is not null) return (Fn(), $"invalid {kind} argument {Go.Quote(arg.Literal)} in function {Go.Quote(name)}: {err}");
                 args.Add(arg);

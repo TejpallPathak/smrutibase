@@ -51,8 +51,8 @@ internal static class BackupsApi
             foreach (var f in items)
             {
                 w.WriteStartObject();
-                w.WriteString("key", f.Key);
                 w.WriteString("modified", Ids.Format(f.Modified));
+                w.WriteString("key", f.Key);
                 w.WriteNumber("size", f.Size);
                 w.WriteEndObject();
             }

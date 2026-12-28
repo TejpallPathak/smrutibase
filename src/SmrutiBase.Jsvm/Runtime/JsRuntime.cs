@@ -322,7 +322,14 @@ internal sealed class VmPool : IDisposable
 
     public int Size => _items.Length;
 
-    public T Run<T>(Func<JsRuntime, T> call)
+    /// <summary>
+    /// Runs <paramref name="call"/> in a free VM. A handler's e.next() runs the next handler inside it, and the enrich
+    /// hooks run all records of a list inside each other, as in PocketBase: a thousand records with a handler each are a
+    /// thousand calls deep. Go's stacks grow; here a thread that has little left hands the rest to a new one.
+    /// </summary>
+    public T Run<T>(Func<JsRuntime, T> call) => JsVm.StackRoom() < DeepStack.MinimumRoom ? DeepStack.Run(() => RunHere(call)) : RunHere(call);
+
+    T RunHere<T>(Func<JsRuntime, T> call)
     {
         Item? free = null;
         lock (_lock)
@@ -337,8 +344,16 @@ internal sealed class VmPool : IDisposable
         }
         if (free is null)
         {
-            using var oneOff = Factory();
-            return call(oneOff);
+            var extra = TakeSpare() ?? Factory();
+            try
+            {
+                return call(extra);
+            }
+            finally
+            {
+                extra.EndCall();
+                if (extra.Vm.ShouldDiscard || !KeepSpare(extra)) extra.Dispose();
+            }
         }
         try
         {
@@ -356,10 +371,93 @@ internal sealed class VmPool : IDisposable
         }
     }
 
+    // ---- VMs made while every pooled one was busy, kept for a while: making one takes about a millisecond, and a list of
+    // 30 records with an enrich hook needs 30 at a time. PocketBase makes and drops them for each call.
+
+    const int MaxSpares = 50;
+    static readonly TimeSpan SpareTime = TimeSpan.FromSeconds(20);
+
+    readonly Stack<(JsRuntime Runtime, long Since)> _spares = new();
+    Timer? _spareTimer;
+    bool _disposed;
+
+    JsRuntime? TakeSpare()
+    {
+        lock (_lock) return _spares.TryPop(out var spare) ? spare.Runtime : null;
+    }
+
+    bool KeepSpare(JsRuntime runtime)
+    {
+        lock (_lock)
+        {
+            if (_disposed || _spares.Count >= MaxSpares) return false;
+            _spares.Push((runtime, Environment.TickCount64));
+            _spareTimer ??= new Timer(static pool => ((VmPool)pool!).DropSpares(), this, SpareTime, SpareTime);
+            return true;
+        }
+    }
+
+    // the spares that nobody needed for a while; the last ones used are on top
+    void DropSpares()
+    {
+        List<JsRuntime> old = [];
+        lock (_lock)
+        {
+            var before = Environment.TickCount64 - (long)SpareTime.TotalMilliseconds;
+            var kept = _spares.Where(s => s.Since > before).Reverse().ToList();
+            old.AddRange(_spares.Where(s => s.Since <= before).Select(s => s.Runtime));
+            _spares.Clear();
+            foreach (var s in kept) _spares.Push(s);
+            if (_spares.Count == 0)
+            {
+                _spareTimer?.Dispose();
+                _spareTimer = null;
+            }
+        }
+        foreach (var runtime in old) runtime.Dispose();
+    }
+
     public void Dispose()
     {
         lock (_lock)
+        {
+            _disposed = true;
+            _spareTimer?.Dispose();
             foreach (var item in _items)
                 if (!item.Busy) item.Runtime.Dispose();
+            while (_spares.TryPop(out var spare)) spare.Runtime.Dispose();
+        }
+    }
+}
+
+/// <summary>More stack for calls that are nested deeper than one thread's stack reaches.</summary>
+internal static class DeepStack
+{
+    /// <summary>With less than this left, a handler goes to a new thread: room for its own recursion and .NET's calls.</summary>
+    public const long MinimumRoom = 768 * 1024;
+    private const int StackSize = 16 * 1024 * 1024;
+
+    // Each level's stack is memory only as it is used. The limit ends a hook that calls itself for ever.
+    private const int MaxThreads = 8;
+
+    [ThreadStatic] private static int t_depth;
+
+    /// <summary>Runs <paramref name="call"/> on a new thread with the caller's context (its transaction, its culture) and waits for it.</summary>
+    public static T Run<T>(Func<T> call)
+    {
+        var depth = t_depth + 1;
+        if (depth > MaxThreads) return call(); // the VM refuses it with its error about the stack
+        T result = default!;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? error = null;
+        var thread = new Thread(() =>
+        {
+            t_depth = depth;
+            try { result = call(); }
+            catch (Exception ex) { error = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex); }
+        }, StackSize) { IsBackground = true, Name = "hooks " + depth.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        thread.Start();
+        thread.Join();
+        error?.Throw();
+        return result;
     }
 }

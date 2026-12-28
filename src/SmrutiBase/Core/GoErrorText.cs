@@ -24,6 +24,7 @@ internal static class GoErrorText
     {
         ValidationException { Tree: { } tree } => tree.ToString(),
         ValidationException invalid => Join(invalid.Errors),
+        AfterTransactionException late => late.Message,
         AggregateException all => string.Join("\n", all.InnerExceptions.Select(Of)),
         _ => ex.Message,
     };

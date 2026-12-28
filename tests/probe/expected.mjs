@@ -19,7 +19,7 @@ const strictDelete = 'the engine words the error of a strict-mode delete itself 
 const goTrace = [/(\s|\\n)*goroutine \d+ \[running\].*?(?="|$)/g, '']; // the stack trace of a Go panic
 
 export const expected = {
-  'app-js': { seconds: 8, lines: 396, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
+  'app-js': { seconds: 8, lines: 396, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /] },
   'api-preview': { seconds: 46, lines: 111, limit: 300 },
   'apple-secret': { seconds: 6, lines: 65 },
   'auth-options': { seconds: 9, lines: 212, anyOrder: [/^auth-methods with fields: /] },
@@ -38,6 +38,7 @@ export const expected = {
   'collection-name': { seconds: 5, lines: 26 },
   'collections-edit': { seconds: 5, lines: 82 },
   'collections-import': { seconds: 9, lines: 64 },
+  'collections-odd': { seconds: 7, lines: 69 },
   complete: { seconds: 1, lines: 121 },
   'concurrent-sign-ins': { seconds: 8, lines: 10 },
   'concurrent-updates': { check: true, seconds: 9, lines: 36 },
@@ -75,6 +76,7 @@ export const expected = {
     why: ["PocketBase reads the point's keys in Go's random map order, so a bad longitude comes before or after the latitude"],
   },
   'go-texts-js': { seconds: 6, lines: 609, why: ['a number set in a date field that gives a year past 9999 shows as no date; PocketBase shows it until the record is read again'] },
+  'hook-answers-js': { seconds: 10, lines: 181 },
   'hook-order': { seconds: 32, lines: 318 },
   'http-js': { seconds: 27, lines: 855, why: [strictDelete] },
   installer: { seconds: 30, lines: 34 },
@@ -82,6 +84,7 @@ export const expected = {
   'js-nesting': { seconds: 10, lines: 44, random: [/^e\.json\((10001|cycle|list cycle|NaN|func|1000[12] with \{\} inside)\) -> /], why: ['an e.json that fails sends none of the JSON; PocketBase sends the start of it now and then'] },
   'json-body': { seconds: 12, lines: 512, why: ['a body of null is an empty body in e.requestInfo()', "PocketBase's encoder fails on a list or a realtime event with a value 9,998 levels deep or deeper"] },
   'json-text': { seconds: 9, lines: 58 },
+  'json-values-js': { seconds: 12, lines: 415, why: ['JSON.stringify(record) in a hook writes the numbers of a json field as JavaScript does: 1.0 is 1'] },
   'keys-js': {
     seconds: 6, lines: 364,
     why: ["a list's methods, a rule and a record's prototype aren't shown as goja shows them (RESULTS §8)", 'rare members of Go\'s own types that SmrutiBase has no counterpart for: a server\'s TLS settings, reflect.Type, a query\'s log functions'],
@@ -133,7 +136,10 @@ export const expected = {
   'realtime-auth': { seconds: 10, lines: 36 },
   regex: { seconds: 6, lines: 172 },
   'request-js': { seconds: 5, lines: 82 },
+  'png-files-js': { seconds: 16, lines: 2672 },
+  'record-bodies': { seconds: 14, lines: 237 },
   'request-log': { seconds: 33, lines: 547 },
+  'request-paths': { seconds: 9, lines: 129 },
   rules: { seconds: 7, lines: 204, anyOrder: [/^event payload expand\+fields: /] },
   s3: { seconds: 11, lines: 160, mask: [[/(PUT backups\/.* )size=\d+/, '$1size=<size>']] },
   security: { seconds: 9, lines: 416 },

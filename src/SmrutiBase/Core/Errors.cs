@@ -331,7 +331,7 @@ internal static class ErrorWriter
                 switch (v)
                 {
                     case string s: w.WriteString(k, s); break;
-                    case double d: w.WriteNumber(k, d); break;
+                    case double d: GoFloat.Write(w, k, d); break;
                     case int i: w.WriteNumber(k, i); break;
                     case long l: w.WriteNumber(k, l); break;
                     case IEnumerable<string> list:

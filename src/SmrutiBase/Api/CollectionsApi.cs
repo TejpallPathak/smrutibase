@@ -119,14 +119,13 @@ internal static class CollectionsApi
         var ctx = e.HttpContext;
         Req.RequireSuperuser(ctx);
         var q = ctx.Request.Query;
-        var page = Math.Max(1, Req.Int(Req.First(q["page"]), 1));
-        var perPage = Math.Clamp(Req.Int(Req.First(q["perPage"]), 30), 1, 1000);
-        var skipTotal = Req.First(q["skipTotal"]) is "1" or "true";
+        Paging paging;
         var query = new SqlQuery();
         var ids = new List<string>();
         long total = -1;
         try
         {
+            paging = Paging.Of(q);
             FilterBuilder.ApplyListQuery(query, new SimpleFieldResolver(query.P, ListFilterFields), Req.First(q["filter"]), Req.First(q["sort"]), "_collections");
             using var lease = s.Data.Read();
             using (var cmd = Db.Command(lease.Connection, null,
@@ -134,12 +133,12 @@ internal static class CollectionsApi
                        "SELECT id FROM `_collections`" + query.WhereSql + (query.Orders.Count > 0 ? query.OrderSql + ", `_collections`.rowid" : " ORDER BY rowid") + " LIMIT $l OFFSET $o"))
             {
                 query.P.Apply(cmd);
-                cmd.Parameters.AddWithValue("$l", perPage);
-                cmd.Parameters.AddWithValue("$o", (page - 1) * perPage);
+                cmd.Parameters.AddWithValue("$l", paging.PerPage);
+                cmd.Parameters.AddWithValue("$o", paging.Offset);
                 using var r = cmd.ExecuteReader();
                 while (r.Read()) ids.Add(r.GetString(0));
             }
-            if (!skipTotal)
+            if (!paging.SkipTotal)
             {
                 using var count = Db.Command(lease.Connection, null, "SELECT COUNT(*) FROM `_collections`" + query.WhereSql);
                 query.P.Apply(count);
@@ -156,7 +155,7 @@ internal static class CollectionsApi
         if (s.App.CollectionsListRequestHook.Length > 0) items = [.. items.Select(c => c.Clone())];
         var result = new CollectionsListResult
         {
-            Page = page, PerPage = perPage, TotalItems = total, TotalPages = skipTotal ? -1 : (total + perPage - 1) / perPage, Items = items,
+            Page = paging.ShortPage, PerPage = paging.PerPage, TotalItems = total, TotalPages = paging.Pages(total), Items = items,
         };
         return s.App.CollectionsListRequestHook.Trigger(new CollectionsListRequestEvent(e, items, result), le =>
         {
@@ -167,7 +166,7 @@ internal static class CollectionsApi
                 w.WriteStartArray("items");
                 foreach (var c in answer.Items) c.Write(w);
                 w.WriteEndArray();
-                w.WriteNumber("page", answer.Page);
+                w.WriteNumber("page", paging.Answer(answer.Page));
                 w.WriteNumber("perPage", answer.PerPage);
                 w.WriteNumber("totalItems", answer.TotalItems);
                 w.WriteNumber("totalPages", answer.TotalPages);
@@ -285,7 +284,7 @@ internal static class CollectionsApi
         try { await s.App.SaveAsync(c); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw ApiException.From(ex, message) ?? ApiException.BadRequest(Go.Sentenize(message + " Raw error: \n" + ex.Message));
+            throw ApiException.From(ex, message) ?? ApiException.BadRequest(Go.Sentenize(message + " Raw error: \n" + SmrutiApp.ImportErrorText(ex)));
         }
     }
 

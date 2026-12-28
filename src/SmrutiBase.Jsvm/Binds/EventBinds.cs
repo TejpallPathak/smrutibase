@@ -33,7 +33,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<RecordsListRequestEvent> RecordsListRequestClass = new JsClass<RecordsListRequestEvent>("RecordsListRequestEvent", Base)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
-        .List("records", RecordList, e => e.Records, (e, v) => e.Records = e.Result.Items = Records(v))
+        .List("records", RecordList, e => e.Records, (e, v) => e.Records = Records(v)) // the answer's items are e.result.items
         .Value("result", e => e.Result);
 
     internal static readonly JsClass<RecordsListResult> RecordsListResultClass = new JsClass<RecordsListResult>("Result")
@@ -118,7 +118,7 @@ internal static class EventBinds
         .Text("newEmail", e => e.NewEmail, (e, v) => e.NewEmail = v);
 
     internal static readonly JsClass<CollectionsListRequestEvent> CollectionsListClass = new JsClass<CollectionsListRequestEvent>("CollectionsListRequestEvent", Base)
-        .List("collections", CollectionList, e => e.Collections, (e, v) => e.Collections = e.Result.Items = Collections(v))
+        .List("collections", CollectionList, e => e.Collections, (e, v) => e.Collections = Collections(v))
         .Value("result", e => e.Result);
 
     internal static readonly JsClass<CollectionsListResult> CollectionsListResultClass = new JsClass<CollectionsListResult>("CollectionsResult")

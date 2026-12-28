@@ -157,6 +157,10 @@ jobs:
               node tests/jsvm/jsvm.mjs || failed=1
               node tests/skill/skill.mjs || failed=1
               node --test "tests/tools/*.test.mjs" || failed=1
+          - name: Random requests and a storm
+            run: |
+              node tests/fuzz/fuzz.mjs || failed=1
+              node tests/fuzz/storm.mjs || failed=1
           - name: Sample server from the package
             run: |
               node tools/get-sqlite.mjs

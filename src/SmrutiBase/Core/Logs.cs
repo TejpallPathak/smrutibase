@@ -144,11 +144,11 @@ internal sealed class ActivityLog : IAsyncDisposable
         var req = ctx.Request;
         var execMs = Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
         var auth = Req.Auth(ctx);
-        var url = req.Path.Value + req.QueryString.Value;
+        var url = Cut(GoRequestPath.Raw(ctx) + req.QueryString.Value, 3000); // as it was sent
         var remoteIp = options.LogIP ? SettingsStore.RemoteIp(ctx) : "";
         var meta = e.Get(Apis.RequestEventKeyLogMeta) as System.Text.Json.Nodes.JsonNode;
         var text = EntryText.ForThread;
-        text.Message(req.Method, " ", url);
+        text.Message(req.Method, " ", GoRequestPath.TryUnescape(url)); // url.PathUnescape
         var w = text.Data();
         // Keys in alphabetical order, as PocketBase stores them.
         w.WriteStartObject();
@@ -164,18 +164,21 @@ internal sealed class ActivityLog : IAsyncDisposable
             meta.WriteTo(w);
         }
         w.WriteString("method", req.Method);
-        w.WriteString("referer", req.Headers.Referer.ToString());
+        w.WriteString("referer", Cut(req.Headers.Referer.ToString(), 2000));
         if (options.LogIP) w.WriteString("remoteIP", remoteIp);
         w.WriteNumber("status", status);
         w.WriteString("type", "request");
         w.WriteString("url", url);
-        w.WriteString("userAgent", req.Headers.UserAgent.ToString());
+        w.WriteString("userAgent", Cut(req.Headers.UserAgent.ToString(), 2000));
         if (options.LogIP) w.WriteString("userIP", _settings.RealIp(ctx, remoteIp));
         w.WriteEndObject();
         if (_queue.Bytes >= MaxWaitingBytes) return EnqueueWhenRoomAsync(level, text.MessageBytes.ToArray(), text.DataBytes.ToArray());
         Enqueue(level, text.MessageBytes, text.DataBytes);
         return Task.CompletedTask;
     }
+
+    // PocketBase's cutStr: a visitor's own texts can be as long as the header limits allow
+    private static string Cut(string text, int max) => text.Length > max ? text[..max] + "..." : text;
 
     /// <summary>A thread's buffer for the entry it is writing: the message, then the data's JSON.</summary>
     private sealed class EntryText
@@ -487,57 +490,57 @@ internal sealed class ActivityLog : IAsyncDisposable
     /// <summary>The fields a logs filter or sort may use (PocketBase's logFilterFields).</summary>
     private static readonly string[] LogFilterFields = ["id", "created", "level", "message", "data", @"^data\.[\w\.\:]*\w+$"];
 
-    private static string Where(HttpContext ctx, SqlParams p, out string orderBy)
+    private static (string Where, string OrderBy) Where(HttpContext ctx, SqlParams p, bool sort)
     {
         var q = new SqlQuery(p);
-        try
-        {
-            FilterBuilder.ApplyListQuery(q, new SimpleFieldResolver(p, LogFilterFields),
-                Req.First(ctx.Request.Query["filter"]), Req.First(ctx.Request.Query["sort"]), "_logs");
-        }
-        catch (FilterException)
-        {
-            throw ApiException.BadRequest();
-        }
-        orderBy = q.OrderSql;
-        return q.WhereSql;
+        FilterBuilder.ApplyListQuery(q, new SimpleFieldResolver(p, LogFilterFields),
+            Req.First(ctx.Request.Query["filter"]), sort ? Req.First(ctx.Request.Query["sort"]) : "", "_logs");
+        return (q.WhereSql, q.OrderSql);
     }
 
     private static void WriteEntry(System.Text.Json.Utf8JsonWriter w, Entry e)
     {
         w.WriteStartObject();
+        w.WriteString("id", e.Id);
         w.WriteString("created", e.Created);
         w.WritePropertyName("data");
         w.WriteRawValue(e.Data, skipInputValidation: true);
-        w.WriteString("id", e.Id);
-        w.WriteNumber("level", e.Level);
         w.WriteString("message", e.Message);
+        w.WriteNumber("level", e.Level);
         w.WriteEndObject();
     }
 
     public async Task WriteListAsync(HttpContext ctx)
     {
         Req.RequireSuperuser(ctx);
-        var page = Math.Max(1, Req.Int(Req.First(ctx.Request.Query["page"]), 1));
-        var perPage = Math.Clamp(Req.Int(Req.First(ctx.Request.Query["perPage"]), 30), 1, 1000);
+        Paging paging;
         var p = new SqlParams();
-        var where = Where(ctx, p, out var orderBy);
+        string where, orderBy;
+        try
+        {
+            paging = Paging.Of(ctx.Request.Query);
+            (where, orderBy) = Where(ctx, p, sort: true);
+        }
+        catch (FilterException ex) { throw new ApiException(400, ApiException.Generic) { Details = ex.Message }; }
         var items = new List<Entry>();
-        long total;
+        long total = -1;
         using (var lease = _aux.Read())
         {
             using (var cmd = Db.Command(lease.Connection, null,
                        "SELECT id, created, level, message, data FROM `_logs`" + where + (orderBy.Length > 0 ? orderBy : " ORDER BY rowid ASC") + " LIMIT $l OFFSET $o"))
             {
                 p.Apply(cmd);
-                cmd.Parameters.AddWithValue("$l", perPage);
-                cmd.Parameters.AddWithValue("$o", (page - 1) * perPage);
+                cmd.Parameters.AddWithValue("$l", paging.PerPage);
+                cmd.Parameters.AddWithValue("$o", paging.Offset);
                 using var r = cmd.ExecuteReader();
                 while (r.Read()) items.Add(new Entry(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3), r.GetString(4)));
             }
-            using var count = Db.Command(lease.Connection, null, "SELECT COUNT(*) FROM `_logs`" + where);
-            p.Apply(count);
-            total = (long)count.ExecuteScalar()!;
+            if (!paging.SkipTotal)
+            {
+                using var count = Db.Command(lease.Connection, null, "SELECT COUNT(*) FROM `_logs`" + where);
+                p.Apply(count);
+                total = (long)count.ExecuteScalar()!;
+            }
         }
         await Respond.SearchResult(ctx, w =>
         {
@@ -545,10 +548,10 @@ internal sealed class ActivityLog : IAsyncDisposable
             w.WriteStartArray("items");
             foreach (var e in items) WriteEntry(w, e);
             w.WriteEndArray();
-            w.WriteNumber("page", page);
-            w.WriteNumber("perPage", perPage);
+            w.WriteNumber("page", paging.Page);
+            w.WriteNumber("perPage", paging.PerPage);
             w.WriteNumber("totalItems", total);
-            w.WriteNumber("totalPages", (total + perPage - 1) / perPage);
+            w.WriteNumber("totalPages", paging.Pages(total));
             w.WriteEndObject();
         });
     }
@@ -560,7 +563,7 @@ internal sealed class ActivityLog : IAsyncDisposable
         using var cmd = Db.Command(lease.Connection, null, "SELECT id, created, level, message, data FROM `_logs` WHERE id = $id");
         cmd.Parameters.AddWithValue("$id", id);
         using var r = cmd.ExecuteReader();
-        if (!r.Read()) throw ApiException.NotFound();
+        if (!r.Read()) throw new ApiException(404, "The requested resource wasn't found.") { Details = "sql: no rows in result set" };
         var e = new Entry(r.GetString(0), r.GetString(1), r.GetInt32(2), r.GetString(3), r.GetString(4));
         return Respond.Json(ctx, 200, w => WriteEntry(w, e));
     }
@@ -574,7 +577,9 @@ internal sealed class ActivityLog : IAsyncDisposable
     {
         Req.RequireSuperuser(ctx);
         var p = new SqlParams();
-        var where = Where(ctx, p, out _);
+        string where;
+        try { (where, _) = Where(ctx, p, sort: false); }
+        catch (FilterException ex) { throw new ApiException(400, "Invalid filter format.") { Details = ex.Message }; }
         var rows = new List<(string Date, long Total)>();
         using (var lease = _aux.Read())
         using (var cmd = Db.Command(lease.Connection, null,

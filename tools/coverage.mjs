@@ -177,7 +177,7 @@ async function measure(only) {
     await Promise.all([
       node('probes', 'tests/probe/run.mjs', '--alone=no'),
       node('compat', 'tests/compat/compat.mjs').then(() => node('admin', 'tests/admin/admin.mjs', '--runs=1')),
-      node('jshooks', 'tests/jshooks/jshooks.mjs').then(() => node('migrations', 'tests/migrations/migrations.mjs')),
+      node('jshooks', 'tests/jshooks/jshooks.mjs').then(() => node('migrations', 'tests/migrations/migrations.mjs')).then(() => node('fuzz', 'tests/fuzz/fuzz.mjs', '--count=200')),
       node('hooks', 'tests/hooks/hooks.mjs').then(() => node('skill', 'tests/skill/skill.mjs')).then(() => node('https', 'tests/https/https.mjs')),
       step('unit', join(runs, 'unit', 'SmrutiBase.Tests.exe')),
     ]);

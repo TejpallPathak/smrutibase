@@ -29,7 +29,7 @@ internal static class RecordValidation
             foreach (var (name, error) in valueErrors) errors.TryAdd(name, error);
         var c = rec.Collection;
         foreach (var f in c.Columns)
-            if (!errors.ContainsKey(f.Name) && f.Name != "tokenKey" && FieldValueError(s, rec, f) is { } error) errors[f.Name] = error;
+            if (!errors.ContainsKey(f.Name) && FieldValueError(s, rec, f) is { } error) errors[f.Name] = error;
         return errors;
     }
 
@@ -87,6 +87,13 @@ internal static class RecordValidation
         return null;
     }
 
+    /// <summary>What Go's bcrypt says about a password of more than 72 bytes, which it doesn't hash.</summary>
+    internal const string PasswordTooLong = "bcrypt: password length exceeds 72 bytes";
+
+    /// <summary>Whether the field's new plain password has no hash (PasswordFieldValue.LastError): more than 72 bytes in UTF-8.</summary>
+    internal static bool IsPasswordTooLong(Rec rec, Field f) =>
+        rec.PlainPasswords?.GetValueOrDefault(f.Name) is { } plain && System.Text.Encoding.UTF8.GetByteCount(plain) > 72;
+
     /// <summary>
     /// PocketBase's PasswordField.ValidateValue: a required field needs a hash or a new password; a new password is
     /// checked for its length in characters (71 at most) and the field's pattern. The hash is made just before the write.
@@ -96,6 +103,7 @@ internal static class RecordValidation
         var plain = rec.PlainPasswords?.GetValueOrDefault(f.Name) ?? "";
         if (plain.Length == 0)
             return f.Required && string.IsNullOrEmpty(rec.RawGet(f.Name) as string) ? AuthOptions.Required : null;
+        if (IsPasswordTooLong(rec, f)) return new("validation_invalid_value", "Invalid value.") { GoText = PasswordTooLong };
         var length = plain.EnumerateRunes().Count();
         var min = (long)(f.Min ?? 0);
         var max = f.Max is > 0 ? (long)f.Max.Value : 71;
@@ -122,7 +130,7 @@ internal static class RecordValidation
         // NumberField.ValidateValue checks this before anything else
         if (f.Type == "number" && !double.IsFinite(RecordsApi.ToDouble(v)))
             return ("validation_not_a_number", "The submitted number is not properly formatted.");
-        var empty = v is null || v is "" || v is "[]" || (f.Type == "number" && RecordsApi.ToDouble(v) == 0) || (f.Type == "bool" && v is 0L);
+        var empty = v is null or "" || (v is "[]" && f.IsMulti) || (f.Type == "number" && RecordsApi.ToDouble(v) == 0) || (f.Type == "bool" && v is 0L);
         if (f.Required && empty) return ("validation_required", "Cannot be blank.");
         if (empty) return null;
         switch (f.Type)
@@ -139,7 +147,7 @@ internal static class RecordValidation
                 if (v is string raw && System.Text.Encoding.UTF8.GetByteCount(raw) > maxJson)
                     return FieldError.With("validation_json_size_limit", $"The maximum allowed JSON size is {maxJson} bytes.", "maxSize", maxJson);
                 // text is made JSON when it is set; only bytes and a JSONRaw are taken as they are
-                return v is string json && !Rec.IsValidJson(json) ? ("validation_invalid_json", "Must be a valid json value.") : null;
+                return v is string json && !Json.IsValid(json) ? ("validation_invalid_json", "Must be a valid json value.") : null;
             case "date":
                 // DateField.ValidateValue: ozzo-validation's Min and Max on the times
                 var date = GoDate.ParseDateTime(v);
@@ -150,9 +158,9 @@ internal static class RecordValidation
                 return null;
             case "number":
                 var n = RecordsApi.ToDouble(v);
-                if (f.OnlyInt && n != Math.Floor(n)) return ("validation_only_int_constraint", "Decimal numbers are not allowed.");
-                if (f.Min is { } nmin && n < nmin) return FieldError.With("validation_min_number_constraint", $"Must be greater or equal than {Num(nmin)}.", "min", nmin);
-                if (f.Max is { } nmax && n > nmax) return FieldError.With("validation_max_number_constraint", $"Must be less or equal than {Num(nmax)}.", "max", nmax);
+                if (f.OnlyInt && n != GoCast.Truncate(n)) return ("validation_only_int_constraint", "Decimal numbers are not allowed.");
+                if (f.Min is { } nmin && n < nmin) return FieldError.With("validation_min_number_constraint", $"Must be greater or equal than {GoFloat.G(nmin)}.", "min", nmin);
+                if (f.Max is { } nmax && n > nmax) return FieldError.With("validation_max_number_constraint", $"Must be less or equal than {GoFloat.G(nmax)}.", "max", nmax);
                 return null;
             case "email":
                 // EmailField.ValidateValue: is.EmailFormat, then the domain after the last "@", compared exactly
@@ -172,12 +180,12 @@ internal static class RecordValidation
                 return null;
             case "select":
                 var picked = Rec.ListValue(v, f.IsMulti);
-                // Go's text ("Invalid value " + value); the answer makes it a sentence, which trims it
-                if (picked.FirstOrDefault(x => !f.Values.Contains(x)) is { } bad)
-                    return new FieldError("validation_invalid_value", "Invalid value " + bad, [new("value", bad)]) { GoText = "Invalid value " + bad };
                 // max(f.MaxSelect, 1), as PocketBase's select and relation checks
                 if (picked.Count > Math.Max(f.MaxSelect, 1))
                     return FieldError.With("validation_too_many_values", $"Select no more than {Math.Max(f.MaxSelect, 1)}.", "maxSelect", Math.Max(f.MaxSelect, 1));
+                // Go's text ("Invalid value " + value); the answer makes it a sentence, which trims it
+                if (picked.FirstOrDefault(x => !f.Values.Contains(x)) is { } bad)
+                    return new FieldError("validation_invalid_value", "Invalid value " + bad, [new("value", bad)]) { GoText = "Invalid value " + bad };
                 return null;
             case "relation":
                 var ids = Rec.ListValue(v, f.IsMulti).Distinct().ToList();

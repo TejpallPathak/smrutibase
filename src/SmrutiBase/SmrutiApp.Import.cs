@@ -67,7 +67,7 @@ public sealed partial class SmrutiApp
             }
             else
             {
-                c = new Collection();
+                c = new Collection { Type = "" }; // blank: the item says what it becomes
                 CollectionJson.Unmarshal(c, data);
             }
             c.IntegrityChecksDisabled = true;

@@ -265,6 +265,16 @@ internal sealed unsafe class JsVm : IDisposable
         return sp > low && sp - low >= MinimumHostStack;
     }
 
+    /// <summary>How many bytes this thread's stack has left; plenty when the system doesn't say.</summary>
+    internal static long StackRoom()
+    {
+        var low = StackLow();
+        if (low == 0) return long.MaxValue;
+        byte probe = 0;
+        var sp = (nuint)(&probe);
+        return sp > low ? (long)(sp - low) : 0;
+    }
+
     /// <summary>
     /// Whether this thread's stack still has the room a host function needs (128 KB): .NET code that recurses over
     /// something a script made (a template's nesting) checks it at each level and stops with an error instead of

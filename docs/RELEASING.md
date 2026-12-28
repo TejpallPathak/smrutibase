@@ -28,10 +28,11 @@ There is no `osx-x64` (Intel Mac) build (D18). The matrix still tests it, and it
    - Start it at Actions > Release > Run workflow, on `main` or on the branch.
    - It builds and checks everything and makes no release.
    - The files stay on the run page for 1 day.
+3. **The random tests found nothing new** (TESTING 9a): `node tests/fuzz/fuzz.mjs` with a few seeds nobody has used yet, `storm.mjs` and `monkey.mjs`.
 
 ## Steps
 
-1. **A pull request** that:
+1. **A pull request** that does the following. It can be the one with the changes themselves (D32), which saves a run of CI:
    - raises `<Version>` in `src/Directory.Build.props` and the sample's `SmrutiBase` reference in `samples/custom-server/CustomServer.csproj`, together (`tests/sample/sample.mjs` and the release check both compare them), and the version that the README, `docs/EXTENDING.md`, `CLAUDE.md` and `skills/smrutibase/SKILL.md` name (`tests/unit/Repository` lists the ones that are missing);
    - moves every entry of `src/SmrutiBase/PublicAPI.Unshipped.txt` into `PublicAPI.Shipped.txt`.
 
