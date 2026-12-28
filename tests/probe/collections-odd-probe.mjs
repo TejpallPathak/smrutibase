@@ -57,8 +57,9 @@ try {
   await call('POST', '/api/realtime', { clientId, subscriptions: ['users/*', expand] }, ann);
   for (const change of [undefined, { listRule: "id != ''" }, { fields: [...JSON.parse((await call('GET', '/api/collections/users')).text).fields, text('nick')] }]) {
     if (change) await call('PATCH', '/api/collections/users', change);
-    await call('PATCH', '/api/collections/users/records/user00000000001', { name: 'x' }); const own = JSON.parse(await event('users/*')).record;
+    // first the record that points to her: saving her own gives the client her record as it is now, which hides the mistake
     await call('PATCH', '/api/collections/notes/records/note00000000001', { own: 'user00000000001' }); const expanded = JSON.parse(await event('notes/*')).record.expand.own;
+    await call('PATCH', '/api/collections/users/records/user00000000001', { name: 'x' }); const own = JSON.parse(await event('users/*')).record;
     console.log(`after ${JSON.stringify(change)?.slice(0, 40)}: her own email ${own.email}, expanded ${expanded.email}`);
   }
   stop.abort();
