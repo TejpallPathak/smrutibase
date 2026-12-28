@@ -13,7 +13,7 @@ What is built, what is open, and the technical decisions behind the code. Commen
 | E1 | Admin UI: what PocketBase's still has and ours lacks | UI extensions. The API preview (B46), the relations diagram (B47), the rich text editor (B48) and the map picker (B50) are done |
 | E2 | The `update` command | PocketBase replaces its own program with a newer release. The other half of this task, automatic HTTPS, is done (B52) |
 | E3 | The library on nuget.org | Each release carries the `.nupkg`, used from a local folder ([EXTENDING.md](EXTENDING.md)) |
-| T6 | Tests for what `tools/coverage.mjs` lists first | 90.9% of the lines were reached on 2026-12-28 (Windows x64), after 83.8% the day it was first measured. Done so far: B42 to B45, B54 to B59, B61 to B66 and B69 to B71, twenty-five new probes, 1,564 of the HTML parser's own test documents, and Go's own test data for templates, formats, media types and regular expressions. `$os.cmd` is done (`look-path-js-probe.mjs`), and `$os.openRoot` on Windows: making links needs a right there, so its last 505 lines run only on GitHub's Windows machines. Next: the commands and flags a hooks file adds. Code for Linux and macOS counts as not reached on Windows |
+| T6 | Tests for what `tools/coverage.mjs` lists first | 90.9% of the lines were reached on 2026-12-28 (Windows x64), after 83.8% the day it was first measured. Done so far: B42 to B45, B54 to B59, B61 to B66 and B69 to B71, twenty-six new probes, 1,564 of the HTML parser's own test documents, and Go's own test data for templates, formats, media types and regular expressions. `$os.cmd` is done (`look-path-js-probe.mjs`), and `$os.openRoot` on Windows: making links needs a right there, so its last 505 lines run only on GitHub's Windows machines. A hooks file's commands and flags are done too (`command-js-probe.mjs`, no differences found). Next: the rarer parts of a request in a hook (cookies, XML, form fields). Code for Linux and macOS counts as not reached on Windows |
 
 ## Decisions
 
@@ -166,7 +166,7 @@ The numbers and methods are in [RESULTS §3](RESULTS.md).
 
 | # | Task | Result |
 |---|---|---|
-| T1 | One suite of every probe, with a verdict | 100 probes, about 108,600 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
+| T1 | One suite of every probe, with a verdict | 101 probes, about 108,800 lines compared with PocketBase, known differences kept as exact lines (`tests/probe/run.mjs`). Before, only one probe ran in CI and the others were compared by eye |
 | T2 | Unit tests | 407 tests in one xUnit project (`tests/unit`), with 317 cases from PocketBase's own Go tests and 1,564 documents of the HTML parser's; it replaced three check programs |
 | T3 | One process for every change | `tools/check.mjs --pr` locally, the same tests in CI in parallel jobs with one verdict, and a guard that a change has a test (D26) |
 | T4 | A script that shows which code no test reaches | `node tools/coverage.mjs` (Windows x64, about five minutes): the suites on builds that count the lines they run, then the files and methods with the most lines left (2026-12-25). It found B41 on its first day |

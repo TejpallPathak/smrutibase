@@ -141,7 +141,7 @@ Passwords and keys (SMTP, S3, OAuth2) never go into a migration: type them into 
 2. Make a backup, and try the new version on a copy of the data.
 3. Stop the service, replace the program, start it, and look at the log and `GET /api/health`.
 
-**From 0.2.1 or older:** make a new backup after the update. A backup made while record files were deleted or replaced could lack these files, and one of a data folder with a link to a folder lacked what is behind the link.
+**From 0.2.1 or older:** make a new backup after the update. A backup made while record files were deleted or replaced could lack these files, and one of a data folder with a link to a folder lacked what is behind the link. Then look for hooks that sort, cut or add to the rows of `arrayOf(...)` before `e.json(200, rows)`: they sent the rows as they came from the database, and send now what the hook made of them.
 
 **From 0.2.0 or older:** a `json` field that holds a plain number was read as `null`. The stored values are right, and read as numbers after the update; nothing has to be repaired. If your app wrote such a field back after reading `null` from it, that `null` is stored now. A `bool` column in which another program stored a number other than 1 reads as `false`, as in PocketBase.
 
@@ -151,7 +151,7 @@ Passwords and keys (SMTP, S3, OAuth2) never go into a migration: type them into 
 
 - Its frontend works as it is: change the address given to `new PocketBase(...)`.
 - Its hooks and migrations load as they are: `./smrutibase serve --hooksDir=pb_hooks --migrationsDir=pb_migrations`. They must be written for PocketBase 0.23 or newer.
-- Its data moves with everything in it: collections, rules, records, files, settings, logs, and the users with their passwords, sign-ins and linked accounts. Two ways:
+- Its data moves with everything in it (SmrutiBase 0.2.2 or newer): collections, rules, records, files, settings, logs, and the users with their passwords, sign-ins and linked accounts. Two ways:
   - Make a backup in PocketBase, upload it in SmrutiBase's admin UI under Backups, and restore it. Then sign in with PocketBase's superuser: the backup's superusers replace the ones that were there.
   - Stop PocketBase, copy its data folder, and start `./smrutibase serve --dir=<the copy>`. Never run both programs on one folder at the same time.
 - It must come from PocketBase 0.23 or newer. Older data is refused and not changed: start a current PocketBase with it once, which converts it.

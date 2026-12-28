@@ -10,7 +10,7 @@ SmrutiBase is a complete backend for your app in one program: a database (SQLite
 - **Free:** MIT licensed.
 
 > [!WARNING]
-> **SmrutiBase is not production ready yet.** It is version 0.2.1, a young project, and no real app has run on it in production so far. Use it to try things out, for development, for prototypes, and for projects whose data you can afford to lose.
+> **SmrutiBase is not production ready yet.** It is version 0.2.2, a young project, and no real app has run on it in production so far. Use it to try things out, for development, for prototypes, and for projects whose data you can afford to lose.
 >
 > Before you use it for anything more:
 > - **Test it with your own app.** Every API route of PocketBase 0.43 is there and compared with the real PocketBase, but a few other things are missing (see [What is missing](#what-is-missing)), and there will be bugs nobody has found yet.
@@ -69,7 +69,7 @@ Then open the admin UI at `http://127.0.0.1:8090/_/`, and point the PocketBase J
 
 JavaScript hooks go into `sb_hooks/*.pb.js`, and migrations into `sb_migrations`. To use a PocketBase project's folders as they are, pass `--hooksDir=pb_hooks --migrationsDir=pb_migrations`.
 
-**Moving from PocketBase** (0.23 or newer): upload a backup that PocketBase made in the admin UI, under Backups, and restore it. Collections, rules, records, files, settings and users come along, and the users keep their passwords and stay signed in. A copy of the stopped server's data folder works too: `./smrutibase serve --dir=pb_data`. Try it with a copy first, and keep the original.
+**Moving from PocketBase** (0.23 or newer) to SmrutiBase 0.2.2 or newer: upload a backup that PocketBase made in the admin UI, under Backups, and restore it. Collections, rules, records, files, settings and users come along, and the users keep their passwords and stay signed in. A copy of the stopped server's data folder works too: `./smrutibase serve --dir=pb_data`. Try it with a copy first, and keep the original.
 
 On a server with a domain of its own, `./smrutibase serve example.com` serves the app at `https://example.com`, with a certificate from Let's Encrypt that renews itself. The ports 80 and 443 must be free and reachable. How to run it as a service is in [the skill's page about servers](skills/smrutibase/references/deploy.md).
 
