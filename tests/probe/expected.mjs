@@ -19,11 +19,12 @@ const strictDelete = 'the engine words the error of a strict-mode delete itself 
 const goTrace = [/(\s|\\n)*goroutine \d+ \[running\].*?(?="|$)/g, '']; // the stack trace of a Go panic
 
 export const expected = {
-  'app-js': { seconds: 8, lines: 393, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
+  'app-js': { seconds: 8, lines: 396, anyOrder: [/^(requestInfo \/ data|broker \/ subscriptions): /], why: ["a table made by a script's syncRecordTableSchema always has its id column"] },
   'api-preview': { seconds: 46, lines: 111, limit: 300 },
   'apple-secret': { seconds: 6, lines: 65 },
   'auth-options': { seconds: 9, lines: 212, anyOrder: [/^auth-methods with fields: /] },
   backups: { seconds: 16, lines: 48, mask: [[/"\d+ bytes"/, '"<size> bytes"']], why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
+  'backups-safety': { check: true, seconds: 10, lines: 40, args: [] },
   'backups-cron': { seconds: 91, ignore: [/^\d+s: /] }, // what it saw every 5 seconds; the RESULT line counts
   'backups-folder': { seconds: 72, lines: 40, why: ["PocketBase can't restore on Windows; SmrutiBase can"] },
   batch: {

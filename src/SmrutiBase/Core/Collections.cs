@@ -694,12 +694,34 @@ internal sealed class CollectionStore(Db db)
 
     private List<Collection> ReadAll()
     {
-        var all = new List<Collection>();
         var converted = new List<Collection>();
+        List<Collection> all;
         using (var lease = db.Read())
-        using (var cmd = Db.Command(lease.Connection, null,
-            "SELECT id, name, type, system, fields, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, created, updated FROM `_collections` ORDER BY rowid"))
-        using (var r = cmd.ExecuteReader())
+        using (var cmd = Db.Command(lease.Connection, null, SelectAll)) all = ReadAll(cmd, converted);
+        SaveConverted(converted);
+        return all;
+    }
+
+    private const string SelectAll =
+        "SELECT id, name, type, system, fields, indexes, listRule, viewRule, createRule, updateRule, deleteRule, options, created, updated FROM `_collections` ORDER BY rowid";
+
+    /// <summary>
+    /// Throws when the collections in another database file (a backup's, before it is restored) can't be read, or when
+    /// it has none.
+    /// </summary>
+    internal static void CheckReadable(string databasePath)
+    {
+        using var c = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = SelectAll;
+        if (ReadAll(cmd, []).Count == 0) throw new InvalidDataException("it has no collections");
+    }
+
+    private static List<Collection> ReadAll(SqliteCommand cmd, List<Collection> converted)
+    {
+        var all = new List<Collection>();
+        using var r = cmd.ExecuteReader();
         while (r.Read())
         {
             var c = new Collection();
@@ -711,7 +733,6 @@ internal sealed class CollectionStore(Db db)
             c.MarkAsNotNew();
             all.Add(c.Prepare());
         }
-        SaveConverted(converted);
         return all;
     }
 
