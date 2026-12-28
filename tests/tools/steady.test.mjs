@@ -7,9 +7,10 @@ import { join } from 'node:path';
 import { affected, finish, places, start } from '../../tools/steady.mjs';
 
 test('a changed probe, or its known differences, is tried again; so is a suite', () => {
-  assert.deepEqual(affected(['tests/probe/dev-probe.mjs', 'tests/probe/known/os-js.windows.txt', 'tests/probe/known/dev.txt', 'docs/TASKS.md', 'tests/probe/run.mjs']), { probes: ['dev', 'os-js'], suites: [] });
-  assert.deepEqual(affected(['src/admin-ui/src/app/records.ts', 'tests/compat/compat.mjs']), { probes: [], suites: ['admin', 'compat'] });
-  assert.deepEqual(affected(['src/SmrutiBase/App.cs']), { probes: [], suites: [] });
+  assert.deepEqual(affected(['tests/probe/dev-probe.mjs', 'tests/probe/known/os-js.windows.txt', 'tests/probe/known/dev.txt', 'docs/TASKS.md', 'tests/probe/run.mjs']), { probes: ['dev', 'os-js'], suites: [], unit: [] });
+  assert.deepEqual(affected(['src/admin-ui/src/app/records.ts', 'tests/compat/compat.mjs']), { probes: [], suites: ['admin', 'compat'], unit: [] });
+  assert.deepEqual(affected(['src/SmrutiBase/App.cs']), { probes: [], suites: [], unit: [] });
+  assert.deepEqual(affected(['tests/unit/Files/GoOsTests.cs', 'tests/unit/TempDir.cs', 'tests/unit/vectors/regexp.json']), { probes: [], suites: [], unit: ['GoOsTests'] });
 });
 
 test('a failure is noticed: the exit code and the output of what it runs come back', async () => {

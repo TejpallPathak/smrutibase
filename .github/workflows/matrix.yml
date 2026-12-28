@@ -144,6 +144,7 @@ jobs:
 
       - name: Unit tests
         if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        timeout-minutes: 10 # seconds, unless a test hangs
         run: dotnet test --project tests/unit -c Release
 
       # Every feature's own checks, line by line against PocketBase; each system has known differences of its own

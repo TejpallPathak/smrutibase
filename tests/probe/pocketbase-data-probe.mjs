@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { addForeignIndexes, fillApp, userPassword } from '../lib/app-data.mjs';
+import { decodePng } from '../lib/png.mjs';
 import { exePath, freePort, root, startServer } from '../lib/servers.mjs';
 import { zipFiles, zipOf } from '../lib/zip.mjs';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
@@ -80,6 +81,8 @@ const plain = (x) => {
 const get = (path, auth) => async (url, su) => {
   const res = await fetch(url + path, { headers: auth ? { authorization: auth === 'superuser' ? su.authStore.token : auth } : {} });
   const type = res.headers.get('content-type') ?? '', body = Buffer.from(await res.arrayBuffer());
+  // a thumb is compressed by each program in its own way: its pixels are the same
+  if (type === 'image/png') { const { width, height, pixels } = decodePng(body); return [res.status, type, width, height, Buffer.from(pixels).toString('base64')]; }
   return [res.status, type, type.includes('json') ? plain(JSON.parse(body.toString())) : body.toString('base64')];
 };
 

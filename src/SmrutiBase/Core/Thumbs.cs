@@ -104,7 +104,8 @@ internal static class Thumbs
         }
         catch (Exception e) when (e is WebP.WebpException or BmpException or InvalidOperationException or ArgumentException or IndexOutOfRangeException)
         {
-            throw new ThumbException(e.Message);
+            // the PNG decoder names an unknown chunk by its four bytes, whatever they are
+            throw new ThumbException(e.Message.Any(char.IsControl) ? "png: invalid format: unknown chunk" : e.Message);
         }
 
         var thumb = width == 0 || height == 0 ? Resize(img, width, height)

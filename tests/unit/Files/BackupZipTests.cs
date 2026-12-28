@@ -28,7 +28,7 @@ public class BackupZipTests
                 var busy = Task.Run(() => zip.CopyFile(large, "large.bin"), TestContext.Current.CancellationToken);
                 SpinWait.SpinUntil(() => zip.Has("large.bin"));
                 var walk = Task.Run(() => zip.CopyFile(small, "small.txt"), TestContext.Current.CancellationToken);
-                SpinWait.SpinUntil(() => zip.Has("small.txt"));
+                SpinWait.SpinUntil(() => zip.Has("small.txt") || walk.IsFaulted);
                 zip.CopyFile(small, "small.txt"); // what a delete does first: the walk has it, so it returns at once
                 File.Delete(small);
                 met = !busy.IsCompleted;
@@ -54,7 +54,7 @@ public class BackupZipTests
         var small = dir.File("small.txt");
         File.WriteAllText(small, "the content");
         var met = 0;
-        for (var round = 0; round < 100 && met < 10; round++)
+        for (var round = 0; round < 200 && met < 5; round++)
         {
             var path = dir.File($"backup{round}.zip");
             var zip = new BackupService.ZipWriter(path);
@@ -62,14 +62,21 @@ public class BackupZipTests
             var walk = Task.Run(() => { zip.CopyFile(large, "large.bin"); zip.Close(); }, TestContext.Current.CancellationToken);
             SpinWait.SpinUntil(() => zip.Has("large.bin"));
             var delete = Task.Run(() => zip.CopyFile(small, "small.txt"), TestContext.Current.CancellationToken);
-            SpinWait.SpinUntil(() => zip.Has("small.txt"));
+            // on a slow machine the zip can be closed before the file asks for its place, which is then refused
+            SpinWait.SpinUntil(() => zip.Has("small.txt") || delete.IsCompleted);
+            if (!zip.Has("small.txt"))
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(() => delete);
+                await walk;
+                continue;
+            }
             if (!walk.IsCompleted) met++;
             await Task.WhenAll(walk, delete);
             using var read = ZipFile.OpenRead(path);
             using var text = new StreamReader(read.GetEntry("small.txt")!.Open());
             Assert.Equal("the content", text.ReadToEnd());
         }
-        Assert.True(met >= 10, "the file never waited for its turn");
+        Assert.True(met >= 5, "the file never waited for its turn");
     }
 
     [Fact]

@@ -3,11 +3,11 @@
 // tools/gen-pocketbase-backups.mjs for the stored backups of older versions.
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
 import { logsStored } from './logs.mjs';
+import { makePng } from './servers.mjs';
 
 export const userPassword = 'probe-12345';
 
 const field = (name, type, more = {}) => ({ name, type, ...more });
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGP4z8CABzGMSjNgCRYAt8pjnQuW8k0AAAAASUVORK5CYII=', 'base64');
 
 /** Fills the server. `su` is an SDK client that is signed in as superuser. */
 export async function fillApp(su) {
@@ -44,6 +44,7 @@ export async function fillApp(su) {
 
   const tagIds = [];
   for (const name of ['red', 'Grün', 'blue 😀']) tagIds.push((await su.collection('tags').create({ name })).id);
+  const png = await makePng(30, 20);
   const json = [5, -1.5, 0, 'text', '', true, null, [1, 'a', { b: null }], { a: { b: [1.0, 1e21] }, 'ü': '<&>' }, '5', []];
   const records = [];
   for (let i = 0; i < json.length; i++) {

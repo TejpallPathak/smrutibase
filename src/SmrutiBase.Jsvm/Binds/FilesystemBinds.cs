@@ -271,7 +271,7 @@ internal static class FilesystemBinds
         new("createTime", (vm, s) => vm.ToJs(((GoAttributesView)s).CreateTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoAttributesView)s).CreateTime, t => ((GoAttributesView)s).CreateTime = t)),
         new("modTime", (vm, s) => vm.ToJs(((GoAttributesView)s).ModTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoAttributesView)s).ModTime, t => ((GoAttributesView)s).ModTime = t)),
         new("size", (vm, s) => vm.ToJs(((GoAttributesView)s).Size), (vm, s, v) => ((GoAttributesView)s).Size = SecurityBinds.GoInt64(vm, v)),
-        new("md5", (vm, s) => ((GoAttributesView)s).Md5 is { } m ? ByteArray(vm, m) : JSValue.Null, (vm, s, v) =>
+        new("md5", (vm, s) => ByteArray(vm, ((GoAttributesView)s).Md5 ?? []), (vm, s, v) =>
         {
             if (v.IsNullish) ((GoAttributesView)s).Md5 = null;
             else if (FieldBytes(vm, v) is { } b) ((GoAttributesView)s).Md5 = b;
@@ -285,7 +285,7 @@ internal static class FilesystemBinds
         new("key", (vm, s) => vm.NewString(((GoListObjectView)s).Key), (vm, s, v) => ((GoListObjectView)s).Key = Str(vm, v)),
         new("modTime", (vm, s) => vm.ToJs(((GoListObjectView)s).ModTime), (vm, s, v) => TimeBinds.SetTime(vm, v, ((GoListObjectView)s).ModTime, t => ((GoListObjectView)s).ModTime = t)),
         new("size", (vm, s) => vm.ToJs(((GoListObjectView)s).Size), (vm, s, v) => ((GoListObjectView)s).Size = SecurityBinds.GoInt64(vm, v)),
-        new("md5", (vm, s) => ((GoListObjectView)s).Md5 is { } m ? ByteArray(vm, m) : JSValue.Null, (vm, s, v) =>
+        new("md5", (vm, s) => ByteArray(vm, ((GoListObjectView)s).Md5 ?? []), (vm, s, v) =>
         {
             if (v.IsNullish) ((GoListObjectView)s).Md5 = null;
             else if (FieldBytes(vm, v) is { } b) ((GoListObjectView)s).Md5 = b;

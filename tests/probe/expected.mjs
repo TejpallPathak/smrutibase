@@ -136,6 +136,7 @@ export const expected = {
   settings: { seconds: 6, lines: 554 },
   'settings-edge': { seconds: 20, lines: 88, mask: [[/"execTime":[\d.e-]+/g, '"execTime":0']], why: ['a body of null makes PocketBase panic; SmrutiBase changes nothing'] },
   'slow-reads': { check: true, seconds: 12, alone: true, args: ['sb', '--most=50'] },
+  'storage-js': { seconds: 5, lines: 338 },
   'superuser-tools': {
     seconds: 16, lines: 163, anyOrder: [/^dry with \?fields: /],
     why: ['a transaction the SQL console leaves open is rolled back; PocketBase leaves it on a pooled connection, which reads old data'],

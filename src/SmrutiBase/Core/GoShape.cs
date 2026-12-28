@@ -55,7 +55,8 @@ internal sealed partial class GoShape
 
     /// <summary>
     /// A type with its own UnmarshalJSON: <paramref name="unmarshal"/> returns its error for a value, which Go wraps as
-    /// <c>json: cannot unmarshal JSON object into Go {name} within "/fields/0": {error}</c>.
+    /// <c>json: cannot unmarshal JSON object into Go {name} within "/fields/0": {error}</c>. An empty text is a value of
+    /// the wrong kind, which has no error of its own.
     /// </summary>
     public static GoShape Custom(string name, Func<JsonElement, string?> unmarshal) => new(Kinds.Custom, name, custom: unmarshal);
 
@@ -130,7 +131,7 @@ internal sealed partial class GoShape
                 return null;
             }
             case Kinds.Custom:
-                return _custom!(e) is { } inner ? Mismatch(e, pointer) + ": " + inner : null;
+                return _custom!(e) is { } inner ? Mismatch(e, pointer) + (inner.Length > 0 ? ": " + inner : "") : null;
             default:
                 if (e.ValueKind != JsonValueKind.Object) return Mismatch(e, pointer);
                 var taken = new bool[_fields.Length];
