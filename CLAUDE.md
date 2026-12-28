@@ -15,7 +15,7 @@ Keep all of them current (section 10). Project skills in `.claude/skills/` hold 
   - an embedded admin UI at `/_/`
 - **Who uses it:** developers, who run it on **any OS and any hosting**: Linux (glibc and musl), macOS and Windows, on x64 and ARM64. They call it from any frontend (plain HTML, Angular, React, Vue, Svelte) through the **official PocketBase JS SDK**. They can extend it with JavaScript hooks (`sb_hooks`) or build their own server on the C# library. They and their coding agents get a skill, `skills/smrutibase/` (D27).
 - **What "compatible" means:** the same SDK calls give the same responses as PocketBase: status codes, JSON shapes, error shapes, rule behaviour, filters, `expand`, `fields`, realtime events. The reference is the PocketBase version pinned in `tools/POCKETBASE_VERSION`, with the SDK version in `tests/package.json`.
-- **Where it stands:** version 0.2.1. Every API route of PocketBase 0.43 is there. It is as fast as or faster than PocketBase on almost every request path and uses far less memory under load (RESULTS §3). What is missing is in RESULTS §8 and `docs/TASKS.md`. **It is not production ready yet**, and every place where somebody first meets it says so (D28): never take that out or soften it; only the maintainer decides that.
+- **Where it stands:** version 0.2.2. Every API route of PocketBase 0.43 is there. It is as fast as or faster than PocketBase on almost every request path and uses far less memory under load (RESULTS §3). What is missing is in RESULTS §8 and `docs/TASKS.md`. **It is not production ready yet**, and every place where somebody first meets it says so (D28): never take that out or soften it; only the maintainer decides that.
 - **Name:** write `SmrutiBase` in text, `smrutibase` for the program (`AssemblyName`), and `sb` as the short prefix, as PocketBase uses `pb`: `sb_data`, `sb_public`, `sb_backup_...`, and the server kind `'sb'` in tests. Don't rename anything without being asked.
 - **License:** MIT (`LICENSE`). SmrutiBase is an independent project, not affiliated with or endorsed by PocketBase. Use the name PocketBase only to say what SmrutiBase is an alternative to and compatible with. **Describe the project first as "an open-source alternative to PocketBase, built with .NET"**; compatibility comes second, as a reason to choose it.
 
@@ -212,7 +212,7 @@ node tools/build-sqlite.mjs --rid=win-x64                       # Windows only: 
 dotnet publish src/SmrutiBase.Server -c Release -r win-x64 -o artifacts/smrutibase-win-x64   # must print zero IL/AOT warnings
 (cd tests && npm ci)
 dotnet test --project tests/unit -c Release                     # expect "failed: 0"
-node tests/probe/run.mjs                                        # expect "Probes: all 100 passed"; --only=<name> for one
+node tests/probe/run.mjs                                        # expect "Probes: all 101 passed"; --only=<name> for one
 node tests/compat/compat.mjs                                    # expect "Identical: 488/488; known gaps: 0; same status code: 488/488"
 node tests/hooks/hooks.mjs                                      # expect "Identical: 186/186; same status code: 186/186"
 node tests/jshooks/jshooks.mjs                                  # expect "Identical: 197/198; known differences: 1; same status code: 198/198"

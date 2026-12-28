@@ -95,6 +95,7 @@ export const expected = {
   'models-js': { seconds: 10, lines: 8000 },
   'go-templates-js': { seconds: 10, lines: 8000 },
   'structs-js': { seconds: 10, lines: 1200 },
+  'command-js': { seconds: 4, lines: 180 },
   'dates-js': { seconds: 5, lines: 1500 },
   'dynamic-model-js': { seconds: 8, lines: 1700, why: ['reverse() of the rows of arrayOf(model): PocketBase gives one row twice and loses another (goja swaps two views of the same places); SmrutiBase reverses them'] },
   'http-answers-js': { seconds: 10, lines: 2200 },
