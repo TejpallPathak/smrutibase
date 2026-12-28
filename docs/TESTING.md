@@ -424,12 +424,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 98 probes, about 105,200 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 100 probes, about 108,600 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 98 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 98 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 100 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 100 on Windows x64 (2026-12-28). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -500,6 +500,8 @@ To see that a new test catches the change, run it once against a build without i
   - `complete-probe.mjs` (B22: cobra's `__complete` for 40 command lines; identical, 121 lines, with each program's descriptions masked)
   - `collection-case-probe.mjs` (B21: collection names in another letter case on every route, in filters, rules and expands, batch items and realtime topics; identical)
   - `pocketbase-data-probe.mjs` (B67: an app from PocketBase 0.43.3, 0.36.0 and 0.23.0 moved to SmrutiBase, restored from its backup and opened as a folder; every answer compared with PocketBase's own on the same data. The older versions' backups are in `tests/lib/pocketbase-data/`, made by `tools/gen-pocketbase-backups.mjs`)
+  - `dynamic-model-js-probe.mjs` (B70: every kind of field of a `DynamicModel` with values of every kind, its lists and maps changed in place, a query's rows that a script changes and sends, and `e.bindBody` from forms, JSON and XML, 1,831 lines, 1 known difference)
+  - `dates-js-probe.mjs` (B71: every text that becomes a date with one character changed at each place, layouts, a time's own readers, arithmetic, a JavaScript `Date` as text, date fields; identical, 1,599 lines)
   - `look-path-js-probe.mjs` (T6: how `$os.cmd` finds a program by its name when the server runs with another PATH: relative folders, quotes, gaps, the same program twice, on Windows other lists of endings; Linux and macOS have cases of their own; identical, 288 lines on Windows)
   - `storage-js-probe.mjs` (B69: the storage on disk at its edges: odd file names, copies, damaged side files, folders, thumb sizes, very long paths; identical)
   - `backups-safety-probe.mjs` (B66: SmrutiBase alone; files deleted while a backup is made, 18 good and damaged backups restored or refused, a data folder that can't be moved, a restore inside a transaction, migrations newer than the backup. A large file in the data folder makes the requests meet the backup on purpose. Release 0.2.1 fails it)

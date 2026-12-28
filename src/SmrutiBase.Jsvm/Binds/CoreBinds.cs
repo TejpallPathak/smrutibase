@@ -240,6 +240,7 @@ internal static class CoreBinds
             return JSValue.Undefined;
         });
 
+        TimeBinds.BindDate(rt);
         Constructor(rt, "Middleware", 3, MiddlewareClass, (v, args) => new JsMiddleware(
             JsConvert.String(v, JsVm.Arg(args, 0)),
             (int)GoCast.ToInt64(JsConvert.Export(v, JsVm.Arg(args, 1))),

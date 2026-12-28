@@ -95,6 +95,8 @@ export const expected = {
   'models-js': { seconds: 10, lines: 8000 },
   'go-templates-js': { seconds: 10, lines: 8000 },
   'structs-js': { seconds: 10, lines: 1200 },
+  'dates-js': { seconds: 5, lines: 1500 },
+  'dynamic-model-js': { seconds: 8, lines: 1700, why: ['reverse() of the rows of arrayOf(model): PocketBase gives one row twice and loses another (goja swaps two views of the same places); SmrutiBase reverses them'] },
   'http-answers-js': { seconds: 10, lines: 2200 },
   'smtp-answers': { seconds: 20, lines: 1400, why: ["a mail server's extensions count in any letter case, as RFC 5321 wants; Go knows only capitals and then sends without STARTTLS"] },
   oauth2: { seconds: 31, lines: 897 },

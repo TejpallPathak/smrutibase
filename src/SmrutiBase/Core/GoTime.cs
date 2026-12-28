@@ -36,7 +36,7 @@ internal readonly partial record struct GoTime(GoInstant Instant, int Offset, st
     /// Go's time.Parse(layout, value): a value with "Z" or "UTC" is in UTC; one with a numeric offset is in the local
     /// zone when that zone had this offset (and the name, if one was given) at the time, otherwise in a zone made up
     /// from the offset; one with only a zone name is in the local zone when the local zone uses that name, otherwise
-    /// in a made-up zone of that name (offset 0, or GMT±h's hours); one with no zone is in UTC.
+    /// it is read as UTC and shown in a made-up zone of that name (offset 0, or GMT±h's hours); one with no zone is in UTC.
     /// </summary>
     public static bool TryParse(string layout, string value, out GoTime result)
     {
@@ -76,8 +76,8 @@ internal readonly partial record struct GoTime(GoInstant Instant, int Offset, st
             result = Local(t);
             return true;
         }
-        var made = name.Length > 3 && name.StartsWith("GMT", StringComparison.Ordinal) && int.TryParse(name.AsSpan(3), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var hours) ? hours * 3600 : 0;
-        result = new(new GoInstant(wall.Sec - made, wall.Nsec), made, name, GoLocation.Fixed(name, made));
+        var made = GoDate.GmtOffset(name);
+        result = new(wall, made, name, GoLocation.Fixed(name, made)); // the clock was UTC: Go only shows it in this zone
         return true;
     }
 

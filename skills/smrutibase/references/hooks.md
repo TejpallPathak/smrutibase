@@ -88,6 +88,7 @@ cronAdd("deleteFinishedNotes", "0 3 * * *", () => {
 | `$app.delete(record)` | Deletes it, with its files and the records that cascade |
 | `$app.expandRecord(record, ["owner"])`, `record.expandedOne("owner")` | A record's relations |
 | `$app.db().newQuery("SELECT ... {:id}").bind({ id }).one(model)` | Plain SQL into a `new DynamicModel({ total: 0 })` |
+| `const rows = arrayOf(new DynamicModel({ id: "", total: 0 }))`, then `$app.db().newQuery("SELECT ...").all(rows)` | Many rows. Sort, cut or add to them like an array, and send them with `e.json(200, rows)` |
 | `$app.newMailClient().send(new MailerMessage({ ... }))` | An email through the settings' SMTP server |
 | `$http.send({ url, method, headers, body, timeout })` | An HTTP call: the answer has `statusCode`, `json`, `headers` |
 | `$os.getenv("API_KEY")` | A secret from the environment. Never write one into a hooks file |
@@ -100,6 +101,7 @@ cronAdd("deleteFinishedNotes", "0 3 * * *", () => {
 
 - Not there yet, and each says so when you call it: `$app.db().unwrap()`'s transactions and log functions (use `$app.runInTransaction`), `client(token)` of an OAuth2 provider (use `$http.send` with the token), `e.response.hijack()`, a router's `buildMux()`, and IP and text flags of a console command.
 - Deep recursion ends with a RangeError after a few thousand calls.
+- In version 0.2.1 and older, `e.json(200, rows)` sent the rows of `arrayOf(...)` as they came from the database, whatever the hook had sorted, cut or added, and `model.tags.push("x")` on a `DynamicModel` was lost. Make a plain array there first: `const list = [...rows]`. And `model.title = undefined` stored the text "undefined": write `body.title || ""`.
 - In version 0.1.1 and older, a `Set`, a `Map` or a typed array reached `e.json`, a JSON field and the store as an empty or an odd object. Give them an array there: `[...set]`, `Object.fromEntries(map)`.
 - In version 0.1.1 and older, `unmarshal(data, model)` left a `DynamicModel` and an `arrayOf(...)` empty, and an object given to a part of a collection or of the settings (`collection.passwordAuth = { enabled: false }`) was ignored. Set the values one by one there: `collection.passwordAuth.enabled = false`.
 - In version 0.1.1 and older, on a Windows computer with summer time, JavaScript's local dates (`new Date(2026, 6, 1)`, `getHours()`) can be an hour off for days in the other half of the year. Use UTC there: `Date.UTC(...)`, `getUTCHours()`, or `new DateTime(...)`.

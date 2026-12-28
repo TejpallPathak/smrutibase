@@ -86,7 +86,7 @@ try {
       for (const [where, sink] of Object.entries(sinks)) {
         const res = await send('POST', '/run', { value, sink }, token), text = await res.text();
         if (where === 'a log entry' && text.startsWith('log-')) logs.push([name, text]);
-        else lines.push(`${where}: ${res.status === 200 ? '' : res.status + ' '}${(where.startsWith('e.json') ? sorted(text) : text).replace(/0x[0-9a-f]{6,}/g, '0x<address>').replace(/\r?\n/g, '\\n').replace(/(GMT[+-]\d{4}) \([^)]*\)/g, '$1')}`); // QuickJS-ng leaves the zone's name out
+        else lines.push(`${where}: ${res.status === 200 ? '' : res.status + ' '}${(where.startsWith('e.json') ? sorted(text) : text).replace(/0x[0-9a-f]{6,}/g, '0x<address>').replace(/\r?\n/g, '\\n')}`);
       }
       shown.set(name, lines);
     }

@@ -586,6 +586,20 @@ internal static class RequestBinds
         pointer.Value = Convert(pointer.Elem, json, pointer.Value, "", exact: true);
     }
 
+    static readonly GoShape TimeShape = GoShape.Custom("time.Time", v =>
+    {
+        if (v.ValueKind != JsonValueKind.String) return v.ValueKind == JsonValueKind.Null ? null : "";
+        try
+        {
+            TimeBinds.ParseStrict(Encoding.UTF8.GetBytes(v.GetString()!));
+            return null;
+        }
+        catch (GoNetError e)
+        {
+            return e.Message;
+        }
+    });
+
     // The Go type's decoding checks (Go's error texts)
     static GoShape ShapeOf(DbxType t) => t.Kind switch
     {
@@ -593,6 +607,8 @@ internal static class RequestBinds
         GoKind.Int64 => GoShape.Int64,
         GoKind.Float64 => GoShape.Float64,
         GoKind.Bool => GoShape.Bool,
+        GoKind.DateTime => GoShape.String, // its UnmarshalJSON reads a string; a text that is no date is the zero time
+        GoKind.Time => TimeShape,
         GoKind.Map => GoShape.MapAny,
         GoKind.JsonMap => GoShape.Map(GoShape.Any, t.Name),
         GoKind.JsonArray => GoShape.Slice(GoShape.Any, t.Name),
@@ -611,6 +627,8 @@ internal static class RequestBinds
             case GoKind.Int64: return v.GetInt64();
             case GoKind.Float64: return v.GetDouble();
             case GoKind.Bool: return v.GetBoolean();
+            case GoKind.DateTime: return GoDate.ParseDateTime(v.GetString());
+            case GoKind.Time: return TimeBinds.ParseStrict(Encoding.UTF8.GetBytes(v.GetString()!));
             case GoKind.Map:
             case GoKind.JsonMap:
                 var map = (existing as Dictionary<string, object?>) ?? (existing as GoJsonMap)?.Map ?? new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -628,7 +646,7 @@ internal static class RequestBinds
                 return slice;
             case GoKind.Ptr when t.Elem is { } el:
                 var inner = Convert(el, v, existing is GoPtr gp ? gp.Value : null, pointer, exact);
-                return el.Kind == GoKind.Struct ? inner : new GoPtr(el, inner);
+                return el.Kind is GoKind.Struct or GoKind.Slice ? inner : new GoPtr(el, inner);
             case GoKind.Struct:
                 var s = existing as DbxStruct ?? DbxStruct.Zero(t.Shape!);
                 DecodeStruct(s, v, pointer, exact);
@@ -664,17 +682,37 @@ internal static class RequestBinds
         {
             var field = fields[i];
             var ft = field.Type;
-            if (ft.Kind == GoKind.Ptr && ft.Elem is not null) ft = ft.Elem;
+            Action<object?> set = x => s.Values[i] = x;
+            if (ft.Kind == GoKind.Ptr && ft.Elem is not null)
+            {
+                ft = ft.Elem;
+                // as Go does, a pointer is made for every field, sent or not
+                if (ft.Kind is GoKind.Struct or GoKind.Slice) s.Values[i] ??= ft.Zero();
+                else
+                {
+                    var pointer = s.Values[i] as GoPtr ?? new GoPtr(ft, ft.Zero());
+                    s.Values[i] = pointer;
+                    set = x => pointer.Value = x;
+                }
+            }
+            var isList = ft.Kind == GoKind.JsonArray;
             var isSlice = ft.Kind is GoKind.Slice or GoKind.JsonArray;
             if (isSlice) ft = ft.Elem ?? DbxType.Interface;
             var name = field.Key;
             if (prefix.Length > 0) name = prefix + "." + name;
-            if (ft.Kind is GoKind.Time or GoKind.DateTime)
+            if (ft.Kind == GoKind.Time)
             {
                 if (!data.TryGetValue(name, out var tv) || tv.Count == 0) continue;
                 // TextUnmarshaler
-                if (isSlice) s.Values[i] = tv.ConvertAll(x => (object?)ParseTime(ft, x));
-                else s.Values[i] = ParseTime(ft, tv[0]);
+                if (isSlice) set(tv.ConvertAll(x => (object?)TimeBinds.ParseText(x)));
+                else set(TimeBinds.ParseText(tv[0]));
+                continue;
+            }
+            if (ft.Kind == GoKind.DateTime)
+            {
+                // no TextUnmarshaler but a struct, whose only field Go can't see: a form can't set it, and its name becomes the
+                // prefix of the fields after it, as below
+                if (!isSlice) prefix = field.Key;
                 continue;
             }
             if (ft.Kind != GoKind.Struct)
@@ -684,11 +722,11 @@ internal static class RequestBinds
                 {
                     var list = new List<object?>(values.Count);
                     foreach (var v in values) list.Add(SetRegular(ft, v));
-                    s.Values[i] = field.Type.Kind == GoKind.JsonArray ? new GoJsonArray(list)
+                    set(isList ? new GoJsonArray(list)
                         : field.Type == DbxType.AnySlice || ft.Kind == GoKind.Interface ? list
-                        : new GoSlice(ft) { Items = list };
+                        : new GoSlice(ft) { Items = list });
                 }
-                else s.Values[i] = SetRegular(ft, values[0]);
+                else set(SetRegular(ft, values[0]));
                 continue;
             }
             if (isSlice) continue;
@@ -697,19 +735,6 @@ internal static class RequestBinds
             var nested = s.Values[i] as DbxStruct ?? DbxStruct.Zero(ft.Shape!);
             s.Values[i] = nested;
             UnmarshalStruct(data, nested, prefix);
-        }
-    }
-
-    internal static object? ParseTime(DbxType t, string text)
-    {
-        try
-        {
-            var parsed = GoTime.Parse("2006-01-02T15:04:05Z07:00", text);
-            return t.Kind == GoKind.DateTime ? parsed.Instant : parsed;
-        }
-        catch (FormatException ex)
-        {
-            throw new GoNetError(ex.Message);
         }
     }
 
