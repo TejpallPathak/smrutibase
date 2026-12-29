@@ -137,9 +137,18 @@ Passwords and keys (SMTP, S3, OAuth2) never go into a migration: type them into 
 
 ## Updating
 
-1. Read the notes of every release in between.
-2. Make a backup, and try the new version on a copy of the data.
-3. Stop the service, replace the program, start it, and look at the log and `GET /api/health`.
+1. Read the notes of every release in between, and try the new version on a copy of the data.
+2. Replace the program: `./smrutibase update` (0.2.4 or newer), as the user who owns the program, with the same `--dir` as the server. It downloads the newest release for this system, compares it with the release's `checksums.txt`, starts it once to see that it runs here, makes the backup `@update_v<version>.zip`, and puts it in the old one's place. When one of these steps fails, nothing has changed.
+3. Restart the service: the running server keeps the old version until then. Look at the log and `GET /api/health`.
+
+Before 0.2.4, make a backup, stop the service, and replace the program by hand with the one from the Releases page.
+
+- **To go back:** stop the service, put the old program from the Releases page in its place, start it, and restore the backup when the data has to go back too.
+- The command asks `api.github.com` and downloads from `github.com`. On Linux it needs OpenSSL 3. `SB_UPDATE_URL` names a mirror with the same answers.
+- With automatic HTTPS and without root on Linux, give the new program its right to the ports again: `sudo setcap cap_net_bind_service=+ep ./smrutibase`.
+- In a container, build a new image instead.
+
+**From 0.2.3 or older:** nothing has to be changed. In hooks, `localeCompare` sorts by letters as PocketBase does (`"a"` before `"B"`), dates keep the time zone they were made with, and a value that isn't JSON (`NaN`, an object inside itself) in a record's data is an error. A text with a control character such as `\u0000` is refused in a `json` field; tabs and line breaks are fine. `superuser update` with an empty password is refused.
 
 **From 0.2.2 or older:** nothing has to be changed. Batches and long lists work with an `onRecordEnrich` hook, and a `json` field with line breaks no longer breaks realtime events. What is stricter now, as in PocketBase: a password of more than 72 bytes, a `json` text in which one object has a name twice, and a `page` or `perPage` that isn't a number are refused with a 400, and a damaged PNG gets no thumb. If creates with files failed while somebody removed fields of the collection, their files may still be in `sb_data/storage`: they take only space.
 
@@ -159,5 +168,5 @@ Passwords and keys (SMTP, S3, OAuth2) never go into a migration: type them into 
 - It must come from PocketBase 0.23 or newer. Older data is refused and not changed: start a current PocketBase with it once, which converts it.
 - If its settings are encrypted (`--encryptionEnv`), give SmrutiBase the same key.
 - Files on S3 stay where they are: the settings that come along point to them.
-- PocketBase can open the folder again afterwards, so you can go back.
+- PocketBase can open the folder again afterwards, so you can go back. Since 0.2.4 it can also open a folder that SmrutiBase made.
 - A view that calls SQLite's `soundex()` doesn't work: SmrutiBase's SQLite lacks that function.

@@ -100,6 +100,9 @@ internal static class AppHost
         builder.WebHost.ConfigureKestrel(k =>
         {
             k.AddServerHeader = false;
+            // Go sends a header's letters as UTF-8, a redirect to /é for example; .NET refuses them. Not for the headers that
+            // every answer has: their values never have any, and this way they stay as fast.
+            k.ResponseHeaderEncodingSelector = static name => name is "Content-Type" or "Content-Length" or "Date" or "Vary" or "X-Content-Type-Options" or "X-Frame-Options" or "X-XSS-Protection" or "Cross-Origin-Opener-Policy" ? null : System.Text.Encoding.UTF8;
             // The pbBodyLimit middleware sets each request's limit (32 MB by default, more for record files, none for
             // backup uploads), so a route that unbinds it has none, as in PocketBase.
             k.Limits.MaxRequestBodySize = null;

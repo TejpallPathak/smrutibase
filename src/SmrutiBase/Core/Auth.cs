@@ -130,6 +130,47 @@ internal static class Jwt
         return rec is not null && Verify(token, c, rec, type) ? new AuthInfo(c, rec) : null;
     }
 
+    /// <summary>
+    /// PocketBase's FindAuthRecordByToken with its errors: a <see cref="KeyNotFoundException"/> for a record or collection
+    /// that isn't there, a <see cref="GoJwtException"/> for anything wrong with the token. Requests use the quicker <see cref="Load"/>.
+    /// </summary>
+    internal static Rec FindAuthRecordByToken(SmrutiApp app, string token, string[] validTypes)
+    {
+        if (token.Length == 0) throw new GoJwtException("missing token");
+        var claims = GoJwt.ParseUnverified(token).Claims;
+        if (GoJwt.ValidationError(claims, verifyIat: true) is { } invalid) throw new GoJwtException(invalid);
+        var id = claims.GetValueOrDefault("id") as string ?? "";
+        var collectionId = claims.GetValueOrDefault("collectionId") as string ?? "";
+        var type = claims.GetValueOrDefault("type") as string ?? "";
+        if (id.Length == 0 || collectionId.Length == 0 || type.Length == 0) throw new GoJwtException("missing or invalid token claims");
+        if (validTypes.Length > 0 && !validTypes.Contains(type, StringComparer.Ordinal))
+            throw new GoJwtException("invalid token type " + Go.Quote(type) + ", expects " + Go.Quote(string.Join(',', validTypes)));
+        app.CheckContext();
+        var c = app.State.Collections.Find(collectionId) ?? throw new KeyNotFoundException(DbxError.NoRowsText);
+        var record = app.State.Records.FindById(c, id) ?? throw new KeyNotFoundException(DbxError.NoRowsText);
+        if (!c.IsAuth) throw new GoJwtException("the token is not associated to an auth collection record");
+        var auth = c.Auth;
+        var secret = type switch
+        {
+            "auth" => auth.AuthToken.Secret,
+            "file" => auth.FileToken.Secret,
+            "verification" => auth.VerificationToken.Secret,
+            "passwordReset" => auth.PasswordResetToken.Secret,
+            "emailChange" => auth.EmailChangeToken.Secret,
+            _ => throw new GoJwtException("unknown token type " + type),
+        };
+        GoJwt.ParseHs256(token, record.TokenKey() + secret);
+        return record;
+    }
+
+    /// <summary>What is wrong with a token that <see cref="LoadFile"/> refused, for the request log.</summary>
+    internal static string? WhyInvalid(SmrutiApp app, string token, string type)
+    {
+        try { FindAuthRecordByToken(app, token, [type]); }
+        catch (Exception ex) when (ex is GoJwtException or KeyNotFoundException) { return ex.Message; }
+        return null;
+    }
+
     // The salt comes from Crypto (no OpenSSL on Linux); BCrypt.Net's own salt generator would use .NET's RNG.
     /// <summary>bcrypt with the password field's cost (0 = bcrypt's default, 10).</summary>
     public static string HashPassword(string password, int cost = 0) =>

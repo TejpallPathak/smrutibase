@@ -289,7 +289,7 @@ internal static class GoHtmlEscapers
         var (s, t) = Stringify(args);
         if (t == ContentType.HtmlAttr) return s;
         if (s.Length == 0) return FilterFailsafe;
-        s = s.ToLowerInvariant();
+        s = s.ToLowerInvariant().Replace('\u0130', 'i'); // .NET leaves the I with a dot as it is
         if (AttrType(s) != ContentType.Plain) return FilterFailsafe;
         foreach (var ch in s)
             if (ch is not (>= '0' and <= '9' or >= 'a' and <= 'z')) return FilterFailsafe;

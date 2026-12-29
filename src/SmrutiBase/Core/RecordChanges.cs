@@ -30,6 +30,27 @@ public sealed partial class Rec
         _steps?.Remove(column);
     }
 
+    /// <summary>
+    /// The json fields that a program set to something no JSON is, such as a text with a control character (JsonFieldValue). A
+    /// save refuses them; until then Go's json fails with them, and an answer with them would be broken.
+    /// </summary>
+    internal IEnumerable<int> BrokenJson()
+    {
+        for (var i = 0; i < Collection.Columns.Length; i++)
+            if (Collection.Columns[i].Type == "json" && IsSet(i) && Values[i] is string { Length: > 0 } json && !IsValidJson(json)) yield return i;
+    }
+
+    internal void RefuseBrokenJson()
+    {
+        if (_tracked && _set is null) return; // as it was read
+        foreach (var i in BrokenJson())
+        {
+            var error = GoJsonText.FirstError(System.Text.Encoding.UTF8.GetBytes((string)Values[i]!), whole: true)?.Error ?? "invalid JSON";
+            var at = error.LastIndexOf(" after offset ", StringComparison.Ordinal);
+            throw new NotSupportedException("json: cannot marshal from Go types.JSONRaw: " + (at < 0 ? error : error[..at]).Replace("jsontext: ", "", StringComparison.Ordinal) + " within \"/" + Collection.Columns[i].Name + "\"");
+        }
+    }
+
     /// <summary>From now on the values are the stored row's, and what is set is noted.</summary>
     internal void TrackChanges()
     {

@@ -23,9 +23,16 @@
  *
  * sb_zone_at: the time zone of a date on Windows (below).
  *
+ * collate.c: String.prototype.localeCompare in the order of PocketBase's engine.
+ *
  * MIT license, Copyright (c) 2026 Tejpal Pathak (LICENSE).
  */
 #include "quickjs.h"
+
+/* The engine's own localeCompare is a function-like use of the name (its definition) and stays under another one; the list of
+ * String's methods only names it, and gets the one in collate.c. */
+static JSValue js_string_localeCompare(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv);
+#define js_string_localeCompare(...) sb_engine_localeCompare(__VA_ARGS__)
 
 /*
  * goja makes a new object each time a Go value reaches a script, and compares what two such objects hold: info.mode() ===
@@ -77,6 +84,9 @@ static DWORD sb_zone_at(int64_t time, TIME_ZONE_INFORMATION *t)
 
 #undef js_strict_eq2
 #undef GetTimeZoneInformation
+#undef js_string_localeCompare
+
+#include "collate.c"
 
 #if defined(_WIN32)
 #define SB_ENGINE_EXPORT

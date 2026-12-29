@@ -348,19 +348,20 @@ internal sealed partial class FileStorage(string root, SettingsStore settings)
         var ctx = e.HttpContext;
         // PocketBase's body-limit middleware on this route looks the collection up first, with its own message.
         var c = s.Collections.Find(collection) ?? throw ApiException.CollectionNotFound("Missing or invalid collection context.");
-        var rec = s.Records.FindById(c, recordId) ?? throw ApiException.NotFound();
+        var rec = s.Records.FindById(c, recordId) ?? throw ApiException.RecordNotFound();
         var field = c.Columns.FirstOrDefault(f => f.Type == "file" && Rec.ListValue(rec.RawGet(f.Name), f.IsMulti).Contains(filename))
             ?? throw ApiException.NotFound();
         if (filename.Contains('/') || filename.Contains('\\') || filename is "." or "..") throw ApiException.NotFound();
 
-        if (field.Protected && !CanReadProtected(ctx, s, rec)) throw ApiException.NotFound();
+        if (field.Protected && !CanReadProtected(ctx, s, rec)) throw ApiException.RecordNotFound("insufficient permissions to access the file resource");
 
         // A view's files live with the source record (PocketBase's FindRecordByViewFile).
         var (dirCollection, dirRecord) = (c, recordId);
         if (c.IsView)
         {
             var source = Views.FileSource(s.Collections, c, field.Name) ?? throw ApiException.NotFound();
-            var owner = s.Records.FindByFile(source.Collection, source.Field, filename) ?? throw ApiException.NotFound();
+            var owner = s.Records.FindByFile(source.Collection, source.Field, filename)
+                ?? throw ApiException.RecordNotFound("failed to fetch view file field record: sql: no rows in result set");
             (dirCollection, dirRecord) = (source.Collection, owner.Id);
         }
 
@@ -411,7 +412,7 @@ internal sealed partial class FileStorage(string root, SettingsStore settings)
                     await RecordsApi.WriteAfterSuccessTx(true, s, () =>
                         fsys.ServeAsync(ctx, de.ServedPath, de.ServedName, r => ContentTypeAsync(fsys, de.ServedPath, r.ContentType)));
                 }
-                catch (GoNetError) { throw ApiException.NotFound(); }
+                catch (GoNetError ex) { throw ApiException.RecordNotFound(GoStr.ToText(ex.GoText)); }
             });
         }
         finally

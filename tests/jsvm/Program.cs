@@ -195,7 +195,14 @@ using (var vm = new JsVm())
     Equal("10,000 levels to JS", 10000L, Run(vm, "let n = 0, v = nested; while (typeof v === 'object') { n++; v = v.a } n"));
 }
 
-// ---- Strings both ways --------------------------------------------------------------------------------------------
+// ---- the order of letters (tools/quickjs/collate.c) ----------------------------------------------------------------------
+
+{
+    using var vm = new JsVm();
+    Equal("localeCompare: letters, then accents, then capitals", "- 1 10 2 anna Anna Émile Zoe zürich", Run(vm, "['10', 'Zoe', '2', 'Émile', '-', 'Anna', '1', 'zürich', 'anna'].sort((a, b) => a.localeCompare(b)).join(' ')"));
+    Equal("localeCompare: how it looks doesn't matter", "0 0 -1 1", Run(vm, "['\u00e9'.localeCompare('e\u0301'), ''.localeCompare(''), 'a'.localeCompare('B'), 'B'.localeCompare('a')].join(' ')"));
+}
+
 // ---- the time zone of a date (tools/quickjs/glue.c): Windows' rules for some places, asked in 2026 -----------------------
 
 {
@@ -214,6 +221,8 @@ using (var vm = new JsVm())
     Equal("zone: before 1970", "480 420 480 480", Offsets(pacific, "1969-12-31T23:59:59.999Z", "1969-07-01", "1969-01-01", "1960-02-29"));
     Equal("zone: no summer time", "-330 -330 -330", Offsets(kolkata, "2026-01-15", "2026-07-15", "1900-01-01"));
 }
+
+// ---- Strings both ways --------------------------------------------------------------------------------------------
 
 using (var vm = new JsVm())
 {

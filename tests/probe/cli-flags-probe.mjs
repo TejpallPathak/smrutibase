@@ -5,7 +5,7 @@
 // case runs from a copy of the program in a new temporary folder (a missing --dir would open the default data folder
 // beside the program), and prints the exit code, the output (dates, versions, folders and usage texts masked) and
 // which data folders exist afterwards. Every case starts with --dev=false: PocketBase turns --dev on by itself under
-// temporary folders. Help and usage texts differ by design (other flag descriptions, PocketBase's update command), so
+// temporary folders. Help and usage texts differ by design (other flag descriptions), so
 // only where they appear is compared.
 // Usage: node tests/probe/cli-flags-probe.mjs [pb|sb]
 // Expected differences: none (Windows x64).
@@ -19,7 +19,8 @@ const kind = process.argv[2] ?? 'pb';
 const exe = exePath(kind);
 const ext = process.platform === 'win32' ? '.exe' : '';
 
-// [label, args (D = the data folder, M = an empty migrations folder), stdin]
+const create = ['superuser', 'create', 'a@example.test', 'Password-123', '--dir=D'];
+// [label, args (D = the data folder, M = an empty migrations folder), stdin, commands to run before it]
 const cases = [
   ['migrate up, --dir with a space', ['migrate', 'up', '--dir', 'D', '--migrationsDir', 'M']],
   ['--dir with a space before the command', ['--dir', 'D', 'migrate', '--migrationsDir=M']],
@@ -75,9 +76,14 @@ const cases = [
   ['--http with a bad port', ['serve', '--dir=D', '--http=127.0.0.1:99999']],
   ['--http with an unknown service', ['serve', '--dir=D', '--http=127.0.0.1:nope']],
   ['--http with an unclosed bracket', ['serve', '--dir=D', '--http=[::1']],
+  // on a folder with a superuser (the commands of the last list run first)
+  ['upsert with an empty password', ['superuser', 'upsert', 'a@example.test', '', '--dir=D'], '', [create]],
+  ['update with an empty password', ['superuser', 'update', 'a@example.test', '', '--dir=D'], '', [create]],
+  ['update with a long password', ['superuser', 'update', 'a@example.test', 'x'.repeat(73), '--dir=D'], '', [create]],
+  ['ips with an empty address', ['superuser', 'ips', '10.0.0.0/8', '', 'x', '--dir=D'], '', [create]],
 ];
 
-for (const [label, args, stdin = ''] of cases) {
+for (const [label, args, stdin = '', before = []] of cases) {
   const work = mkdtempSync(join(tmpdir(), `flags-${kind}-`));
   try {
     const bin = join(work, 'bin');
@@ -90,10 +96,11 @@ for (const [label, args, stdin = ''] of cases) {
     const program = join(bin, (kind === 'pb' ? 'pocketbase' : 'smrutibase') + ext);
     if (!existsSync(program)) copyFileSync(exe, program);
     mkdirSync(join(work, 'M'));
-    const full = args.map((a) => a.replace(/^(--\w+=)?D$/, (m, p) => (p ?? '') + join(work, 'D')).replace(/^(--\w+=)?M$/, (m, p) => (p ?? '') + join(work, 'M'))
+    const full = (list) => list.map((a) => a.replace(/^(--\w+=)?D$/, (m, p) => (p ?? '') + join(work, 'D')).replace(/^(--\w+=)?M$/, (m, p) => (p ?? '') + join(work, 'M'))
       .replace(/^(--\w+=)?X$/, (m, p) => (p ?? '') + join(work, 'X')));
     // PocketBase turns --dev on by itself under temporary folders (its SQL log would fill the output).
-    const r = spawnSync(program, ['--dev=false', ...full], { input: stdin, encoding: 'utf8', timeout: 60_000, cwd: work });
+    for (const first of before) spawnSync(program, ['--dev=false', ...full(first)], { cwd: work });
+    const r = spawnSync(program, ['--dev=false', ...full(args)], { input: stdin, encoding: 'utf8', timeout: 60_000, cwd: work });
     const mask = (s) => (s ?? '').replaceAll(work, '<w>').replace(/\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d /g, '<time> ')
       .replaceAll('pocketbase', '<exe>').replaceAll('smrutibase', '<exe>').replaceAll('\r\n', '\n')
       .replace(/ version \S+\n$/, ' version <version>\n').replace(/^Usage:[\s\S]*?\n\n(?=<time> )/, '<usage text>\n');

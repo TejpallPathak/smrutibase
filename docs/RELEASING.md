@@ -59,6 +59,7 @@ There is no `osx-x64` (Intel Mac) build (D18). The matrix still tests it, and it
    - Edit the notes and add what changed. The "not production ready" lines stay until the maintainer decides otherwise (D28).
    - Download one archive and check it against `checksums.txt` (`Get-FileHash` on Windows).
    - Then publish the draft.
+6. **Try `update`:** a published release is what `smrutibase update` takes from that moment on. Run it in a copy of the release before (0.2.4 or newer), with an empty data folder: it must end with "Update completed successfully!" and `--version` must print the new one.
 
 ## When something fails
 

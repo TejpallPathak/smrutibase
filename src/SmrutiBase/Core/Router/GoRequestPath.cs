@@ -32,6 +32,7 @@ internal static class GoRequestPath
     /// <summary>The middleware before the routing: a broken escape is a 400, a path that isn't clean leads to the clean one.</summary>
     public static Task Handle(HttpContext ctx, RequestDelegate next)
     {
+        GoQuery.Use(ctx);
         var target = ctx.Features.Get<IHttpRequestFeature>()?.RawTarget ?? "";
         var query = target.IndexOf('?');
         var raw = query < 0 ? target.AsSpan() : target.AsSpan(0, query);
@@ -42,7 +43,7 @@ internal static class GoRequestPath
         var path = raw.ToString();
         if (escaped && HasBrokenEscape(path)) return BadRequest(ctx);
         var clean = Clean(path);
-        if (clean != path) return Redirect(ctx, clean + (query < 0 ? "" : target[query..]));
+        if (clean != path) return Redirect(ctx, clean + (query < 0 || query == target.Length - 1 ? "" : target[query..])); // an empty query isn't kept
         // "%2e%2e" is a segment like any other for Go
         if (escaped && path.Contains("%2e", StringComparison.OrdinalIgnoreCase))
             ctx.Request.Path = new PathString("/" + string.Join('/', path[1..].Split('/').Select(s => Unescape(s).Replace("/", "%2F"))));

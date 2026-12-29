@@ -28,13 +28,13 @@ internal static class ModelBinds
         .Method("before", 1, (c, t) => JSValue.Bool(Compare(t, Instant(c.Any(0))) < 0))
         .Method("compare", 1, (c, t) => JSValue.Int32(Compare(t, Instant(c.Any(0)))))
         .Method("equal", 1, (c, t) => JSValue.Bool(Compare(t, Instant(c.Any(0))) == 0))
-        .Method("time", 0, (c, t) => c.Return(GoTime.Utc(t)))
+        .Method("time", 0, (c, t) => c.Return(t.Time))
         .Method("value", 0, (c, t) => c.Vm.NewString(GoDate.Format(t)))
-        .Action("scan", 1, (c, _) => c.Vm.SetHost(c.This, GoDate.ParseDateTime(c.Any(0))))
+        .Action("scan", 1, (c, _) => c.Vm.SetHost(c.This, GoDate.ParseWithPlace(c.Any(0))))
         .Action("unmarshalJSON", 1, (c, _) =>
         {
             using var doc = DecodeJson(SecurityBinds.Bytes(c.Vm, c.Args, 0), GoShape.String);
-            c.Vm.SetHost(c.This, GoDate.ParseDateTime(doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : ""));
+            c.Vm.SetHost(c.This, GoDate.ParseWithPlace(doc.RootElement.ValueKind == JsonValueKind.String ? doc.RootElement.GetString() : ""));
         })
         .MarshalJson(t => GoJsonWriter.TryMarshal(GoDate.Format(t)))
         .Json(t => GoJsonWriter.TryMarshal(GoDate.Format(t)))
@@ -152,7 +152,7 @@ internal static class ModelBinds
         .Method("getFloat", 1, (c, r) => JSValue.Number(r.GetFloat(c.String(0))))
         .Method("getBool", 1, (c, r) => JSValue.Bool(r.GetBool(c.String(0))))
         .Method("getStringSlice", 1, (c, r) => c.Return(r.GetStringSlice(c.String(0))))
-        .Method("getDateTime", 1, (c, r) => c.Return(GoDate.ParseDateTime(r.GoGet(c.String(0)))))
+        .Method("getDateTime", 1, (c, r) => c.Return(GoDate.ParseWithPlace(r.GoGet(c.String(0)))))
         .Method("getGeoPoint", 1, (c, r) => c.Return(r.GetGeoPoint(c.String(0))))
         .Method("getUnsavedFiles", 1, (c, r) => c.Return(r.GetUnsavedFiles(c.String(0))))
         .Method("getUploadedFiles", 1, (c, r) =>
@@ -271,7 +271,13 @@ internal static class ModelBinds
     static Dictionary<string, object?> PublicExport(Rec r)
     {
         var export = new Dictionary<string, object?>(StringComparer.Ordinal);
-        using var json = global::SmrutiBase.Json.Parse(GoJsonWriter.TryMarshal(r) ?? "{}");
+        // which fields show, and in which order: their values aren't read from the JSON, and some have none (NaN, a broken text)
+        var shown = r;
+        Rec Copy() => shown = ReferenceEquals(shown, r) ? r.Clone() : shown;
+        foreach (var f in r.Collection.Fields)
+            if (f.Type == "number" && r.RawGet(f.Name) is double.NaN or double.PositiveInfinity or double.NegativeInfinity) Copy().RawSet(f.Name, 0L);
+        foreach (var i in r.BrokenJson()) Copy().RawSet(r.Collection.Columns[i].Name, null);
+        using var json = global::SmrutiBase.Json.Parse(GoJsonWriter.TryMarshal(shown) ?? "{}");
         var custom = r.CustomData();
         foreach (var p in json.RootElement.EnumerateObject())
             export[p.Name] = p.Name is "collectionId" ? r.Collection.Id
@@ -319,13 +325,7 @@ internal static class ModelBinds
             var parameters = Params(c, 2);
             return c.Return(Find(app, () => app.FindFirstRecordByFilter(collection, filter, parameters)) ?? throw new GoError(NoRows));
         })
-        .Method("findFirstRecordByData", 3, (c, app) =>
-        {
-            var collection = CollectionArg(app, c.Any(0));
-            var key = c.String(1);
-            var value = c.Any(2);
-            return c.Return(Find(app, () => app.FindFirstRecordByData(collection.Id, key, value)) ?? throw new GoError(NoRows));
-        })
+        .Method("findFirstRecordByData", 3, AppBinds.FindFirstRecordByData)
         .Method("findAuthRecordByEmail", 2, (c, app) =>
         {
             Collection collection;
@@ -445,11 +445,11 @@ internal static class ModelBinds
         {
             var raw = JsVm.Arg(args, 0).IsString ? vm.ToNetString(JsVm.Arg(args, 0)) : "";
             var location = JsVm.Arg(args, 1).IsString ? vm.ToNetString(JsVm.Arg(args, 1)) : "";
-            if (raw.Length == 0) return GoInstant.From(DateTime.UtcNow);
+            if (raw.Length == 0) return GoInstant.From(DateTime.UtcNow) with { Location = GoLocation.Local };
             // a time without a zone of its own is read in the given one (an unknown zone is UTC)
             return location.Length > 0
                 ? GoDate.CastToTime(raw, GoLocation.Load(location) ?? GoLocation.Utc)
-                : GoDate.ParseDateTime(raw);
+                : GoDate.ParseWithPlace(raw);
         });
     }
 
@@ -496,7 +496,7 @@ internal static class ModelBinds
     };
 
     // The finders' errors as PocketBase gives them: an unknown collection is ErrNoRows, a bad filter its message.
-    static T Find<T>(SmrutiApp app, Func<T> find)
+    internal static T Find<T>(SmrutiApp app, Func<T> find)
     {
         app.CheckContext();
         try
@@ -514,6 +514,10 @@ internal static class ModelBinds
         catch (ArgumentException ex)
         {
             throw new GoError(ex.Message);
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex)
+        {
+            throw new GoError(Views.SqliteMessage(ex));
         }
     }
 
@@ -594,7 +598,7 @@ internal static class ModelBinds
         var nsec = t.Nsec + nanos % 1_000_000_000;
         if (nsec >= 1_000_000_000) { sec++; nsec -= 1_000_000_000; }
         else if (nsec < 0) { sec--; nsec += 1_000_000_000; }
-        return new GoInstant(sec, (int)nsec);
+        return t with { Sec = sec, Nsec = (int)nsec };
     }
 
     // Go's Time.Sub: the duration in nanoseconds, saturated at the int64 range.
@@ -607,6 +611,7 @@ internal static class ModelBinds
     // Go's Time.AddDate: years, months and days added to the civil date, then normalised (Oct 31 + 1 month = Dec 1).
     static GoInstant AddDate(GoInstant t, long years, long months, long days)
     {
+        if (t.Location is not null) return GoInstant.Of(t.Time.AddDate(years, months, days)); // a day there may have 23 hours
         var dayNumber = Math.DivRem(t.Sec, 86400L, out var secOfDay);
         if (secOfDay < 0) { secOfDay += 86400; dayNumber--; }
         var (y, m, d) = CivilFromDays(dayNumber);

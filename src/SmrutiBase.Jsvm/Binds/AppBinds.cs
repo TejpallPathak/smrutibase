@@ -363,7 +363,11 @@ internal static class AppBinds
         .Method("findAllRecords", 2, (c, app) => c.Return(All(Filtered(c, DbxBinds.RecordQuery(app, c.Any(0)), 1))))
         .Method("findRecordById", 3, FindRecordById)
         .Method("findRecordsByIds", 3, FindRecordsByIds)
-        .Method("findAuthRecordByToken", 2, (c, app) => c.Return(FindAuthRecordByToken(app, c.String(0), c.Strings(1))))
+        .Method("findAuthRecordByToken", 2, (c, app) =>
+        {
+            var (token, types) = (c.String(0), c.Strings(1));
+            return c.Return(ModelBinds.Find(app, () => Jwt.FindAuthRecordByToken(app, token, types)));
+        })
         .Method("findRecordByViewFile", 3, (c, app) =>
         {
             var view = ModelBinds.CollectionArg(app, c.Any(0));
@@ -429,6 +433,15 @@ internal static class AppBinds
         return c.Return(One(q));
     }
 
+    // PocketBase's query as it is: the value goes through the driver, which knows dates and refuses an object with Go's error
+    internal static JSValue FindFirstRecordByData(JsCall c, SmrutiApp app)
+    {
+        var collection = ModelBinds.CollectionArg(app, c.Any(0));
+        var key = c.String(1);
+        if (collection.GetField(key) is null) throw new GoError("invalid or missing field " + key);
+        return c.Return(One(DbxBinds.RecordQuery(app, collection).AndWhere(Hash((Go.Columnify(key), c.Any(2))))));
+    }
+
     static JSValue FindRecordsByIds(JsCall c, SmrutiApp app)
     {
         var collection = ModelBinds.CollectionArg(app, c.Any(0));
@@ -483,34 +496,6 @@ internal static class AppBinds
         {
             vm.Free(result);
         }
-    }
-
-    static Rec FindAuthRecordByToken(SmrutiApp app, string token, string[] validTypes)
-    {
-        if (token.Length == 0) throw new GoError("missing token");
-        var claims = GoJwt.ParseUnverified(token).Claims;
-        if (GoJwt.ValidationError(claims, verifyIat: true) is { } invalid) throw new GoError(invalid);
-        var id = claims.GetValueOrDefault("id") as string ?? "";
-        var collectionId = claims.GetValueOrDefault("collectionId") as string ?? "";
-        var type = claims.GetValueOrDefault("type") as string ?? "";
-        if (id.Length == 0 || collectionId.Length == 0 || type.Length == 0) throw new GoError("missing or invalid token claims");
-        if (validTypes.Length > 0 && !validTypes.Contains(type, StringComparer.Ordinal))
-            throw new GoError("invalid token type " + Go.Quote(type) + ", expects " + Go.Quote(string.Join(',', validTypes)));
-        app.CheckContext();
-        var record = app.State.Records.FindById(ModelBinds.CollectionArg(app, collectionId), id) ?? throw new GoError(ModelBinds.NoRows);
-        if (!record.Collection.IsAuth) throw new GoError("the token is not associated to an auth collection record");
-        var auth = record.Collection.Auth;
-        var secret = type switch
-        {
-            "auth" => auth.AuthToken.Secret,
-            "file" => auth.FileToken.Secret,
-            "verification" => auth.VerificationToken.Secret,
-            "passwordReset" => auth.PasswordResetToken.Secret,
-            "emailChange" => auth.EmailChangeToken.Secret,
-            _ => throw new GoError("unknown token type " + type),
-        };
-        GoJwt.ParseHs256(token, record.TokenKey() + secret);
-        return record;
     }
 
     // expandRecord(s)(records, paths, fetch): the failed paths with their errors

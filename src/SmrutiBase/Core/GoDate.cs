@@ -17,6 +17,22 @@ internal readonly record struct GoInstant(long Sec, int Nsec)
 
     public bool IsZero => Sec == ZeroSec && Nsec == 0;
 
+    /// <summary>
+    /// Where the time was read, for what a script sees of a DateTime's time() (<see cref="Time"/>): null is UTC. Two instants are
+    /// the same wherever they were read.
+    /// </summary>
+    internal GoLocation? Location { get; init; }
+
+    public bool Equals(GoInstant other) => Sec == other.Sec && Nsec == other.Nsec;
+
+    public override int GetHashCode() => HashCode.Combine(Sec, Nsec);
+
+    /// <summary>The instant as Go's time.Time, in its location.</summary>
+    internal GoTime Time => Location is null ? GoTime.Utc(this) : GoTime.In(this with { Location = null }, Location);
+
+    /// <summary>The instant of a time, with the place it is shown in.</summary>
+    internal static GoInstant Of(GoTime time) => time.Instant with { Location = ReferenceEquals(time.Loc, GoLocation.Utc) ? null : time.Loc };
+
     /// <summary>Go's Time.Compare: -1, 0 or +1.</summary>
     public int CompareTo(GoInstant other) => Sec != other.Sec ? Sec.CompareTo(other.Sec) : Nsec.CompareTo(other.Nsec);
 
@@ -120,6 +136,25 @@ internal static class GoDate
         }
     }
 
+    /// <summary>
+    /// As <see cref="ParseDateTime"/>, with the place each time is in, which a script's DateTime keeps: a text with a zone is in
+    /// that zone, a JavaScript Date and a number of seconds in the server's.
+    /// </summary>
+    internal static GoInstant ParseWithPlace(object? value)
+    {
+        switch (value)
+        {
+            case GoTime time: return GoInstant.Of(time);
+            case DateTime { Kind: DateTimeKind.Local } dt: return GoInstant.From(dt) with { Location = GoLocation.Local };
+            case int or long or uint or ulong: return ParseDateTime(value) with { Location = GoLocation.Local };
+            case null or GoInstant or DateTime or DateTimeOffset: return ParseDateTime(value);
+            default:
+                var text = value as string ?? GoCast.ToString(value);
+                if (text.Length == 0) return GoInstant.Zero;
+                return value is string && Parse(DefaultLayout, text, keepZone: true, out var t) ? t : CastToTime(text, GoLocation.Utc);
+        }
+    }
+
     /// <summary>cast.ToTime for a string: the first of cast's layouts that reads it; the zero time if none does.</summary>
     public static GoInstant CastToTime(string s)
     {
@@ -137,11 +172,11 @@ internal static class GoDate
         foreach (var (layout, keepZone) in CastFormats)
         {
             if (!Parse(layout, s, keepZone, out var t)) continue;
-            if (keepZone) return t;
+            if (keepZone) return GoTime.TryParse(layout, s, out var there) ? GoInstant.Of(there) : t;
             var days = Math.DivRem(t.Sec, 86400L, out var sec);
             if (sec < 0) { sec += 86400; days--; }
             var (y, m, d) = CivilFromDays(days);
-            return GoTime.Date(y, m, d, 0, 0, sec, t.Nsec, location).Instant;
+            return GoInstant.Of(GoTime.Date(y, m, d, 0, 0, sec, t.Nsec, location));
         }
         return GoInstant.Zero;
     }

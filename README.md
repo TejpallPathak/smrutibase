@@ -10,7 +10,7 @@ SmrutiBase is a complete backend for your app in one program: a database (SQLite
 - **Free:** MIT licensed.
 
 > [!WARNING]
-> **SmrutiBase is not production ready yet.** It is version 0.2.3, a young project, and no real app has run on it in production so far. Use it to try things out, for development, for prototypes, and for projects whose data you can afford to lose.
+> **SmrutiBase is not production ready yet.** It is version 0.2.4, a young project, and no real app has run on it in production so far. Use it to try things out, for development, for prototypes, and for projects whose data you can afford to lose.
 >
 > Before you use it for anything more:
 > - **Test it with your own app.** Every API route of PocketBase 0.43 is there and compared with the real PocketBase, but a few other things are missing (see [What is missing](#what-is-missing)), and there will be bugs nobody has found yet.
@@ -70,6 +70,8 @@ Then open the admin UI at `http://127.0.0.1:8090/_/`, and point the PocketBase J
 JavaScript hooks go into `sb_hooks/*.pb.js`, and migrations into `sb_migrations`. To use a PocketBase project's folders as they are, pass `--hooksDir=pb_hooks --migrationsDir=pb_migrations`.
 
 **Moving from PocketBase** (0.23 or newer) to SmrutiBase 0.2.2 or newer: upload a backup that PocketBase made in the admin UI, under Backups, and restore it. Collections, rules, records, files, settings and users come along, and the users keep their passwords and stay signed in. A copy of the stopped server's data folder works too: `./smrutibase serve --dir=pb_data`. Try it with a copy first, and keep the original.
+
+**Updating:** `./smrutibase update` replaces the program with the newest release: it checks the download, makes a backup of the data first, and changes nothing when a step fails. Restart the server afterwards. It is there since 0.2.4; before, replace the program by hand.
 
 On a server with a domain of its own, `./smrutibase serve example.com` serves the app at `https://example.com`, with a certificate from Let's Encrypt that renews itself. The ports 80 and 443 must be free and reachable. How to run it as a service is in [the skill's page about servers](skills/smrutibase/references/deploy.md).
 
@@ -137,7 +139,6 @@ Every test starts its own throwaway servers on free local ports with temporary d
 
 Compared with PocketBase 0.43:
 - a few rare methods of PocketBase's JavaScript API for hooks. The `smrutibase` program loads `sb_hooks/*.pb.js` files and JavaScript migrations: routes, middlewares, the hook functions, cron jobs, `require`, the watcher, `$app`, records, collections, settings, the request and its answers, `$security`, `$app.db()`, `$dbx`, `$mails`, `$http`, `$filesystem`, `$os` (with `$os.cmd`), `$filepath`, `$template`, the forms, `Buffer` and console commands work as in PocketBase. `--automigrate`, `migrate collections` and the `types.d.ts` file for editors work too. In C#, hooks, routes, migrations and cron jobs work through the library ([docs/EXTENDING.md](docs/EXTENDING.md))
-- the `update` command
 - in the admin UI: UI extensions, and the search for addresses in the map picker
 
 The full list is in [RESULTS §8](docs/RESULTS.md#8-what-pocketbase-has-that-smrutibase-doesnt-yet). What is planned is in [docs/TASKS.md](docs/TASKS.md).

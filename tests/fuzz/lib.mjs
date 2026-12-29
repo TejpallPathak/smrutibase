@@ -61,7 +61,7 @@ export class Pair {
       .replace(/"(state|codeVerifier|codeChallenge)":"[^"]*"/g, '"$1":"<random>"').replace(/(state|code_challenge)=[\w-]+/g, '$1=<random>')
       .replace(/(Raw error:\\njson: )(?:cannot|unable to) unmarshal.*?(?="\}\})/g, '$1#') // the first wrong member of a map, in Go's random order
       .replace(/(missing or unknown field type in )(\{.*?\})(?=\.?")/g, (m, a, b) => a + [...b].sort().join('')) // in Go's random order
-      .replace(/_clone_\w{4}\b/g, '_clone_<id>').replace(/(idx_(?:tokenKey|email)_)\w{10}/g, '$1<random>').replace(/\$2a\$10\$[\w./]{53}/g, '<bcrypt>').replace(/ex\.: \\"[^"\\]*\\"/g, 'ex.: <random>').replace(/[A-Z]:(?:\\\\|\\)(?:[^\\"\s]+(?:\\\\|\\))*[ps]b-test-\w+/g, '<data>')
+      .replace(/_clone_\w{4}\b/g, '_clone_<id>').replace(/(idx_(?:tokenKey|email)_)\w{10}/g, '$1<random>').replace(/\$2a\$10\$[\w./]{53}/g, '<bcrypt>').replace(/ex\.: (\\+)"[^"\\]*\1"/g, 'ex.: <random>').replace(/[A-Z]:(?:\\\\|\\)(?:[^\\"\s]+(?:\\\\|\\))*[ps]b-test-\w+/g, '<data>')
       .replace(/(?<![\w-])a?[a-z0-9]{15}(?![\w-])/g, (id) => { // (a view of the tests puts an "a" before it)
         if (this.fixed?.has(id)) return id; if (!ids.has(id)) ids.set(id, `<id ${ids.size + 1}>`); return ids.get(id); });
   }
@@ -84,7 +84,8 @@ export class Pair {
   async send(request, { check = true, shownHeaders = [], normal = (t) => t, note = '', group } = {}) {
     this.count++;
     const [pb, sb] = await Promise.all([this.ask(this.pb, request), this.ask(this.sb, request)]);
-    const view = (s, r) => `${r.status} ${shownHeaders.map((h) => `${h}=${this.mask(s, r.headers.get(h) ?? 'null')} `).join('')}${normal(this.mask(s, r.text)).replace(/unable to (unmarshal|marshal)/g, 'cannot $1')}`;
+    // (sorted first where that is asked for: the mask numbers ids in the order they come)
+    const view = (s, r) => `${r.status} ${shownHeaders.map((h) => `${h}=${this.mask(s, r.headers.get(h) ?? 'null')} `).join('')}${normal(this.mask(s, normal === sorted ? sorted(r.text) : r.text)).replace(/unable to (unmarshal|marshal)/g, 'cannot $1')}`;
     const [a, b] = [view(this.pb, pb), view(this.sb, sb)];
     if (check && a !== b) this.differs(note || describe(request), a, b, request, group?.(a, b));
     return { pb, sb, same: a === b, a, b };
@@ -106,7 +107,7 @@ export class Pair {
     console.log(`\n### ${this.area}, seed ${this.seed}: ${this.count} requests${this.seen === undefined ? '' : `, ${this.seen} events`}, ${list.length} kinds of differences`);
     for (const d of list.slice(0, most)) {
       const cut = (t) => (d.at > 160 ? `${t.slice(0, 4)}…` : '') + t.slice(d.at > 160 ? d.at - 110 : 0, d.at + 210).replace(/\n/g, '\\n');
-      console.log(`\n(step ${d.step}, ${d.times}x) ${d.key ? `[${d.key}] ` : ''}${d.what.slice(0, 600)}\n   P ${cut(d.a)}\n   S ${cut(d.b)}`);
+      console.log(`\n(step ${d.step}, ${d.times}x) ${d.key ? `[${d.key}] ` : ''}${process.argv.includes('--full') ? d.what : d.what.slice(0, 600)}\n   P ${cut(d.a)}\n   S ${cut(d.b)}`);
     }
     return list.length;
   }

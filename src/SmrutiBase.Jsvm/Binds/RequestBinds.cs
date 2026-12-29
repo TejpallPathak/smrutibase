@@ -450,13 +450,18 @@ internal static class RequestBinds
         var ct = First(request.Headers.ContentType);
         if (ct.StartsWith("application/json", StringComparison.Ordinal))
         {
-            if (dst is not (DbxStruct or Rec))
+            var model = dst is DbxStruct or Rec;
+            if (!model && !UtilBinds.IsModel(dst))
                 throw new GoNetError("json: cannot unmarshal" + (dst is null ? "" : " into Go " + GoTypes.NameOf(dst, deref: false)) +
                     ": value must be passed as a non-nil pointer reference");
             var body = e.GoBody();
             try
             {
-                DecodeText(dst, CoreBinds.WaitFor(body.ReadAllAsync(e.HttpContext.RequestAborted)), whole: false);
+                var text = CoreBinds.WaitFor(body.ReadAllAsync(e.HttpContext.RequestAborted));
+                if (model) DecodeText(dst!, text, whole: false);
+                else // a list (arrayOf), a nullString() and the like, a collection, the settings
+                    try { using var doc = Payload.ParseFirstValue(text); UtilBinds.UnmarshalJson(vm, doc.RootElement, dst, exact: false); }
+                    catch (BodyLoadException ex) { throw new GoNetError(GoStr.FromText(ex.Broken?.Error ?? ex.Message)); }
             }
             catch (ApiException ex)
             {
@@ -562,7 +567,7 @@ internal static class RequestBinds
     /// json.Unmarshal into what <c>arrayOf</c> gives: the slice's elements replaced, with those before a mistake kept and
     /// Go's error.
     /// </summary>
-    internal static void DecodeSlice(GoSlice slice, JsonElement json)
+    internal static void DecodeSlice(GoSlice slice, JsonElement json, bool exact = true)
     {
         var shape = ShapeOf(slice.Elem);
         if (json.ValueKind != JsonValueKind.Array)
@@ -571,8 +576,8 @@ internal static class RequestBinds
         foreach (var item in json.EnumerateArray())
         {
             var at = "/" + slice.Items.Count.ToString(CultureInfo.InvariantCulture);
-            var error = shape.CheckAt(item, at, exactNames: true);
-            slice.Items.Add(error is null ? Convert(slice.Elem, item, null, at, exact: true)
+            var error = shape.CheckAt(item, at, exactNames: exact);
+            slice.Items.Add(error is null ? Convert(slice.Elem, item, null, at, exact)
                 : slice.Elem is { Kind: GoKind.Ptr, Elem: { Kind: GoKind.Struct, Shape: { } made } } ? DbxStruct.Zero(made)
                 : slice.Elem.Zero());
             if (error is not null) throw new GoError(error);
@@ -669,7 +674,7 @@ internal static class RequestBinds
             case Rec:
                 break; // a record's fields are unexported: only @jsonPayload reaches it
             default:
-                throw new GoNetError("dst must be a pointer");
+                throw new GoNetError(dst is GoSlice ? "dst must be a map[string]any or struct" : "dst must be a pointer");
         }
         if (data.TryGetValue("@jsonPayload", out var payloads))
             foreach (var payload in payloads) DecodeText(dst!, Encoding.UTF8.GetBytes(payload), whole: true);

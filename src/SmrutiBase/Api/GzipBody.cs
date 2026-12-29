@@ -18,16 +18,20 @@ internal sealed class GzipBody(HttpContext ctx, IHttpResponseBodyFeature inner) 
 
     public PipeWriter Writer => _writer ??= PipeWriter.Create(this, new StreamPipeWriterOptions(leaveOpen: true));
 
+    /// <summary>The headers of a compressed answer (the one to HEAD has only these).</summary>
+    public void Announce()
+    {
+        if (ctx.Response.HasStarted) return;
+        ctx.Response.Headers.ContentEncoding = "gzip";
+        ctx.Response.Headers.Remove("Content-Length");
+    }
+
     private GZipStream Gzip
     {
         get
         {
             if (_gzip is not null) return _gzip;
-            if (!ctx.Response.HasStarted)
-            {
-                ctx.Response.Headers.ContentEncoding = "gzip";
-                ctx.Response.Headers.Remove("Content-Length");
-            }
+            Announce();
             return _gzip = new GZipStream(inner.Stream, CompressionLevel.Optimal, leaveOpen: true);
         }
     }

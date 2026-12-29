@@ -114,4 +114,10 @@ public sealed class ValidationException : Exception
 
     /// <summary>Nested errors (a collection's), or null.</summary>
     public ErrorTree? Tree { get; }
+
+    /// <summary>
+    /// The error came out of the write of a record with a file field: PocketBase's FileField joins such an error with its
+    /// own clean-up's (errors.Join), so the request log sees another error around it.
+    /// </summary>
+    internal bool Joined { get; set; }
 }

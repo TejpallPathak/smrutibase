@@ -280,7 +280,8 @@ internal sealed class RouteEntry
                 }
                 else segments.Add((Kind.Param, name));
             }
-            else segments.Add((Kind.Literal, part));
+            // "/a%20b" is the path "/a b", as Go reads a pattern; the path of a request keeps an escaped slash
+            else segments.Add((Kind.Literal, GoRequestPath.TryUnescape(part).Replace("/", "%2F")));
         }
         _segments = [.. segments];
 
@@ -362,7 +363,7 @@ internal sealed class RouteTable(SmrutiApp app, RouteEntry? rootGet, RouteEntry 
             emptyAt = [.. raw.Split('/').Skip(1).Index().Where(s => s.Item.Equals("%2F", StringComparison.OrdinalIgnoreCase)).Select(s => s.Index)];
         if (Select(routes, method, path, emptyAt) is { } hit) return Run(hit, ctx);
         // Go's ServeMux: a path that only matches with a trailing slash added is redirected there.
-        if (!path.EndsWith('/') && Select(routes, method, path + "/", emptyAt) is not null) return GoRequestPath.Redirect(ctx, raw + "/" + ctx.Request.QueryString);
+        if (!path.EndsWith('/') && Select(routes, method, path + "/", emptyAt) is not null) return GoRequestPath.Redirect(ctx, raw + "/" + (ctx.Request.QueryString.Value is "?" ? "" : ctx.Request.QueryString.Value));
         if (rootGet is not null && (method == "GET" || method == "HEAD")) return Run(rootGet, ctx);
         return Run(rootAny, ctx);
     }

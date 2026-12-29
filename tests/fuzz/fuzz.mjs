@@ -1,7 +1,7 @@
 // Random tests: the same random requests to PocketBase and SmrutiBase, area by area, and a list of everything that differs.
 // The requests come from a seed, so a run can be repeated; each area has its own servers, and the areas run side by side.
 // Every pull request runs the same seed. To look for mistakes, run others, and more steps:
-// Usage: node tests/fuzz/fuzz.mjs [--areas=filters,writes] [--seed=1] [--count=400] [--seconds=60] [--most=40]
+// Usage: node tests/fuzz/fuzz.mjs [--areas=filters,writes] [--seed=1] [--count=400] [--seconds=60] [--most=40] [--full]
 import { readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -28,15 +28,18 @@ async function run(area) {
   p.quiet = process.argv.includes('--quiet'); // leave out what is known to differ, to see what hides behind it
   try {
     await module.prepare?.(p, r);
-    const end = performance.now() + Number(arg('seconds', 'Infinity')) * 1000;
-    for (let i = 0; i < count && performance.now() < end; i++) { p.step = i; await module.step(p, r, i); if (ended(p)) break; }
+    // an area whose steps take long exports the share of them that it makes
+    const start = performance.now(), end = start + Number(arg('seconds', 'Infinity')) * 1000, steps = Math.ceil(count * (module.share ?? 1));
+    for (let i = 0; i < steps && performance.now() < end; i++) { p.step = i; await module.step(p, r, i); if (ended(p)) break; }
     if (!p.ended) await module.finish?.(p, r);
+    p.took = performance.now() - start;
   } catch (e) { p.broken = e; } finally { await p.stop(); await module.cleanup?.(); }
   return p;
 }
 // an area has two servers: no more areas at a time than there are CPUs, or they take too long to start
 const results = [], waiting = areas.map((area, i) => [area, i]);
 await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, async () => { for (let next; (next = waiting.shift());) results[next[1]] = await run(next[0]); }));
+console.log(`Seconds: ${results.map((p) => `${p.area} ${Math.round((p.took ?? 0) / 1000)}`).join(', ')}`);
 let kinds = 0;
 for (const p of results) {
   kinds += p.report(Number(arg('most', 40)));

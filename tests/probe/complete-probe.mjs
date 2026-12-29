@@ -13,9 +13,8 @@ const kind = process.argv[2] ?? 'pb';
 const exe = exePath(kind);
 const work = mkdtempSync(join(tmpdir(), `${kind}-complete-`));
 const name = basename(exe).replace(/\.exe$/, '');
-// The descriptions are each program's own help texts (SmrutiBase's name its own data folder and engine), and
-// PocketBase's self-update command has no counterpart (releases are private), so both are masked: the probe compares
-// the names, the flags, their order and the directives.
+// The descriptions are each program's own help texts (SmrutiBase's name its own data folder and engine), so they are
+// masked: the probe compares the names, the flags, their order and the directives.
 const flagLine = /^(\s+(?:-\w, )?--[\w-]+(?:\[=true\|false\])?(?: \w+)?)\s.*$/;
 const maskUsage = (s) => s.replace(/(Global Flags:\n)([\s\S]*?)\n\n/, (_, head, block) =>
   head + block.split('\n').map((l) => l.match(flagLine)?.[1]).filter(Boolean).join('\n') + '\n\n');
@@ -64,15 +63,15 @@ const cases = [
   ['after --', ['__complete', 'serve', '--', '']],
   ['the __complete command itself', ['__complete', '__complete', '']],
   ['run with --help', ['__complete', '--help']],
+  ['the update command', ['__complete', 'update', '']],
+  ['its flags', ['__complete', 'update', '--']],
 ];
 
 try {
   for (const [label, args] of cases) {
     const r = spawnSync(exe, args, { encoding: 'utf8', cwd: work, timeout: 30_000 });
     console.log(`${label}: exit ${r.status}`);
-    // The root's own commands (the lists with migrate in them): PocketBase's update command is left out.
-    const stdout = /^migrate(\t|$)/m.test(r.stdout) ? r.stdout.replace(/^update(\t[^\n]*)?\n/m, '') : r.stdout;
-    console.log(`${label}: stdout ${JSON.stringify(mask(stdout))}`);
+    console.log(`${label}: stdout ${JSON.stringify(mask(r.stdout))}`);
     console.log(`${label}: stderr ${JSON.stringify(mask(r.stderr))}`);
   }
   // The data folder: __complete runs no bootstrap (cobra runs it before PocketBase's command).

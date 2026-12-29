@@ -260,7 +260,7 @@ public class RequestEvent : HookEvent
     public Task Redirect(int status, string url)
     {
         if (status is < 300 or > 399) throw new ApiException(500, "Invalid redirect status code.");
-        if (!Response.HasStarted) Response.Headers.Location = url;
+        if (!Response.HasStarted) Response.Headers.Location = HeaderValue(url);
         MarkWritten(status);
         return Task.CompletedTask;
     }
@@ -283,7 +283,7 @@ public class RequestEvent : HookEvent
     {
         SetHeaderIfEmpty("Content-Type", contentType);
         MarkWritten(status);
-        if (Response.HasStarted) return HttpMethods.IsHead(Request.Method) ? Task.CompletedTask : Response.Body.WriteAsync(data, HttpContext.RequestAborted).AsTask();
+        if (Response.HasStarted) return NoBody ? Task.CompletedTask : Response.Body.WriteAsync(data, HttpContext.RequestAborted).AsTask();
         _state.Held = [.. _state.Held ?? [], .. data.Span];
         return Task.CompletedTask;
     }
@@ -305,7 +305,7 @@ public class RequestEvent : HookEvent
             }
         }
         await SendPendingAsync();
-        if (!HttpMethods.IsHead(Request.Method)) await Response.Body.WriteAsync(data, HttpContext.RequestAborted);
+        if (!NoBody) await Response.Body.WriteAsync(data, HttpContext.RequestAborted);
     }
 
     // Sends the held bytes without a length: the answer goes on after them.
@@ -313,7 +313,7 @@ public class RequestEvent : HookEvent
     {
         if (_state.Held is not { } held) return;
         _state.Held = null;
-        if (!HttpMethods.IsHead(Request.Method)) await Response.Body.WriteAsync(held, HttpContext.RequestAborted);
+        if (!NoBody) await Response.Body.WriteAsync(held, HttpContext.RequestAborted);
     }
 
     /// <summary>The route has ended: held bytes go out with their length, as Go sends a small answer.</summary>
@@ -346,12 +346,12 @@ public class RequestEvent : HookEvent
         if (_state.Held is { } held && !Response.HasStarted)
         {
             _state.Held = null;
-            Response.ContentLength = held.Length + body.Length;
-            return HttpMethods.IsHead(Request.Method) ? Task.CompletedTask : WriteBoth(held, body);
+            Announce(held.Length + body.Length);
+            return NoBody ? Task.CompletedTask : WriteBoth(held, body);
         }
-        if (!Response.HasStarted) Response.ContentLength = body.Length;
+        if (!Response.HasStarted) Announce(body.Length);
         else if (Response.ContentLength is not null) return Task.CompletedTask;
-        return HttpMethods.IsHead(Request.Method) ? Task.CompletedTask : Response.Body.WriteAsync(body, HttpContext.RequestAborted).AsTask();
+        return NoBody ? Task.CompletedTask : Response.Body.WriteAsync(body, HttpContext.RequestAborted).AsTask();
     }
 
     private async Task WriteBoth(byte[] first, ReadOnlyMemory<byte> second)
@@ -360,13 +360,48 @@ public class RequestEvent : HookEvent
         if (!second.IsEmpty) await Response.Body.WriteAsync(second, HttpContext.RequestAborted);
     }
 
+    // 205 too: .NET refuses to send one there
+    private bool NoBodyStatus => _state.NoBody || Response.StatusCode is 204 or 205 or 304 or (>= 100 and < 200);
+
+    // The request or the status allows no body: what a route writes is dropped, as Go's server drops it.
+    private bool NoBody => HttpMethods.IsHead(Request.Method) || NoBodyStatus;
+
+    // The headers that say how long the body is: none for a 204, and a 304 has no Content-Type either. An answer to HEAD says what
+    // the one to GET would.
+    private void Announce(long length)
+    {
+        if (NoBodyStatus)
+        {
+            Response.Headers.ContentLength = null;
+            if (Response.StatusCode == 304) Response.Headers.Remove("Content-Type");
+            return;
+        }
+        Response.ContentLength = length;
+        if (length > 0 && HttpMethods.IsHead(Request.Method) && HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>() is GzipBody gzip) gzip.Announce();
+    }
+
+    /// <summary>
+    /// A header's value as Go's server sends it: a line break is a space, so that a value can't add a header of its own, and no
+    /// space is at either end. Other control characters, which Go sends and .NET refuses, are spaces too.
+    /// </summary>
+    internal static string HeaderValue(string value)
+    {
+        value ??= "";
+        if (value.AsSpan().IndexOfAnyInRange('\0', '\u001f') < 0 && !value.Contains('\u007f')) return value.Trim(' ');
+        return string.Create(value.Length, value, static (to, from) => { for (var i = 0; i < to.Length; i++) to[i] = from[i] is (< ' ' and not '\t') or '\u007f' ? ' ' : from[i]; }).Trim(' ', '\t');
+    }
+
     private void MarkWritten(int status)
     {
         // Like Go's ResponseWriter: only the first status counts.
         if (Written) return;
         _state.Written = true;
-        Response.StatusCode = status;
+        Response.StatusCode = Status200(status);
+        _state.NoBody = status is < 100 or > 999;
     }
+
+    // A status that HTTP doesn't have (e.json(0, ...)) makes Go's server give up on the answer: an empty 200 goes out.
+    private static int Status200(int status) => status is < 100 or > 999 ? 200 : status;
 
     /// <summary>
     /// Writes the status code of the request in <paramref name="ctx"/>, for code that has only the HttpContext (an
@@ -381,7 +416,7 @@ public class RequestEvent : HookEvent
             if (state.Written) return;
             state.Written = true;
         }
-        ctx.Response.StatusCode = status;
+        ctx.Response.StatusCode = Status200(status);
     }
 
     // ---- the route chain ----
@@ -412,6 +447,8 @@ internal sealed class RequestState
     /// <summary>When the activity logger started the request (the store's "__execStart", local time).</summary>
     public DateTime? ExecStart;
     public bool Written;
+    /// <summary>Nothing more is sent: the route gave a status that HTTP doesn't have.</summary>
+    public bool NoBody;
     public RequestInfo? Info;
     public Payload? Payload;
     /// <summary>The body as PocketBase's routes read it, once a script used it (<see cref="RequestEvent.GoBody"/>).</summary>

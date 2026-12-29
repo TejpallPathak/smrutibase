@@ -27,6 +27,9 @@ try {
   await show('a view whose ids come twice after its tenth record', 'POST', '/api/collections', { id: 'oddtwice0000001', name: 'twice', type: 'view', listRule: '', viewQuery: `SELECT (('id' || (value % 12))) as id, (value) as n FROM (SELECT value FROM json_each('[${Array.from({ length: 30 }, (_, i) => i)}]')) as numbers` });
   for (const q of ['perPage=2', 'perPage=2&filter=n>3', 'perPage=2&skipTotal=1', 'filter=id=%27id1%27&fields=n']) await show(` its records, ${q}`, 'GET', `/api/collections/twice/records?${q}`);
   await call('DELETE', '/api/collections/twice');
+  for (const [id, name, rows] of [['oddmany00000001', 'many', 20], ['oddfew000000001', 'few', 8]]) { await call('POST', '/api/collections', { id, name, type: 'base', fields: [{ name: 't', type: 'text' }] }); await call('POST', '/api/sql', { query: `INSERT INTO ${name} (id, t) WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${rows}) SELECT printf('row%012d', x), 'x' FROM c` }); }
+  for (const viewQuery of ['SELECT many.id, many.t FROM many, few', 'SELECT many.id, few.t FROM few, many', 'SELECT few.id FROM few, many']) { await show(viewQuery, 'POST', '/api/collections', { id: 'oddjoin00000001', name: 'joined', type: 'view', viewQuery }); await call('DELETE', '/api/collections/joined'); }
+  for (const name of ['many', 'few']) await call('DELETE', `/api/collections/${name}`);
   console.log('=== types');
   for (const type of ['auth', 'view', 'nope', '', null, 5]) await show(`notes becomes ${JSON.stringify(type)}`, 'PATCH', '/api/collections/notes', { type, viewQuery: 'SELECT id FROM notes' });
   for (const type of ['base', 'nope']) await show(`users becomes ${type}`, 'PATCH', '/api/collections/users', { type });
@@ -42,7 +45,7 @@ try {
   for (const [what, collections] of Object.entries({
     'two primary keys': [{ id: 'imported0000001', name: 'i1', type: 'base', fields: [text('a', { primaryKey: true })] }], 'an unknown type': [{ name: 'i2', type: 'nope', fields: [] }], 'an unknown type with a field': [{ name: 'i3', type: 'nope', fields: [text('a')], indexes: ['CREATE INDEX i3a ON i3 (id)'] }],
     'a name twice': [{ name: 'i4', type: 'auth', fields: [{ name: 'id', type: 'autodate', onCreate: true }, text('a')] }], 'a view with *': [{ name: 'i5', type: 'view', viewQuery: 'SELECT id, * FROM notes' }], 'a view with a wrong name': [{ name: 'i6', type: 'view', viewQuery: 'SELECT id, sum(n) FROM notes' }],
-    'a view that fails': [{ name: 'i7', type: 'view', viewQuery: 'SELECT id, nope FROM notes' }], 'a rule that fails': [{ name: 'i8', type: 'base', fields: [], listRule: 'nope = 1' }], 'a table of SQLite': [{ name: 'sqlite_z', type: 'base', fields: [] }],
+    'a view with a made-up id and a wrong name': [{ name: 'i9', type: 'view', viewQuery: 'SELECT max(id) as id, sum(n) FROM notes' }], 'a view that fails': [{ name: 'i7', type: 'view', viewQuery: 'SELECT id, nope FROM notes' }], 'a rule that fails': [{ name: 'i8', type: 'base', fields: [], listRule: 'nope = 1' }], 'a table of SQLite': [{ name: 'sqlite_z', type: 'base', fields: [] }],
   })) await show(what, 'PUT', '/api/collections/import', { collections });
   await show('left behind', 'GET', "/api/collections?filter=name~'i%25'||name~'sqlite'");
   console.log('=== a client that stays connected');

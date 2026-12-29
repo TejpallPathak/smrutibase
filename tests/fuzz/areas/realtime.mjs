@@ -50,7 +50,7 @@ export async function step(p, r, i) {
   await p.send({ method: 'POST', path: '/api/collections/marks/records', as: 'su', body: { id: mark } }, { check: false });
   await Promise.all(p.clients.flatMap((c) => [c.pb, c.sb]).map((c) => c.until((e) => e.name === 'marks/*' && e.data.includes(mark))));
   for (const c of p.clients) {
-    const got = (k) => { const e = c[k].events; return `200 ${JSON.stringify(e.filter((x) => x.name !== 'marks/*').map((x) => `${x.name} ${sorted(p.mask(p[k], x.data))}`).sort())}`; };
+    const got = (k) => { const e = c[k].events; return `200 ${JSON.stringify(e.filter((x) => x.name !== 'marks/*').map((x) => `${x.name} ${p.mask(p[k], sorted(x.data))}`).sort())}`; };
     // PocketBase sends each event on its own, so one may come after the mark
     let [a, b] = [got('pb'), got('sb')];
     for (let wait = 0; a !== b && wait < 40; wait++) { await new Promise((next) => setTimeout(next, 50)); [a, b] = [got('pb'), got('sb')]; }

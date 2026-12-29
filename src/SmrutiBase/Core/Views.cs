@@ -257,11 +257,13 @@ internal static partial class Views
                     return $"invalid field {Go.Quote(fields[i].Name)} ({i}): name: {e.Raw}."; // ozzo's Errors text
             query = NormalizeId(conn, tx, query);
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            using var cmd = Db.Command(conn, tx, "SELECT `id` FROM (SELECT * FROM (" + query + ")) LIMIT 10");
+            // all columns, as PocketBase reads them: for the id alone SQLite may join in another order and give other rows
+            using var cmd = Db.Command(conn, tx, "SELECT x.* FROM (SELECT * FROM (" + query + ")) AS x LIMIT 10");
             using var r = cmd.ExecuteReader();
+            var column = Enumerable.Range(0, r.FieldCount).First(i => string.Equals(r.GetName(i), "id", StringComparison.OrdinalIgnoreCase));
             while (r.Read())
             {
-                var id = r.IsDBNull(0) ? "" : Convert.ToString(r.GetValue(0), CultureInfo.InvariantCulture) ?? "";
+                var id = r.IsDBNull(column) ? "" : Convert.ToString(r.GetValue(column), CultureInfo.InvariantCulture) ?? "";
                 if (id.Length == 0) return "the query could return records with empty or invalid ids";
                 if (!ids.Add(id)) return "the query could return records with non-unique ids";
             }
@@ -341,9 +343,13 @@ internal static partial class Views
         if (QueryTableInfo(conn, tx, query).Any(c => c.Name.Equals("id", StringComparison.OrdinalIgnoreCase) && c.Type.Equals("TEXT", StringComparison.OrdinalIgnoreCase)))
             return query;
         var (columns, _) = ParseIdentifiers(query);
-        var select = columns.Select(c => c.Alias == "id" ? "CAST(`id` as TEXT) `id`" : Sql.Q(c.Alias));
+        // PocketBase writes [[name]] here, which dbx quotes only when the name is a plain one: sum(n) is an error of SQLite's
+        var select = columns.Select(c => c.Alias == "id" ? "CAST(`id` as TEXT) `id`" : PlainName().IsMatch(c.Alias) ? Sql.Q(c.Alias) : "[[" + c.Alias + "]]");
         return "SELECT " + string.Join(",", select) + " FROM (" + query + ")";
     }
+
+    [GeneratedRegex(@"^[0-9A-Za-z_\-. ]+\z")]
+    private static partial Regex PlainName();
 
     /// <summary>(Re)creates the SQL view: DROP VIEW IF EXISTS, then CREATE VIEW name AS SELECT * FROM (query).</summary>
     public static void Save(SqliteConnection conn, SqliteTransaction tx, string name, string query)

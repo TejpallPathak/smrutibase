@@ -44,7 +44,25 @@ internal static class PocketBaseData
         if (cmd.ExecuteScalar() is not null) throw new OldPocketBaseException();
     }
 
-    /// <summary>Whether PocketBase made the database.</summary>
+    /// <summary>
+    /// Writes PocketBase's system migrations down as applied in a database that SmrutiBase made: its tables are those they
+    /// make, and without the rows PocketBase would try to make them again and refuse to start. So every data folder can go to
+    /// PocketBase, not only one that came from there.
+    /// </summary>
+    internal static Task MarkAppliedAsync(SmrutiApp app) => app.State.Data.WriteAsync((c, tx) =>
+    {
+        using var cmd = Db.Command(c, tx, $"INSERT OR IGNORE INTO `{MigrationsRunner.DefaultTable}` (`applied`, `file`) VALUES ($a, $f)");
+        cmd.Parameters.AddWithValue("$a", (DateTime.UtcNow - DateTime.UnixEpoch).Ticks / 10); // Go's time.Now().UnixMicro()
+        var file = cmd.Parameters.AddWithValue("$f", "");
+        foreach (var name in SystemFiles)
+        {
+            file.Value = name;
+            cmd.ExecuteNonQuery();
+        }
+        return SystemFiles.Length;
+    });
+
+    /// <summary>Whether the database has PocketBase's tables as its first migration made them: PocketBase's data, or marked so.</summary>
     internal static bool MadeBy(SmrutiApp app)
     {
         using var r = app.State.Data.Read();

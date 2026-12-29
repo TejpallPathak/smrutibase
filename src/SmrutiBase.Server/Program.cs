@@ -1,9 +1,11 @@
 // The prebuilt `smrutibase` server: the SmrutiBase library with JavaScript hooks, as PocketBase's own main.go
-// registers its jsvm plugin. The hooks flags (--hooksDir, --hooksWatch, --hooksPool) are read as main.go reads them.
+// registers its jsvm and update plugins. The hooks flags (--hooksDir, --hooksWatch, --hooksPool) are read as main.go reads them.
 using SmrutiBase;
 using SmrutiBase.Jsvm;
+using SmrutiBase.Server;
 
 var app = new SmrutiApp(args);
+UpdateCommand.Register(app);
 try
 {
     JsvmPlugin.MustRegister(app, JsvmConfig.FromCommandLine(app));

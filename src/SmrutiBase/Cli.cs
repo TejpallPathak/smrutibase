@@ -37,7 +37,7 @@ internal static class SuperuserCli
         var c = state.Collections.Get(Collection.SuperusersId);
         var rec = (upsert ? state.Records.FindByField(c, "email", email)?.Clone() : null) ?? Rec.New(c);
         rec.RawSet("email", email);
-        rec.SetPassword("password", password);
+        rec.SetPassword(password);
         try { await state.App.SaveAsync(rec); }
         catch (Exception ex)
         {
@@ -51,7 +51,7 @@ internal static class SuperuserCli
         var (email, password) = EmailAndPassword(args);
         var c = state.Collections.Get(Collection.SuperusersId);
         var rec = state.Records.FindByField(c, "email", email)?.Clone() ?? throw new CliError($"superuser with email {GoQuote(email)} doesn't exist");
-        rec.SetPassword("password", password); // the save gives it a new tokenKey, which signs out every session
+        rec.SetPassword(password); // the save gives it a new tokenKey, which signs out every session
         try { await state.App.SaveAsync(rec); }
         catch (Exception ex) { throw new CliError($"failed to change superuser {GoQuote(email)} password: {GoError(ex)}"); }
         Green($"Successfully changed superuser {GoQuote(email)} password!");
@@ -94,7 +94,7 @@ internal static class SuperuserCli
     private static async Task Ips(AppState state, List<string> ips)
     {
         var bad = ips.Select((ip, i) => (ip, i)).Where(x => !Validators.IsIpOrSubnet(x.ip))
-            .ToDictionary(x => x.i.ToString(System.Globalization.CultureInfo.InvariantCulture), _ => "invalid IP or CIDR subnet");
+            .ToDictionary(x => x.i.ToString(System.Globalization.CultureInfo.InvariantCulture), x => x.ip.Length == 0 ? "cannot be blank" : "invalid IP or CIDR subnet");
         if (bad.Count > 0)
             throw new CliError("superuserIPs: (" + GoErrors(new SortedDictionary<string, string>(bad, StringComparer.Ordinal)) + ").");
         using var patch = Json.Parse(Json.Write(w =>
