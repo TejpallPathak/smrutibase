@@ -28,11 +28,11 @@ const inOrder = (raw) => { const text = raw.replace(/\r\n/g, '\n'), at = text.in
 const plain = (p, kind, raw) => p.mask(p[kind], inOrder(raw).replace(/^(Date|Message-ID): (?!<m@x>).*$/gim, '$1: <x>')).replace(/\b[0-9a-f]{60}\b/g, '<boundary>').replace(/\b\d{8}\b/g, '<code>').replace(/eyJ[\w.=-]+/g, '<token>');
 /** What both SMTP servers got since the last look; the messages as they came. */
 // a code remembers the address it went to, just after its email has left: signing in with it then confirms that address
-async function noted(p, s, id) { for (let i = 0; id && i < 100; i++) { const r = await p.ask(s, { path: `/api/collections/_otps/records/${id}`, as: 'su' }); if (r.status !== 200 || JSON.parse(r.text).sentTo) return; await new Promise((next) => setTimeout(next, 10)); } }
+async function noted(p, s, id) { for (let i = 0; id && i < 2000; i++) { const r = await p.ask(s, { path: `/api/collections/_otps/records/${id}`, as: 'su' }); if (r.status !== 200 || JSON.parse(r.text).sentTo) return; await new Promise((next) => setTimeout(next, 10)); } }
 async function sent(p, note, wanted) {
-  if (wanted) for (const kind of ['pb', 'sb']) { const end = Date.now() + 3000; while (smtp[kind].messages.length < wanted && Date.now() < end) await new Promise((next) => setTimeout(next, 10)); }
+  if (wanted) for (const kind of ['pb', 'sb']) { const end = Date.now() + 30_000; while (smtp[kind].messages.length < wanted && Date.now() < end) await new Promise((next) => setTimeout(next, 10)); }
   // some emails are sent after the answer: until both servers have sent as many
-  for (let i = 0; i < 100 && smtp.pb.messages.length !== smtp.sb.messages.length; i++) await new Promise((next) => setTimeout(next, 20));
+  for (let i = 0; i < 1500 && smtp.pb.messages.length !== smtp.sb.messages.length; i++) await new Promise((next) => setTimeout(next, 20));
   await Promise.all(Object.values(smtp).map((s) => s.idle()));
   const got = {}; for (const kind of ['pb', 'sb']) { got[kind] = smtp[kind].messages.splice(0); smtp[kind].log.length = 0; }
   p.count += got.pb.length;

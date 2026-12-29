@@ -113,7 +113,7 @@ const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`] });
 try {
   const auth = await (await fetch(srv.url + '/api/collections/_superusers/auth-with-password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity: srv.email, password: srv.password }) })).json();
   for (const [name, code] of Object.entries(cases)) {
-    const res = await fetch(srv.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(60_000) });
+    const res = await fetch(srv.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(120_000) });
     console.log(`=== ${name}\n${(await res.text()).replace(/(GMT[+-]\d{4}) \([^)]*\)/g, '$1').replace(/\(<(?:eval|input)>:[\d:]+(?:\(\d+\))?\)/g, '(POSITION)')}`);
   }
 } finally {

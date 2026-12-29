@@ -56,7 +56,7 @@ writeFileSync(join(dir, 'main.pb.js'), hooks);
 const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`] });
 try {
   const post = async (path, body, token) => {
-    const res = await fetch(srv.url + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(100_000) });
+    const res = await fetch(srv.url + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
     return { status: res.status, body: await res.json() };
   };
   const token = (await post('/api/collections/_superusers/auth-with-password', { identity: srv.email, password: srv.password })).body.token;

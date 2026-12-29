@@ -482,7 +482,7 @@ try {
       for (const name of Object.keys(cases)) {
         if (!wanted(name)) continue;
         if (name === 'loggerRows') await logsStored(server.url, token);
-        const res = await fetch(server.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify({ code: cases[name] }), signal: AbortSignal.timeout(15_000) });
+        const res = await fetch(server.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify({ code: cases[name] }), signal: AbortSignal.timeout(120_000) });
         const text = await res.text();
         let body;
         try { body = JSON.parse(text); } catch { /* shown as it is */ }

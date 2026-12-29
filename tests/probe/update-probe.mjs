@@ -146,7 +146,7 @@ fails('no checksum', { files: { [archive]: good, 'checksums.txt': sums({ 'other.
 fails('no checksums.txt', { files: { [archive]: good } }, 'has no checksums.txt');
 fails('no program for this system', release({ 'smrutibase-1-other.zip': good }), 'there is no program for this system in it');
 fails('missing file', { files: { [archive]: null, 'checksums.txt': sums({ [archive]: good }) } }, `(404) failed to download ${archive}`);
-fails('cut archive', release({ [archive]: good.subarray(0, good.length >> 1) }), windows ? 'can\'t be read' : 'archive');
+fails('cut archive', release({ [archive]: good.subarray(0, good.length >> 1) }), `${archive} can't be read: `);
 fails('archive without the program', release({ [archive]: pack(archive, [['README.txt', 'x']]) }), `${archive} has no ${program}`);
 fails('other version inside', release({ [archive]: pack(archive, [[program, old], ...libraries.map((f) => [f, readFileSync(join(dirname(exe), f))])]) }), 'the new program doesn\'t start on this system');
 fails('not a program', release({ [archive]: pack(archive, [[program, 'text']]) }), 'the new program doesn\'t start on this system');

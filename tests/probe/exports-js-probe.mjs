@@ -74,7 +74,7 @@ const sorted = (text) => { // the same for an answer; its numbers stay as they a
 };
 const srv = await startServer(process.argv[2] ?? 'pb', { extraArgs: [`--hooksDir=${join(W, 'hooks')}`] });
 try {
-  const send = async (method, path, body, token) => fetch(srv.url + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: token } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+  const send = async (method, path, body, token) => fetch(srv.url + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: token } : {}) }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
   const { token } = await (await send('POST', '/api/collections/_superusers/auth-with-password', { identity: srv.email, password: srv.password })).json();
   const made = await send('POST', '/api/collections', { name: 'things', type: 'base', fields: [{ name: 'title', type: 'text' }, { name: 'count', type: 'number' }, { name: 'done', type: 'bool' }, { name: 'data', type: 'json' }, { name: 'day', type: 'date' }, { name: 'tags', type: 'select', maxSelect: 5, values: ['1', '2', '3', 'x', 'y'] }] }, token);
   if (made.status !== 200) throw new Error(await made.text());

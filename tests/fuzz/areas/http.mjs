@@ -18,14 +18,21 @@ export async function prepare() {
       const length = Number(/^content-length: *(\d+)/im.exec(head)?.[1] ?? 0); if (!/^transfer-encoding:/im.test(head) ? got.length < at + 4 + length : !got.includes('0\r\n\r\n', at)) return;
       const list = asked[m[1]]; list.set(m[2], (list.get(m[2]) ?? '') + got.toString('latin1').replaceAll(`/${m[1]}/`, '/<kind>/') + '\n#');
       const plan = plans.get(Number(m[2])); got = Buffer.alloc(0);
-      const answer = m[3]?.startsWith('/then') ? { bytes: [Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nthen')] } : plan;
-      // the answer to a HEAD is over with its headers: without "Connection: close" the client uses the connection again
-      const keeps = head.startsWith('HEAD ') && answer && !answer.says?.includes('Connection: close');
+      const answer = m[3]?.startsWith('/then') ? { bytes: [Buffer.from('HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nthen')], closes: true } : plan;
+      // The answer to a HEAD is over with its headers: without "Connection: close" the client uses the connection again, and
+      // a body that came late would stand before the next answer. So only the headers are sent then.
+      const keeps = head.startsWith('HEAD ') && answer && !answer.closes;
       if (!answer) return c.destroy(); // a request that came again after its case was over
-      (async () => { for (const b of answer.bytes) { c.write(Buffer.from(b.toString('latin1').replaceAll('<kind>', m[1]), 'latin1')); if (answer.bytes.length > 1) await new Promise((next) => setTimeout(next, 5)); } if (!keeps) c.end(); })();
+      (async () => { for (const b of keeps ? headersOnly(answer) : answer.bytes) { c.write(Buffer.from(b.toString('latin1').replaceAll('<kind>', m[1]), 'latin1')); if (answer.bytes.length > 1) await new Promise((next) => setTimeout(next, 5)); } if (!keeps) c.end(); })();
     });
   });
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
+}
+/** The parts of an answer without the bytes of its body. */
+function headersOnly({ bytes, body }) {
+  let left = bytes.reduce((n, b) => n + b.length, 0) - body; const parts = [];
+  for (const b of bytes) { if (left > 0) parts.push(b.subarray(0, left)); left -= b.length; }
+  return parts;
 }
 export const cleanup = async () => { removeHooks(); server?.close(); };
 
@@ -47,7 +54,8 @@ function plan(r) {
   if (how !== 'close' || !/ 200/.test(status) || r.chance(0.7)) heads.push('Connection: close'); // every answer ends its connection: one that is just closing would be used again by chance
   const all = Buffer.concat([Buffer.from(`${status}\r\n${heads.map((h) => h + '\r\n').join('')}\r\n`, 'utf8'), body]), cut = r.chance(0.15) ? r.int(all.length) : 0;
   const short = !cut && r.chance(0.03);
-  return { bytes: cut ? [all.subarray(0, cut), all.subarray(cut)] : short ? [all.subarray(0, r.int(all.length))] : [all], says: `${status} | ${heads.join(' | ')} | ${body.subarray(0, 60).toString('latin1')}`.slice(0, 500) };
+  const bytes = cut ? [all.subarray(0, cut), all.subarray(cut)] : short ? [all.subarray(0, r.int(all.length))] : [all], sent = bytes.reduce((n, b) => n + b.length, 0);
+  return { bytes, closes: short || heads.includes('Connection: close'), body: Math.max(0, sent - (all.length - body.length)), says: `${status} | ${heads.join(' | ')} | ${body.subarray(0, 60).toString('latin1')}`.slice(0, 500) };
 }
 const J = JSON.stringify;
 const request = (r) => {
@@ -57,13 +65,15 @@ const request = (r) => {
   // (of two wrong headers, and of one name in two cases, Go takes either)
   const wrong = r.of([4, []], [1, () => [r.pick(['"X-É": "é"', '"": "x"', '"Bad Name": "1"', '"X-Line": "a\\nb"'])]]);
   if (r.chance(0.5)) o.push(`headers: { ${[...wrong, ...r.some(['"content-type": "application/json"', r.pick(['"X-Own": "1"', '"x-own": 5']), '"X-B": "a b"', '"User-Agent": "mine"', '"Host": "other.test"', '"Content-Length": "2"', r.pick(['"accept-encoding": "gzip"', '"Accept-Encoding": "identity"']), '"Cookie": "a=1"', '"X-N": null', '"Connection": "close"', '"Range": "bytes=0-1"', '"Transfer-Encoding": "chunked"'], 4)].join(', ')} }`);
-  o.push(`timeout: ${r.pick(['3', '3', '3', '2.7'])}`); // (0 is no limit)
+  o.push(`timeout: ${r.pick(['60', '60', '60', '60.7'])}`); // (0 is no limit; no answer here may depend on the computer's speed)
   return o.join(', ');
 };
 let next = 10;
 export async function step(p, r) {
   const list = Array.from({ length: 12 }, () => { const id = next++, x = plan(r); plans.set(id, x); x.bytes = x.bytes.map((b) => Buffer.from(b.toString('latin1').replaceAll('/1/then', `/${id}/then`), 'latin1')); x.id = id; return [id, x, request(r)]; });
-  await lines(p, list.map(([id, x, o]) => ['http', `const who = $app.dataDir().includes("pb-test-") ? "pb" : "sb"; const x = $http.send({ url: "http://127.0.0.1:${server.address().port}/" + who + "/${id}${r.pick(['', '', '/a%20b?q=é&r= x', '?a=1#frag', '//x/../y'])}"${o ? ', ' : ''}${o} }); return [x.statusCode, x.headers, x.cookies, x.raw, x.json, x.body] /* ${x.says.replaceAll('*/', '')} */`]), { normal: (t) => t.replace(/\/(pb|sb)\//g, '/<kind>/').replace(/127\.0\.0\.1:\d+->/g, '<me>->') });
+  await lines(p, list.map(([id, x, o]) => ['http', `const who = $app.dataDir().includes("pb-test-") ? "pb" : "sb"; let x; try { x = $http.send({ url: "http://127.0.0.1:${server.address().port}/" + who + "/${id}${r.pick(['', '', '/a%20b?q=é&r= x', '?a=1#frag', '//x/../y'])}"${o ? ', ' : ''}${o} }) } catch (err) { if (/deadline exceeded/.test(String(err))) console.log("STUCK ${id}"); throw err }; return [x.statusCode, x.headers, x.cookies, x.raw, x.json, x.body] /* ${x.says.replaceAll('*/', '')} */`]), { normal: (t) => t.replace(/\/(pb|sb)\//g, '/<kind>/').replace(/127\.0\.0\.1:\d+->/g, '<me>->') });
+  // every answer comes at once, so a request at its limit is a mistake in this test
+  for (const s of [p.pb, p.sb]) if (/STUCK/.test(s.log())) throw new Error(`a request got no answer: ${s.log().match(/STUCK.*/)[0]}`);
   for (const [id, , o] of list) { const [a, b] = ['pb', 'sb'].map((k) => (asked[k].get(String(id)) ?? 'nothing').replace(/boundary=\w+/g, 'boundary=<b>').replace(/--[0-9a-f]{60}/g, '--<b>')); if (a !== b) p.differs(`the request for { ${o} }`, `200 ${a}`, `200 ${b}`, {}, `request ${shape(a, b)}`); for (const k of ['pb', 'sb']) asked[k].delete(String(id)); plans.delete(id); }
 }
 const shape = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return `${a.slice(Math.max(0, i - 16), i + 16)} | ${b.slice(Math.max(0, i - 16), i + 16)}`.replace(/\d+/g, '#'); };

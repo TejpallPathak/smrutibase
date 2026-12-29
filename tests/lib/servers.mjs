@@ -71,6 +71,17 @@ export function freePort() {
   return port;
 }
 
+/** Runs a program to its end, while this one goes on: the fake servers of a test in it still answer. */
+function run(exe, args) {
+  return new Promise((done, failed) => {
+    let stdout = '', stderr = '';
+    const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
+    proc.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    proc.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    proc.on('error', failed).on('close', (status) => done({ status, stdout, stderr }));
+  });
+}
+
 /** @returns {Promise<{kind,url,port,dataDir,email,password,proc,log:()=>string,stdout:()=>string,stderr:()=>string,stop:()=>Promise<void>}>} */
 export async function startServer(kind, { publicDir, port, extraArgs = [], env = {}, from } = {}) {
   const exe = exePath(kind);
@@ -88,7 +99,7 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
     ? [`--hooksDir=${join(dataDir, 'pb_hooks')}`, `--migrationsDir=${join(dataDir, 'pb_migrations')}`]
     : [`--hooksDir=${join(dataDir, 'sb_hooks')}`, `--migrationsDir=${join(dataDir, 'sb_migrations')}`];
   // The superuser is created without the test's own hooks (they would run for the command too).
-  const su = from ? { status: 0 } : spawnSync(exe, ['superuser', 'create', email, password, `--dir=${dataDir}`, ...dirs], { encoding: 'utf8', timeout: 60_000 });
+  const su = from ? { status: 0 } : await run(exe, ['superuser', 'create', email, password, `--dir=${dataDir}`, ...dirs]);
   if (su.status !== 0) throw new Error(`${label(kind)} superuser create failed (${su.status}): ${su.stderr || su.stdout}`);
 
   const args = ['serve', `--http=127.0.0.1:${port}`, `--dir=${dataDir}`, '--dev=false', '--automigrate=false'];
@@ -107,9 +118,9 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
       const res = await fetch(url + '/api/health');
       if (res.ok) break;
     } catch { /* not listening yet */ }
-    if (performance.now() - started > 20_000) {
+    if (performance.now() - started > 90_000) { // many servers that start at once on a slow computer take their time
       proc.kill();
-      throw new Error(`${label(kind)} did not become healthy in 20 s:\n${output}`);
+      throw new Error(`${label(kind)} did not become healthy in 90 s:\n${output}`);
     }
     await new Promise((r) => setTimeout(r, 20));
   }

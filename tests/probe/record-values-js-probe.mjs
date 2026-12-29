@@ -33,6 +33,10 @@ try {
 
   await run('const d = new DateTime(""); return [Math.abs(d.time().unix() * 1000 - Date.now()) < 5000, d.time().location().string()]');
 
+  // (a zone by its name is known to PocketBase on Linux and macOS only, one by its difference everywhere)
+  for (const set of ['r.set("date", new DateTime("2024-07-01T12:00:00+02:00"))', 'r.set("date", "2024-07-01T12:00:00+02:00")', 'r.load({ date: "2024-07-01T12:00:00-03:30" })', 'r.set("date", "2024-07-01T12:00:00+02:00"); r.set("date", "2024-07-01 12:00:00.000Z")', 'r.set("date", new Date(0))', 'r.set("date", "nope")', 'r.set("date", new DateTime("2024-07-01T12:00:00+02:00")); $app.save(r)', 'r.setRaw("date", new DateTime("2024-07-01T12:00:00+02:00"))'])
+    await run(`const r = new Record($app.findCollectionByNameOrId("vals")); ${set}; const all = [r, r.clone(), r.fresh(), r.original()].map((x) => { const t = x.get("date").time(); return [t.string().replace("+0000 UTC", "UTC"), t.hour()] }); return [all, r.getDateTime("date").time().hour(), r.getString("date"), r.publicExport().date.time().hour(), r.isNew() ? 0 : $app.findRecordById("vals", r.id).get("date").time().hour()]`);
+
   console.log('=== found by a date');
   await run('const r = new Record($app.findCollectionByNameOrId("vals")); r.set("id", "rec000000000001"); r.set("date", "2024-07-01 12:00:00.000Z"); r.set("text", "a"); r.set("number", 1.5); r.set("bool", true); $app.save(r); return r.id');
   for (const [field, value] of [['date', 'new DateTime("2024-07-01 12:00:00.000Z")'], ['date', 'new DateTime("2024-07-01T14:00:00+02:00")'], ['date', '"2024-07-01 12:00:00.000Z"'], ['date', 'new Date(Date.UTC(2024, 6, 1, 12))'], ['date', 'null'], ['number', '1.5'], ['number', '"1.5"'], ['bool', 'true'], ['bool', '1'], ['text', '["a", "b"]'], ['text', '[]'], ['text', '{ a: 1 }'], ['nope', '1'], ['text', 'undefined']])

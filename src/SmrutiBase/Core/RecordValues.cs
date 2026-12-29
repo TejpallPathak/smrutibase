@@ -261,7 +261,8 @@ public sealed partial class Rec
         {
             "number" => raw switch { double d => d, long l => (double)l, _ => GoCast.ToFloat64(raw) },
             "bool" => raw switch { long l => l != 0, bool b => b, _ => GoCast.ToBool(raw) },
-            "date" or "autodate" => GoDate.ParseDateTime(raw as string ?? ""),
+            "date" => InPlace(key, raw as string ?? ""),
+            "autodate" => GoDate.ParseDateTime(raw as string ?? ""),
             "json" => new GoJsonRaw(raw as string),
             "geoPoint" => GeoPoint.FromStored(raw),
             _ when field.IsMulti => ListValue(raw, true),
@@ -330,10 +331,30 @@ public sealed partial class Rec
         return name is not null && index.TryGetValue(name, out i) && FindSetter(Collection.Columns[i], key) is not null ? Collection.Columns[i] : null;
     }
 
+    // The time zone a date was set with, until the record is read again: PocketBase's DateTime keeps it, and the column holds UTC.
+    // With the text it belongs to, because library code can set another one.
+    private Dictionary<string, (string Text, GoLocation Place)>? _places;
+
+    private GoInstant InPlace(string name, string text)
+    {
+        var t = GoDate.ParseDateTime(text);
+        return _places is not null && _places.TryGetValue(name, out var set) && set.Text == text ? t with { Location = set.Place } : t;
+    }
+
+    private void SetDate(Field f, object? value)
+    {
+        var t = GoDate.ParseWithPlace(value);
+        var text = GoDate.Format(t);
+        if (t.Location is { } place) (_places ??= new(StringComparer.Ordinal))[f.Name] = (text, place);
+        else _places?.Remove(f.Name);
+        RawSet(f.Name, text);
+    }
+
     /// <summary>Runs the setter of field <paramref name="f"/> for <paramref name="key"/> (its name or one of its modifiers).</summary>
     internal void SetField(Field f, string key, object? value)
     {
-        if (FindSetter(f, key) is not { } setter) RawSet(f.Name, PrepareValue(f, value));
+        if (f.Type == "date") SetDate(f, value);
+        else if (FindSetter(f, key) is not { } setter) RawSet(f.Name, PrepareValue(f, value));
         else if (key.Length == f.Name.Length || f.Type == "text") setter(value);
         else Modify(Collection.ColumnIndex[f.Name], key, value, setter);
     }
@@ -396,7 +417,6 @@ public sealed partial class Rec
     {
         "number" => GoCast.ToFloat64(value),
         "bool" => GoCast.ToBool(value) ? 1L : 0L,
-        "date" => GoDate.Format(GoDate.ParseDateTime(value)),
         "json" => PrepareJson(value),
         "geoPoint" => PrepareGeoPoint(value),
         _ => GoCast.ToString(value), // text, email, url, editor

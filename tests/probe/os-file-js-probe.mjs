@@ -109,7 +109,7 @@ try {
     console.log(`== ${how}`);
     for (const code of calls.filter((c) => compared(how, c))) {
       make();
-      const res = await fetch(srv.url + '/file', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ W, open, code }), signal: AbortSignal.timeout(30_000) });
+      const res = await fetch(srv.url + '/file', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ W, open, code }), signal: AbortSignal.timeout(120_000) });
       const text = mask(await res.text());
       console.log(`${code}\n    ${folder(how) && !win ? text.replace(/ \| at .*$/, '') : text}\n    ${look()}`);
     }

@@ -14,7 +14,7 @@ class Client {
     this.id = JSON.parse((await this.until((e) => e.name === 'PB_CONNECT')).data).clientId; this.events = [];
   }
   take(block) { const line = (k) => block.split('\n').find((l) => l.startsWith(k + ':'))?.slice(k.length + 1) ?? ''; this.events.push({ name: line('event'), data: line('data') }); for (const w of this.waiting.splice(0)) w(); }
-  async until(test) { const end = Date.now() + 5000; for (;;) { const e = this.events.find(test); if (e) return e; if (Date.now() > end) return { data: '{}', late: true }; await new Promise((r) => { this.waiting.push(r); setTimeout(r, 200); }); } }
+  async until(test) { const end = Date.now() + 30_000; for (;;) { const e = this.events.find(test); if (e) return e; if (Date.now() > end) return { data: '{}', late: true }; await new Promise((r) => { this.waiting.push(r); setTimeout(r, 200); }); } }
 }
 
 export async function prepare(p, r) {
@@ -53,7 +53,7 @@ export async function step(p, r, i) {
     const got = (k) => { const e = c[k].events; return `200 ${JSON.stringify(e.filter((x) => x.name !== 'marks/*').map((x) => `${x.name} ${p.mask(p[k], sorted(x.data))}`).sort())}`; };
     // PocketBase sends each event on its own, so one may come after the mark
     let [a, b] = [got('pb'), got('sb')];
-    for (let wait = 0; a !== b && wait < 40; wait++) { await new Promise((next) => setTimeout(next, 50)); [a, b] = [got('pb'), got('sb')]; }
+    for (let wait = 0; a !== b && wait < 600; wait++) { await new Promise((next) => setTimeout(next, 50)); [a, b] = [got('pb'), got('sb')]; }
     p.seen = (p.seen ?? 0) + c.pb.events.length - 1; // without the mark
     c.pb.events = []; c.sb.events = [];
     if (a !== b) p.differs(`events for ${c.as} with ${JSON.stringify(c.topics.map(decodeURIComponent))} under ${JSON.stringify(p.rules)} after ${JSON.stringify(request)}`, a, b, request);

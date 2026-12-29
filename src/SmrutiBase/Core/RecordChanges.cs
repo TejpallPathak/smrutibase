@@ -71,6 +71,7 @@ public sealed partial class Rec
         _tracked = other._tracked;
         _set = (ulong[]?)other._set?.Clone();
         _steps = other._steps?.ToDictionary(x => x.Key, x => x.Value.ToList());
+        _places = other._places is null ? null : new(other._places, StringComparer.Ordinal);
         return this;
     }
 

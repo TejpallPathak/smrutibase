@@ -66,7 +66,7 @@ export class Pair {
         if (this.fixed?.has(id)) return id; if (!ids.has(id)) ids.set(id, `<id ${ids.size + 1}>`); return ids.get(id); });
   }
 
-  async ask(s, { method = 'GET', path, body, headers = {}, as, raw, timeout = 20_000 }) {
+  async ask(s, { method = 'GET', path, body, headers = {}, as, raw, timeout = 120_000 }) {
     const token = as && s.tokens[as];
     const own = (v) => (typeof v === 'function' ? v(s) : v);
     try {

@@ -20,7 +20,7 @@ public sealed partial class Rec : IModel
     // The values as last written by the model layer; null until then (the original values are the stored ones).
     private object?[]? _saved;
 
-    public string Id => (string)Values[Collection.ColumnIndex["id"]]!;
+    public string Id => Collection.ColumnIndex.TryGetValue("id", out var i) ? (string)Values[i]! : "";
 
     /// <summary>True until the record is first written (PocketBase's <c>IsNew()</c>): <see cref="New"/> makes one.</summary>
     public bool IsNew { get; private set; }
@@ -183,7 +183,7 @@ public sealed partial class Rec : IModel
     {
         var values = (object?[])(_original ?? Values).Clone();
         var original = new Rec(Collection, values);
-        original.IsNew = !(values[Collection.ColumnIndex["id"]] is string { Length: > 0 });
+        original.IsNew = original.Id is not { Length: > 0 };
         return original;
     }
 

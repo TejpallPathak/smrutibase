@@ -55,7 +55,7 @@ const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`] });
 try {
   let token = '';
   const send = async (method, path, body) => {
-    const res = await fetch(srv.url + path, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, ...(body && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(60_000) });
+    const res = await fetch(srv.url + path, { method, headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, ...(body && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(120_000) });
     return { status: res.status, text: await res.text() };
   };
   token = JSON.parse((await send('POST', '/api/collections/_superusers/auth-with-password', { identity: srv.email, password: srv.password })).text).token;

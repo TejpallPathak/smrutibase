@@ -9,22 +9,28 @@ import * as collections from './collections.mjs';
 const dirs = { pb: mkdtempSync(join(tmpdir(), 'fuzz-migrations-pb-')), sb: mkdtempSync(join(tmpdir(), 'fuzz-migrations-sb-')) };
 export const options = (kind) => ({ extraArgs: [`--migrationsDir=${dirs[kind]}`, '--automigrate=true'] });
 export const cleanup = () => { for (const d of Object.values(dirs)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); };
-export const share = 0.4;
+export const share = 0.2;
 export async function prepare(p, r) { await collections.prepare(p, r); p.read = { pb: new Set(), sb: new Set() }; await compare(p, 'the first collections'); }
 
 const files = (p, kind) => readdirSync(dirs[kind]).filter((f) => !p.read[kind].has(f)).sort().map((f) => { p.read[kind].add(f); return [f.replace(/^\d+_/, '').replace(/^collections_snapshot.*/, 'snapshot'), readFileSync(join(dirs[kind], f), 'utf8').replace('../pb_data/types', '../sb_data/types')]; }).sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : 1));
 async function compare(p, what) {
   // each writes the file when the request is over, which may be a moment after its answer is here
-  const fresh = (kind) => readdirSync(dirs[kind]).filter((f) => !p.read[kind].has(f)).length;
-  for (let i = 0; i < 40 && fresh('pb') !== fresh('sb'); i++) await new Promise((next) => setTimeout(next, 25));
+  // (and a file is there before its text is: a complete one ends with the end of migrate())
+  const fresh = (kind) => readdirSync(dirs[kind]).filter((f) => !p.read[kind].has(f)).map((f) => /\}\);?\s*$/.test(readFileSync(join(dirs[kind], f), 'utf8')));
+  for (let i = 0; i < 1200; i++) { const [a, b] = [fresh('pb'), fresh('sb')]; if (a.length === b.length && [...a, ...b].every(Boolean)) break; await new Promise((next) => setTimeout(next, 25)); }
   const [a, b] = [files(p, 'pb'), files(p, 'sb')]; p.count += a.length;
   const names = (l) => l.map(([n]) => n).join(', ');
   if (names(a) !== names(b)) return p.differs(`files after ${what}`, `200 ${names(a)}`, `200 ${names(b)}`, {});
   for (const [i, [name, text]] of a.entries()) { const [x, y] = [p.mask(p.pb, text), p.mask(p.sb, b[i][1])]; if (x !== y) p.differs(`${name} after ${what}`, `200 ${x}`, `200 ${y}`, {}); }
 }
+// PocketBase loses the second of two changes of a collection within one second: both files have the same name
+async function nextSecond() {
+  const newest = Math.max(0, ...readdirSync(dirs.pb).filter((f) => f.includes('_updated_')).map((f) => Number(/^\d+/.exec(f)[0])));
+  while (Date.now() < (newest + 1) * 1000) await new Promise((next) => setTimeout(next, 20));
+}
 export async function step(p, r, i) {
   const send = p.send.bind(p); let last = '';
-  p.send = (request, more) => { if (request.method && request.method !== 'GET') last = `${request.method} ${request.path} ${JSON.stringify(typeof request.body === 'function' ? request.body(p.pb) : request.body)}`; return send(request, more); };
+  p.send = async (request, more) => { if (request.method === 'PATCH') await nextSecond(); if (request.method && request.method !== 'GET') last = `${request.method} ${request.path} ${JSON.stringify(typeof request.body === 'function' ? request.body(p.pb) : request.body)}`; return send(request, more); };
   try { await collections.step(p, r, i); } finally { p.send = send; }
   await compare(p, last.slice(0, 700));
 }

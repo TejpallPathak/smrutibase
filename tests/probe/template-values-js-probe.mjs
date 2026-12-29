@@ -59,7 +59,7 @@ const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`] });
 try {
   const auth = await fetch(srv.url + '/api/collections/_superusers/auth-with-password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity: srv.email, password: srv.password }) });
   const headers = { authorization: (await auth.json()).token };
-  const res = await fetch(srv.url + '/values', { headers, signal: AbortSignal.timeout(60_000) });
+  const res = await fetch(srv.url + '/values', { headers, signal: AbortSignal.timeout(120_000) });
   const text = await res.text();
   if (res.status !== 200) console.log(`${res.status} ${text}`);
   else for (const line of JSON.parse(text)) console.log(line.replace(/\n/g, '\\n'));

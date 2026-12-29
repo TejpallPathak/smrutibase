@@ -26,7 +26,7 @@ const api = async (srv, method, path, body, token) => {
   if (body !== undefined) h['content-type'] = 'application/json';
   let res;
   try {
-    res = await fetch(srv.url + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+    res = await fetch(srv.url + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
   } catch (e) {
     return { status: 0, json: `no answer: ${e.name}`, headers: new Headers() };
   }

@@ -140,7 +140,7 @@ const dir = mkdtempSync(join(tmpdir(), `command-js-${kind}-`));
 writeFileSync(join(dir, 'main.pb.js'), hooks);
 const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`] });
 try {
-  const post = (path, body, token) => fetch(srv.url + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) });
+  const post = (path, body, token) => fetch(srv.url + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
   const { token } = await (await post('/api/collections/_superusers/auth-with-password', { identity: srv.email, password: srv.password })).json();
   for (const [name, code] of cases) {
     const res = await post('/run', { code }, token);

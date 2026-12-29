@@ -228,7 +228,7 @@ internal static class UpdateCommand
                     if (entry is { EntryType: TarEntryType.RegularFile or TarEntryType.V7RegularFile, DataStream: { } data }) Take(entry.Name, () => data);
             }
         }
-        catch (InvalidDataException ex) { throw new UpdateException($"{archive} can't be read: {ex.Message}"); }
+        catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException) { throw new UpdateException($"{archive} can't be read: {ex.Message}"); }
         return files;
     }
 

@@ -73,6 +73,7 @@ internal static class MigrateCli
     /// </summary>
     internal static void BindAutomigrate(SmrutiApp app, string migrationsDir)
     {
+        long last = 0; // the number of the file written last
         app.OnCollectionCreateRequest().BindFunc(OnChange);
         app.OnCollectionUpdateRequest().BindFunc(OnChange);
         app.OnCollectionDeleteRequest().BindFunc(OnChange);
@@ -90,9 +91,13 @@ internal static class MigrateCli
             if (MigrationTemplates.JsDiff(now, old) is not { } template) return; // no changes
 
             var action = now is null ? "deleted_" + FileName(old!.Name) : old is null ? "created_" + FileName(now.Name) : "updated_" + FileName(old.Name);
-            var name = $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}_{action}.js";
             await app.RunInTransactionAsync(async () =>
             {
+                // Better than PocketBase on purpose (D34): there two changes of a collection within one second have the same
+                // file name, so the second is lost, and files of one second run in the order of their names. Here each has a
+                // number of its own, in the order they were made (one transaction runs at a time).
+                last = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeSeconds(), last + 1);
+                var name = $"{last}_{action}.js";
                 await MigrationsRunner.SaveAppliedMigrationAsync(app, name);
                 try { GoOs.MkdirAll(migrationsDir, 0x1FF); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { throw new MigrationException("failed to create migration dir: " + ex.Message, ex); }

@@ -58,7 +58,7 @@ export async function prepare(p, r) { await makeApp(p, r); }
 const raw = (s, bytes) => new Promise((resolve) => {
   const c = connect(s.port, '127.0.0.1'), got = []; let timer;
   const done = () => { clearTimeout(timer); c.destroy(); resolve(Buffer.concat(got).toString('latin1')); };
-  timer = setTimeout(done, 4000);
+  timer = setTimeout(done, 60_000);
   c.on('data', (d) => got.push(d)); c.on('end', done); c.on('error', done); c.on('close', done);
   c.write(bytes);
 });

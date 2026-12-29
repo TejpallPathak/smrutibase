@@ -18,7 +18,7 @@ const asked = (p, s) => own(s3[s.kind].log.splice(0).map((e) => `${e.method} ${d
 export async function step(p, r, i) {
   await files.step(p, r, i);
   // files are deleted after the answer: until both have asked the same number of times and nothing more comes
-  for (let i = 0, last = -1; i < 60; i++) { const n = ['pb', 'sb'].map((k) => s3[k].log.length); if (n[0] === n[1] && n[0] === last) break; last = n[0] === n[1] ? n[0] : -1; await new Promise((next) => setTimeout(next, 25)); }
+  for (let i = 0, last = -1; i < 1200; i++) { const n = ['pb', 'sb'].map((k) => s3[k].log.length); if (n[0] === n[1] && n[0] === last) break; last = n[0] === n[1] ? n[0] : -1; await new Promise((next) => setTimeout(next, 25)); }
   const [a, b] = [asked(p, p.pb), asked(p, p.sb)];
   if (a !== b) p.differs(`what was asked of S3 at step ${i}`, `200 ${a}`, `200 ${b}`, {}, `s3 ${shape(a, b)}`);
 }

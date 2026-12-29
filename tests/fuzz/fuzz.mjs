@@ -36,9 +36,9 @@ async function run(area) {
   } catch (e) { p.broken = e; } finally { await p.stop(); await module.cleanup?.(); }
   return p;
 }
-// an area has two servers: no more areas at a time than there are CPUs, or they take too long to start
+// an area has two servers: at most ten areas at a time, and no more than there are CPUs
 const results = [], waiting = areas.map((area, i) => [area, i]);
-await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, async () => { for (let next; (next = waiting.shift());) results[next[1]] = await run(next[0]); }));
+await Promise.all(Array.from({ length: Math.max(2, Math.min(10, availableParallelism())) }, async () => { for (let next; (next = waiting.shift());) results[next[1]] = await run(next[0]); }));
 console.log(`Seconds: ${results.map((p) => `${p.area} ${Math.round((p.took ?? 0) / 1000)}`).join(', ')}`);
 let kinds = 0;
 for (const p of results) {
