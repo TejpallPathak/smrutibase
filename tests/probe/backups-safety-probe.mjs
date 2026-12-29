@@ -93,7 +93,11 @@ try {
     return !!zip && !names.some((n) => n.endsWith('.db')) && statSync(join(tempDir, zip)).size > 2_000_000;
   };
   let done = false;
-  const backup = su.backups.create('busy.zip').finally(() => { done = true; });
+  const backup = su.backups.create('busy.zip').catch(async (e) => {
+    await sleep(4000); // until the log has it
+    const { items } = await su.logs.getList(1, 1, { filter: 'data.status = 400 && data.url ~ "/api/backups"' });
+    throw new Error(`the backup failed: ${JSON.stringify(items[0]?.data ?? e.response)}`);
+  }).finally(() => { done = true; });
   while (!done && !readsLargeFile()) await sleep(1);
   const met = !done;
   let late;
@@ -207,9 +211,9 @@ try {
 
   console.log('== 4. a restore inside a transaction');
   await docs.create(form('before the transaction'));
-  const answer = await fetch(srv.url + '/restore-in-transaction', { method: 'POST', signal: AbortSignal.timeout(20_000) }).then((r) => r.text(), String);
+  const answer = await fetch(srv.url + '/restore-in-transaction', { method: 'POST', signal: AbortSignal.timeout(120_000) }).then((r) => r.text(), String);
   check('it is refused', answer === "GoError: a backup can't be restored from within a transaction", answer);
-  const after = await fetch(srv.url + '/api/collections/docs/records', { method: 'POST', headers: { authorization: su.authStore.token }, body: form('after'), signal: AbortSignal.timeout(20_000) }).then((r) => r.status, String);
+  const after = await fetch(srv.url + '/api/collections/docs/records', { method: 'POST', headers: { authorization: su.authStore.token }, body: form('after'), signal: AbortSignal.timeout(120_000) }).then((r) => r.status, String);
   check('and the server goes on writing', after === 200, String(after));
   check('with the data it had', (await docs.getFullList()).some((r) => r.t === 'before the transaction'));
 

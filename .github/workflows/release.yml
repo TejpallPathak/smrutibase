@@ -400,7 +400,8 @@ jobs:
           | \`smrutibase-$VERSION-win-x64.zip\` | Windows x64 (one file) |
           | \`smrutibase-$VERSION-win-arm64.zip\` | Windows on ARM64 (one file) |
 
-          Each archive's README.txt gives the requirements and a quick start.
+          Each archive's README.txt gives the requirements and a quick start. From version 0.2.4 on, \`smrutibase update\`
+          replaces the program with this release, after a backup of the data.
 
           For developers: \`SmrutiBase.$VERSION.nupkg\` (with static SQLite for linux-x64, linux-musl-x64, linux-arm64,
           win-x64 and win-arm64), \`EXTENDING.md\` and \`smrutibase-sample-$VERSION.zip\`.

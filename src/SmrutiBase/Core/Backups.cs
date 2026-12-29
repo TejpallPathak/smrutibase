@@ -215,6 +215,10 @@ internal sealed partial class BackupService
                     // its type and original name, which the local storage keeps beside it
                     if (File.Exists(localPath + FileBlobDriver.AttrsExt)) zipper.CopyFile(localPath + FileBlobDriver.AttrsExt, zipName + FileBlobDriver.AttrsExt);
                 }
+                catch (ZipClosedException)
+                {
+                    // The walk is over, and it had every file that was there: this one came later, so data.db doesn't name it.
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
                     logger.Warn(logPrefix + "failed to copy file in backup zip before delete", "error", ex.Message, "file", key);
@@ -277,17 +281,17 @@ internal sealed partial class BackupService
     // link to a folder can't be put in the zip and fails the backup, as in PocketBase: without a word, the backup would
     // lack what is behind it. A file that is gone by the time it is read is left out (PocketBase fails): a record file
     // is in the zip by then, through BeforeDelete.
-    private static void CopyDirToZip(ZipWriter zipper, string dir, string prefix, string[] excluded, ConcurrentDictionary<string, byte> written)
+    internal static void CopyDirToZip(ZipWriter zipper, string dir, string prefix, string[] excluded, ConcurrentDictionary<string, byte> written)
     {
         string[] entries;
-        try { entries = Directory.GetFileSystemEntries(dir); }
+        try { entries = WhenDeleted(() => Directory.GetFileSystemEntries(dir)); }
         catch (DirectoryNotFoundException) { return; }
         Array.Sort(entries, StringComparer.Ordinal);
         foreach (var path in entries)
         {
             var name = prefix + Path.GetFileName(path);
             FileAttributes attributes;
-            try { attributes = File.GetAttributes(path); }
+            try { attributes = WhenDeleted(() => File.GetAttributes(path)); }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { continue; }
             if (written.ContainsKey(name) || IsExcluded(excluded, name)) continue;
             if ((attributes & FileAttributes.Directory) != 0)
@@ -299,6 +303,23 @@ internal sealed partial class BackupService
             }
             try { zipper.CopyFile(path, name); }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { }
+        }
+    }
+
+    /// <summary>
+    /// Asks for a file or folder that a request may delete at this moment. Windows refuses one with "access is denied"
+    /// from its deletion until everybody who has it open lets it go, and it says the same of one that may not be read:
+    /// only a wait tells them apart. The first is gone then (FileNotFoundException), the second is refused for good.
+    /// </summary>
+    private static T WhenDeleted<T>(Func<T> ask)
+    {
+        for (var started = Stopwatch.GetTimestamp(); ;)
+        {
+            try { return ask(); }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows() && Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(3))
+            {
+                Thread.Sleep(5);
+            }
         }
     }
 
@@ -348,8 +369,10 @@ internal sealed partial class BackupService
 
         public void CopyFile(string localPath, string zipName)
         {
-            // read while others may write or delete it, as Go's os.Open allows
-            using var source = new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            // Read while others may write or delete it, as Go's os.Open allows. One that is just being deleted is in the
+            // zip already, by the request that deletes it, or the backup doesn't need it.
+            using var source = WhenDeleted(() => Has(zipName) ? null : new FileStream(localPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            if (source is null) return;
             // Whoever took the name has the file open, so a delete needn't wait until it is copied. From here on the
             // file may be gone: everything about it is asked of the open file, never of its path.
             var modified = File.GetLastWriteTime(source.SafeFileHandle);
@@ -357,7 +380,7 @@ internal sealed partial class BackupService
             lock (_gate)
             {
                 if (_names.Contains(zipName)) return;
-                if (_closed) throw new InvalidOperationException("zip writer is already closed");
+                if (_closed) throw new ZipClosedException();
                 _names.Add(zipName);
                 _waiting++;
             }
@@ -403,6 +426,9 @@ internal sealed partial class BackupService
 
         public void Dispose() => Close();
     }
+
+    /// <summary>A file came when the zip had all it needs and was closed.</summary>
+    internal sealed class ZipClosedException() : InvalidOperationException("zip writer is already closed");
 
     /// <summary>DELETE /api/backups/{key} (PocketBase's backupDelete).</summary>
     public async Task DeleteAsync(string key)

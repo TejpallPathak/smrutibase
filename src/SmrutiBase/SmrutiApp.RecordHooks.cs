@@ -240,9 +240,10 @@ public sealed partial class SmrutiApp
             try { await e.Next(); }
             catch (SqliteException ex) when (RecordStore.UniqueError(c, ex) is { } unique) { throw unique; }
         }
-        catch
+        catch (Exception ex)
         {
             if (uploaded.Count > 0) await DropFailedFilesAsync(rec, uploaded);
+            if (ex is ValidationException invalid && c.Columns.Any(f => f.Type == "file")) invalid.Joined = true;
             throw;
         }
         if (uploaded.Count > 0) (rec.UploadedFiles ??= []).AddRange(uploaded);

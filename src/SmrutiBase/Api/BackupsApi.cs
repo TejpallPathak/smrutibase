@@ -124,8 +124,9 @@ internal static class BackupsApi
     private static async Task Download(HttpContext ctx, AppState s, string key)
     {
         var token = Req.First(ctx.Request.Query["token"]);
-        if (token.Length == 0 || Jwt.LoadFile(s, token) is not { IsSuperuser: true } || !s.Settings.SuperuserIpAllowed(ctx))
-            throw new ApiException(403, "Insufficient permissions to access the resource.");
+        var auth = token.Length == 0 ? null : Jwt.LoadFile(s, token);
+        if (auth is not { IsSuperuser: true } || !s.Settings.SuperuserIpAllowed(ctx))
+            throw new ApiException(403, "Insufficient permissions to access the resource.") { Details = auth is null ? Jwt.WhyInvalid(s.App, token, "file") : null };
         await s.Backups.ServeAsync(ctx, key);
     }
 

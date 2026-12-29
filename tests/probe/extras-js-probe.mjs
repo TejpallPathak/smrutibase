@@ -482,7 +482,7 @@ try {
       for (const name of Object.keys(cases)) {
         if (!wanted(name)) continue;
         if (name === 'loggerRows') await logsStored(server.url, token);
-        const res = await fetch(server.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify({ code: cases[name] }), signal: AbortSignal.timeout(15_000) });
+        const res = await fetch(server.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify({ code: cases[name] }), signal: AbortSignal.timeout(120_000) });
         const text = await res.text();
         let body;
         try { body = JSON.parse(text); } catch { /* shown as it is */ }
@@ -504,7 +504,7 @@ try {
     for (const line of commandLines) {
       const r = spawnSync(exe, [`--dir=${data}`, `--hooksDir=${hooksDir}`, ...line], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, NO_COLOR: '1' } });
       const clean = (s) => s.replaceAll('\r\n', '\n').replaceAll(`${name}.exe`, '<exe>').replaceAll(name, '<exe>').replace(/\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d /g, '').replaceAll(dir, '<dir>')
-        // the root's own help differs by design (its texts, and PocketBase's update command)
+        // the root's own help differs by design (its texts)
         .replace(/\n\nGlobal Flags:\n[\s\S]*?(?=\n\n|\n$|$)/g, '\n\n<global flags>')
         // where a script's error happened: the engines count columns differently, and an API error has no position here
         .replace(/ at (\S+ \()?[^\s()]*pb\.js:(\d+):\d+(\(\d+\))?\)?/g, '').split('\ngoroutine ')[0].replace(/^(\[SafeWrap\].*)\n$/, '$1');

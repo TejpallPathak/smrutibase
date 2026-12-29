@@ -58,6 +58,11 @@ internal static class HttpBinds
 
         // Go moves a request's Host header to Request.Host.
         public bool Hidden(string key) => request && string.Equals(key, "Host", StringComparison.OrdinalIgnoreCase);
+
+        // Go's server leaves out a header whose name isn't a token, and makes line breaks in a value spaces; .NET refuses both.
+        public bool Takes(string key) => !Headers.IsReadOnly && (request || (key.Length > 0 && key.AsSpan().IndexOfAnyExcept(Token) < 0));
+        public string Value(string value) => request ? value : RequestEvent.HeaderValue(value);
+        private static readonly System.Buffers.SearchValues<char> Token = System.Buffers.SearchValues.Create("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
     }
 
     internal sealed class ResponseView(RequestEvent e) : IGoPart
@@ -205,11 +210,13 @@ internal static class HttpBinds
         // a response's headers can't change once it started (Go ignores the change after WriteHeader)
         .Action("set", 2, (c, h) =>
         {
-            if (!h.Headers.IsReadOnly) h.Headers[c.String(0)] = c.String(1);
+            var (key, value) = (c.String(0), c.String(1));
+            if (h.Takes(key)) h.Headers[key] = h.Value(value);
         })
         .Action("add", 2, (c, h) =>
         {
-            if (!h.Headers.IsReadOnly) h.Headers.Append(c.String(0), c.String(1));
+            var (key, value) = (c.String(0), c.String(1));
+            if (h.Takes(key)) h.Headers.Append(key, h.Value(value));
         })
         .Action("del", 1, (c, h) =>
         {

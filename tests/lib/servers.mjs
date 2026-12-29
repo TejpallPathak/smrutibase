@@ -2,7 +2,7 @@
 // The superuser is created before `serve` with a random password that is never printed.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomInt } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -71,15 +71,27 @@ export function freePort() {
   return port;
 }
 
+/** Runs a program to its end, while this one goes on: the fake servers of a test in it still answer. */
+function run(exe, args) {
+  return new Promise((done, failed) => {
+    let stdout = '', stderr = '';
+    const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
+    proc.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    proc.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    proc.on('error', failed).on('close', (status) => done({ status, stdout, stderr }));
+  });
+}
+
 /** @returns {Promise<{kind,url,port,dataDir,email,password,proc,log:()=>string,stdout:()=>string,stderr:()=>string,stop:()=>Promise<void>}>} */
-export async function startServer(kind, { publicDir, port, extraArgs = [], env = {} } = {}) {
+export async function startServer(kind, { publicDir, port, extraArgs = [], env = {}, from } = {}) {
   const exe = exePath(kind);
   if (!existsSync(exe)) throw new Error(`${label(kind)} not found at ${exe}`);
   port ??= await freePort();
   const dataDir = mkdtempSync(join(tmpdir(), `${kind}-test-`));
+  if (from) cpSync(from.dataDir, dataDir, { recursive: true }); // a copy of another server's folder, with its superuser
   const email = 'admin@example.test';
   // A letter first: a base64url password can start with "-", which PocketBase's CLI (cobra) reads as a flag.
-  const password = 'p' + randomBytes(18).toString('base64url');
+  const password = from?.password ?? 'p' + randomBytes(18).toString('base64url');
 
   // Both look for their hooks and migrations folders next to the data dir (pb_hooks and pb_migrations, sb_hooks and
   // sb_migrations): point them at missing folders inside it, unless the test gives its own (the last flag wins).
@@ -87,7 +99,7 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
     ? [`--hooksDir=${join(dataDir, 'pb_hooks')}`, `--migrationsDir=${join(dataDir, 'pb_migrations')}`]
     : [`--hooksDir=${join(dataDir, 'sb_hooks')}`, `--migrationsDir=${join(dataDir, 'sb_migrations')}`];
   // The superuser is created without the test's own hooks (they would run for the command too).
-  const su = spawnSync(exe, ['superuser', 'create', email, password, `--dir=${dataDir}`, ...dirs], { encoding: 'utf8', timeout: 60_000 });
+  const su = from ? { status: 0 } : await run(exe, ['superuser', 'create', email, password, `--dir=${dataDir}`, ...dirs]);
   if (su.status !== 0) throw new Error(`${label(kind)} superuser create failed (${su.status}): ${su.stderr || su.stdout}`);
 
   const args = ['serve', `--http=127.0.0.1:${port}`, `--dir=${dataDir}`, '--dev=false', '--automigrate=false'];
@@ -106,9 +118,9 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
       const res = await fetch(url + '/api/health');
       if (res.ok) break;
     } catch { /* not listening yet */ }
-    if (performance.now() - started > 20_000) {
+    if (performance.now() - started > 90_000) { // many servers that start at once on a slow computer take their time
       proc.kill();
-      throw new Error(`${label(kind)} did not become healthy in 20 s:\n${output}`);
+      throw new Error(`${label(kind)} did not become healthy in 90 s:\n${output}`);
     }
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -120,12 +132,15 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
     log: () => output,
     stdout: () => stdout,
     stderr: () => stderr,
+    /** Ends the program; its folder stays, for a server that starts `from` this one. */
+    async end() {
+      if (proc.exitCode !== null) return;
+      const exited = new Promise((r) => proc.once('exit', r));
+      proc.kill();
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+    },
     async stop() {
-      if (proc.exitCode === null) {
-        const exited = new Promise((r) => proc.once('exit', r));
-        proc.kill();
-        await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
-      }
+      await this.end();
       for (let i = 0; i < 20; i++) {
         try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; }
         catch { await new Promise((r) => setTimeout(r, 100)); }

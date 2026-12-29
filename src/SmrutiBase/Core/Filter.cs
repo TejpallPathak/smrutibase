@@ -65,7 +65,8 @@ public sealed record RequestInfo
         foreach (var (k, v) in ctx.Request.Headers)
         {
             // Go's server moves Host out of the header map into r.Host, so PocketBase's headers never have it
-            if (string.Equals(k, "Host", StringComparison.OrdinalIgnoreCase)) continue;
+            // (and Transfer-Encoding into r.TransferEncoding)
+            if (string.Equals(k, "Host", StringComparison.OrdinalIgnoreCase) || string.Equals(k, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase)) continue;
             headers[k.ToLowerInvariant().Replace('-', '_')] = v.Count > 0 ? v[0] ?? "" : "";
         }
         return new RequestInfo

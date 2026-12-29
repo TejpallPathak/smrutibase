@@ -26,7 +26,7 @@ export const SUITES = {
   compat: { args: ['tests/compat/compat.mjs'], files: /^tests\/compat\// },
   jshooks: { args: ['tests/jshooks/jshooks.mjs'], files: /^tests\/jshooks\// },
   https: { args: ['tests/https/https.mjs'], files: /^(tests\/(https\/|lib\/(acme|x509)\.mjs)|tools\/pebble\/|src\/SmrutiBase\/Core\/Acme\/)/ },
-  fuzz: { args: ['tests/fuzz/fuzz.mjs'], files: /^tests\/fuzz\/(areas\/|fuzz|lib|grammar)/ },
+  fuzz: { args: ['tests/fuzz/fuzz.mjs', '--count=100'], files: /^tests\/fuzz\/(areas\/|fuzz|lib|grammar|scripts)/ }, // on one CPU all steps would take ten minutes
   storm: { args: ['tests/fuzz/storm.mjs'], files: /^tests\/fuzz\/(storm|lib)/ },
 };
 

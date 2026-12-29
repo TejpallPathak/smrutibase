@@ -77,7 +77,7 @@ routerAdd("POST", "/code", (e) => { $app.store().set("code", e.requestInfo().bod
 `);
 const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`] });
 try {
-  const post = (path, init) => fetch(srv.url + path, { method: 'POST', signal: AbortSignal.timeout(30_000), ...init });
+  const post = (path, init) => fetch(srv.url + path, { method: 'POST', signal: AbortSignal.timeout(120_000), ...init });
   const { token } = await (await post('/api/collections/_superusers/auth-with-password', json(JSON.stringify({ identity: srv.email, password: srv.password })))).json();
   for (const [name, code, request] of cases) {
     await post('/code', { headers: { 'content-type': 'application/json', authorization: token }, body: JSON.stringify({ code }) });

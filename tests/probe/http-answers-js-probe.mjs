@@ -224,7 +224,7 @@ async function run([title, [env, list]]) {
   const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`], env: Object.fromEntries([...Object.entries(none).filter(([k]) => !Object.keys(env).some((e) => e.toLowerCase() === k.toLowerCase())), ...Object.entries(env)]) });
   try {
     const auth = await (await fetch(srv.url + '/api/collections/_superusers/auth-with-password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity: srv.email, password: srv.password }) })).json();
-    const call = async (js) => (await fetch(srv.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ code: js, T }), signal: AbortSignal.timeout(60_000) })).text();
+    const call = async (js) => (await fetch(srv.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ code: js, T }), signal: AbortSignal.timeout(120_000) })).text();
     lines.push(`== ${title}`);
     for (const block of list) {
       script = block.script ?? {};

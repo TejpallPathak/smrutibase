@@ -133,7 +133,7 @@ internal static partial class RecordsApi
                 if (c.GetField(o.MappedAvatarUrl) is { Type: "file" })
                 {
                     try { files = new() { [o.MappedAvatarUrl] = [await OAuth2Api.SafeDownloadAsync(user.AvatarUrl)] }; }
-                    catch (Exception ex) when (ex is OAuth2Exception or HttpRequestException or IOException or OperationCanceledException)
+                    catch (Exception ex) when (ex is not OutOfMemoryException) // whatever a provider gives as an avatar, the sign-in goes on without it
                     {
                         s.Logs.AddApp(4, "Failed to retrieve OAuth2 avatar", ("error", ex.Message));
                     }
@@ -648,6 +648,11 @@ internal static class OAuth2Api
     internal static async Task<IFormFile> SafeDownloadAsync(string url)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        GoHttp.NetUrl address;
+        try { address = GoHttp.NetUrl.Parse(url); }
+        catch (GoHttp.GoNetError ex) { throw new OAuth2Exception(ex.Message); }
+        if (address.Scheme is not ("http" or "https")) throw new OAuth2Exception($"Get {Go.Quote(url)}: unsupported protocol scheme {Go.Quote(address.Scheme)}");
+        if (address.Host.Length == 0) throw new OAuth2Exception($"Get {Go.Quote(address.ToString())}: http: no Host in request URL");
         if (url.StartsWith("https:", StringComparison.OrdinalIgnoreCase) && SmrutiBase.S3.S3Client.TlsProblem.Value is { } problem)
             throw new OAuth2Exception($"Get \"{url}\": {problem}");
         HttpResponseMessage res;

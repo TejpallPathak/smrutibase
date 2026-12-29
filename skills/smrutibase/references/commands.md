@@ -19,6 +19,7 @@
 | `./smrutibase migrate create add_tags` | Writes an empty migration file (it asks first) |
 | `./smrutibase migrate collections` | Writes all collections as they are now into one migration (it asks first) |
 | `./smrutibase migrate history-sync` | Forgets the migrations whose files are gone |
+| `./smrutibase update` | Replaces the program with the newest release, after a backup of the data; `--backup=false` makes none ([deploy.md](deploy.md)). Since 0.2.4 |
 
 ## Flags of `serve`
 

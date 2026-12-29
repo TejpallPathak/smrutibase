@@ -163,10 +163,14 @@ export function decodeQp(text) {
   return Buffer.from(text.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), 'latin1').toString('utf8');
 }
 
-/** The decoded text/plain and text/html parts of a message from mailyak (multipart/alternative inside multipart/mixed). */
+/**
+ * The decoded text/plain and text/html parts of a message from mailyak (multipart/alternative inside multipart/mixed). A
+ * part ends at a line that starts with "--", but not at one that goes on after a soft line break ("="): a long line, such
+ * as a link with a token, can break in front of a "--" of its own.
+ */
 export function mailParts(raw) {
   const parts = {};
-  for (const m of raw.matchAll(/Content-Type: (text\/(?:plain|html)); charset=UTF-8\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)\r\n--/g)) parts[m[1]] = decodeQp(m[2]);
+  for (const m of raw.matchAll(/Content-Type: (text\/(?:plain|html)); charset=UTF-8\r\n(?:[^\r\n]+\r\n)*\r\n([\s\S]*?)(?<!=)\r\n--/g)) parts[m[1]] = decodeQp(m[2]);
   return parts;
 }
 

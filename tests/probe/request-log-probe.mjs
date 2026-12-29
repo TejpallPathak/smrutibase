@@ -300,3 +300,22 @@ await section('5. failed checks: the log keeps the validator\'s own text', async
   await post('/api/backups', { name: 'bad name.zip' });
   await post('/api/settings/test/email', { email: 'x', template: 'nope' });
 }, "data.status = 400");
+
+await section('6. records and files that aren\'t there, a value that is taken, and answers without an error', async (ctx) => {
+  const { su, st } = ctx;
+  const ask = (method, path, token, body) => send(ctx, method, path, body && 'application/json', body && JSON.stringify(body), token);
+  const open = { listRule: '', viewRule: '', createRule: '', updateRule: '', deleteRule: '' };
+  const fields = [{ name: 't', type: 'text' }], indexes = (name) => [`CREATE UNIQUE INDEX idx_${name} ON ${name} (t)`];
+  await su.collections.create({ name: 'plain', type: 'base', ...open, fields, indexes: indexes('plain') });
+  await su.collections.create({ name: 'files', type: 'base', ...open, fields: [...fields, { name: 'f', type: 'file', maxSelect: 1 }, { name: 'p', type: 'file', maxSelect: 1, protected: true }], indexes: indexes('files'), viewRule: 'id = "x"' });
+  const form = new FormData(); form.append('id', 'logrecord000001'); form.append('t', 'a'); form.append('p', new File(['a'], 'a.txt')); const one = await su.collection('files').create(form);
+  for (const c of ['plain', 'files']) {
+    if (c === 'plain') await su.collection(c).create({ id: 'logrecord000001', t: 'a' });
+    for (const [method, id] of [['GET', '/nope'], ['PATCH', '/nope'], ['DELETE', '/nope'], ['GET', '/logrecord000001']]) for (const token of [undefined, st]) if (method !== 'DELETE' || id === '/nope') await ask(method, `/api/collections/${c}/records${id}`, token, method === 'PATCH' ? { t: 'x' } : undefined);
+    // the same error is logged with its text beside it where the collection has a file field
+    await ask('POST', `/api/collections/${c}/records`, undefined, { t: 'a' }); await ask('POST', `/api/collections/${c}/records`, undefined, { id: 'logrecord000001', t: 'b' });
+  }
+  for (const path of ['/api/files/files/nope/a.txt', '/api/files/files/logrecord000001/nope.txt', `/api/files/files/logrecord000001/${one.p}`, `/api/files/files/logrecord000001/${one.p}?token=x`, '/api/files/nope/nope/a.txt']) await ask('GET', path);
+  for (const token of ['', 'x', 'a.b.c', st, await su.files.getToken()]) await ask('GET', `/api/backups/nope.zip${token && `?token=${token}`}`);
+  await ask('GET', '/api/oauth2-redirect'); await ask('POST', '/api/oauth2-redirect?state=x&code=y');
+}, "data.status >= 400");

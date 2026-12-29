@@ -83,14 +83,14 @@ const parts = {
       for (const f of ["d", "limited"]) line(f, JSON.stringify(s) + ":", T(() => { const r = new Record($app.findCollectionByNameOrId("dates"), { t: JSON.stringify(s) }); r.set(f, s); $app.save(r); const x = $app.findRecordById("dates", r.id); return [r.getString(f), x.getString(f), x.getDateTime(f).string(), x.getInt(f), x.getBool(f), x.getFloat(f), r.getDateTime(f).time().unixMilli()] }))
     line("sorted:", T(() => $app.findRecordsByFilter("dates", "d != ''", "d,t", 0, 0).map((r) => r.getString("t") + "=" + r.getString("d"))))
     for (const f of ["d > '2024-01-01'", "d >= '2024-01-01 00:00:00.000Z'", "d < '2024'", "d = '2024-01-01 03:00:00.000Z'", "d ~ '2024-02'", "d > @now", "d < @yearStart", "d = null", "d > 5"]) line("filter", f + ":", T(() => $app.findRecordsByFilter("dates", f, "t", 0, 0).length))
-    for (const s of ["2024-01-01", "Mon, 01 Jan 2024 00:00:00 GMT+3", "x", "", null, "2024-01-01T00:00:00+24:00"]) line("min", JSON.stringify(s) + ":", T(() => { const c = new Collection({ type: "base", name: "lim" + $security.randomStringWithAlphabet(8, "abc"), fields: [{ type: "date", name: "d", min: s, max: "2025-01-01" }] }); $app.save(c); const f = $app.findCollectionByNameOrId(c.id).fields.getByName("d"); return [f.min.string(), f.max.string()] }))`,
+    for (const [i, s] of ["2024-01-01", "Mon, 01 Jan 2024 00:00:00 GMT+3", "x", "", null, "2024-01-01T00:00:00+24:00"].entries()) line("min", JSON.stringify(s) + ":", T(() => { const c = new Collection({ type: "base", name: "lim" + i, fields: [{ type: "date", name: "d", min: s, max: "2025-01-01" }] }); $app.save(c); const f = $app.findCollectionByNameOrId(c.id).fields.getByName("d"); return [f.min.string(), f.max.string()] }))`,
 };
 
 const dir = mkdtempSync(join(tmpdir(), `dates-js-${kind}-`));
 writeFileSync(join(dir, 'main.pb.js'), hooks);
 const srv = await startServer(kind, { extraArgs: [`--hooksDir=${dir}`] });
 try {
-  const post = (path, body, token) => fetch(srv.url + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+  const post = (path, body, token) => fetch(srv.url + path, { method: 'POST', headers: { 'content-type': 'application/json', ...(token && { authorization: token }) }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
   const { token } = await (await post('/api/collections/_superusers/auth-with-password', { identity: srv.email, password: srv.password })).json();
   for (const [name, code] of Object.entries(parts)) {
     const res = await post('/run', { code }, token);

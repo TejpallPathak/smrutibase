@@ -344,6 +344,12 @@ try {
     await sleep(100);
   }
   line('avatar warning log', (logs?.items ?? []).map((x) => ({ level: x.level, message: x.message, error: urls(String(x.data?.error ?? '')).replace(/127\.0\.0\.1:\d+/g, '127.0.0.1:<port>') })));
+  // an avatar that is no address: the sign-in goes on without it
+  const bad = ['12345', 'a@example.test', 'ftp://example.test/a.png', '//example.test/a.png', 'http://', 'http://[::1', 'http://exa mple.test/a', '/a.png', 'https:a', 'data:image/png;base64,AAAA', 'http://%zz/a'];
+  for (const [i, url] of bad.entries()) await showOauth(`avatar ${url}`, 'users', 'github', fake.code(`av-bad-${i}`, { ...gh(3500 + i, `bad${i}`, { avatar_url: url }), ...ghEmail(`bad${i}@example.test`) }), {}, undefined, (j) => [j.status, j.message, j.record?.email, j.record?.verified]);
+  await new Promise((r) => setTimeout(r, 3500));
+  const warned = (await api('GET', `/api/logs?perPage=50&sort=@rowid&filter=${encodeURIComponent('message ~ "avatar"')}`, undefined, su)).json.items.slice(-bad.length);
+  line('avatar warnings', warned.map((x) => urls(String(x.data?.error ?? '')).replace(/ on [^ ]+:\d+: .*/, ' on <dns>')).sort());
 
   // MFA: OAuth2 is the first factor; a second method completes it
   await S('mfa: create mfausers', 'POST', '/api/collections', {

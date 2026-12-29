@@ -83,7 +83,7 @@ routerAdd("POST", "/body/{buffer}", (e) => {
 const srv = await startServer(process.argv[2] ?? 'pb', { extraArgs: [`--hooksDir=${join(W, 'hooks')}`] });
 try {
   const auth = await (await fetch(srv.url + '/api/collections/_superusers/auth-with-password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity: srv.email, password: srv.password }) })).json();
-  const run = async (code) => (await (await fetch(srv.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ W, code }), signal: AbortSignal.timeout(30_000) })).text()).replaceAll('\\', '/').replaceAll(W.replaceAll('\\', '/'), '<W>');
+  const run = async (code) => (await (await fetch(srv.url + '/run', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ W, code }), signal: AbortSignal.timeout(120_000) })).text()).replaceAll('\\', '/').replaceAll(W.replaceAll('\\', '/'), '<W>');
   writeFileSync(join(W, 'work', 'text.txt'), 'hello world');
   await run('fs.upload("hello world", "k.txt")');
   for (const [kind, [make, look]] of Object.entries(buffers)) {

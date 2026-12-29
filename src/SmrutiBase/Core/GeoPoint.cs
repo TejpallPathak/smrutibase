@@ -104,7 +104,9 @@ internal static class GoFloat
     /// <summary>A member with this number as Go's json writes it: .NET writes 1E+15 and 1E-05 where Go writes the digits, or its own 1e+21.</summary>
     public static void Write(Utf8JsonWriter w, string key, double d)
     {
-        if (Math.Abs(d) is var abs && double.IsFinite(d) && (abs >= 1e15 || (abs < 1e-4 && abs != 0)))
+        // JSON has none of these; what Go says about them reaches a script
+        if (!double.IsFinite(d)) throw new NotSupportedException($"json: cannot marshal from Go float64 within \"/{key}\": unsupported value: {(double.IsNaN(d) ? "NaN" : d > 0 ? "+Inf" : "-Inf")}");
+        if (Math.Abs(d) is var abs && (abs >= 1e15 || (abs < 1e-4 && abs != 0)))
         {
             w.WritePropertyName(key);
             w.WriteRawValue(Json(d), skipInputValidation: true);

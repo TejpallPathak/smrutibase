@@ -9,27 +9,24 @@ namespace SmrutiBase.GoRegexp;
 /// A pattern read as Go's regexp.Compile reads it (the syntax and errors of RE2, through the ported parser), matched
 /// with Go's meaning by a .NET Regex built from its parse tree: characters are Unicode code points (a surrogate pair
 /// is one), \d \w \s and \b are ASCII, $ without (?m) is only the end of the text, (?i) folds case as Go's
-/// unicode.SimpleFold does, and \p{...} uses Go's Unicode tables. Patterns without \b or \B run on .NET's
-/// NonBacktracking engine, in linear time as Go's; the look-arounds that make up Go's ASCII \b need the backtracking
-/// engine, which gets a time limit.
+/// unicode.SimpleFold does, and \p{...} uses Go's Unicode tables. It runs on .NET's NonBacktracking engine, in linear time
+/// as Go's. The few patterns that this engine can't take or gets wrong (\b, a repeated part that can be empty) are
+/// matched by <see cref="GoRegexNfa"/>, in linear time too.
 /// </summary>
 internal sealed class GoRegex
 {
     private static readonly ConcurrentDictionary<string, GoRegex> Cache = new(StringComparer.Ordinal);
-    private static readonly TimeSpan BacktrackingLimit = TimeSpan.FromSeconds(1);
 
     public string Pattern { get; }
 
-    /// <summary>The .NET pattern this one was turned into.</summary>
-    public string NetPattern { get; }
+    private readonly Regex? _regex;
+    private readonly GoRegexNfa? _nfa;
 
-    private readonly Regex _regex;
-
-    private GoRegex(string pattern, string netPattern, Regex regex)
+    private GoRegex(string pattern, Regex? regex, GoRegexNfa? nfa)
     {
         Pattern = pattern;
-        NetPattern = netPattern;
         _regex = regex;
+        _nfa = nfa;
     }
 
     /// <summary>regexp.Compile; throws GoRegexpException with Go's error text.</summary>
@@ -37,23 +34,15 @@ internal sealed class GoRegex
     {
         if (Cache.TryGetValue(pattern, out var cached)) return cached;
         var tree = GoRegexpParser.Parse(pattern, ParseFlags.Perl);
-        var emitter = new Emitter();
-        emitter.Emit(tree);
-        var net = emitter.ToString();
-        Regex regex;
-        if (!emitter.NeedsLookaround)
+        Regex? regex = null;
+        if (!GoRegexNfa.Needed(tree))
         {
-            try
-            {
-                regex = new Regex(net, RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-            }
-            catch (NotSupportedException)
-            {
-                regex = new Regex(net, RegexOptions.Multiline | RegexOptions.CultureInvariant, BacktrackingLimit);
-            }
+            var emitter = new Emitter();
+            emitter.Emit(tree);
+            try { regex = new Regex(emitter.ToString(), RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking); }
+            catch (NotSupportedException) { /* it would get too large for that engine */ }
         }
-        else regex = new Regex(net, RegexOptions.Multiline | RegexOptions.CultureInvariant, BacktrackingLimit);
-        var compiled = new GoRegex(pattern, net, regex);
+        var compiled = new GoRegex(pattern, regex, regex is null ? new GoRegexNfa(tree) : null);
         if (Cache.Count > 1000) Cache.Clear();
         Cache[pattern] = compiled;
         return compiled;
@@ -86,27 +75,14 @@ internal sealed class GoRegex
         }
     }
 
-    /// <summary>Regexp.MatchString. A backtracking match that runs out of time counts as no match.</summary>
-    public bool IsMatch(string s)
-    {
-        try
-        {
-            return _regex.IsMatch(s);
-        }
-        catch (RegexMatchTimeoutException)
-        {
-            return false;
-        }
-    }
+    /// <summary>Regexp.MatchString.</summary>
+    public bool IsMatch(string s) => _regex?.IsMatch(s) ?? _nfa!.IsMatch(s);
 
     // ---- the .NET pattern ----
 
     private sealed class Emitter
     {
         private readonly StringBuilder _b = new();
-        public bool NeedsLookaround;
-
-        private const string Word = "[0-9A-Za-z_]";
 
         public override string ToString() => _b.ToString();
 
@@ -152,15 +128,6 @@ internal sealed class GoRegex
                     break;
                 case Op.EndText:
                     _b.Append(@"\z");
-                    break;
-                case Op.WordBoundary:
-                    NeedsLookaround = true;
-                    _b.Append($"(?:(?<={Word})(?!{Word})|(?<!{Word})(?={Word}))");
-                    break;
-                case Op.NoWordBoundary:
-                    NeedsLookaround = true;
-                    // never between the two UTF-16 units of one character, where Go has no place to look at
-                    _b.Append($@"(?:(?<={Word})(?={Word})|(?<!{Word})(?!{Word})(?!(?<=[\uD800-\uDBFF])[\uDC00-\uDFFF]))");
                     break;
                 case Op.Capture:
                     _b.Append("(?:");

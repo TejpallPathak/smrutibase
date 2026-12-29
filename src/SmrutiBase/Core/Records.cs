@@ -20,7 +20,7 @@ public sealed partial class Rec : IModel
     // The values as last written by the model layer; null until then (the original values are the stored ones).
     private object?[]? _saved;
 
-    public string Id => (string)Values[Collection.ColumnIndex["id"]]!;
+    public string Id => Collection.ColumnIndex.TryGetValue("id", out var i) ? (string)Values[i]! : "";
 
     /// <summary>True until the record is first written (PocketBase's <c>IsNew()</c>): <see cref="New"/> makes one.</summary>
     public bool IsNew { get; private set; }
@@ -183,7 +183,7 @@ public sealed partial class Rec : IModel
     {
         var values = (object?[])(_original ?? Values).Clone();
         var original = new Rec(Collection, values);
-        original.IsNew = !(values[Collection.ColumnIndex["id"]] is string { Length: > 0 });
+        original.IsNew = original.Id is not { Length: > 0 };
         return original;
     }
 
@@ -309,7 +309,8 @@ public sealed partial class Rec : IModel
 
     /// <summary>
     /// PocketBase's JSONField.PrepareValue for a string: null/true/false, numbers, quoted strings, arrays and objects
-    /// that are valid JSON stay as they are; any other text (the empty string too) becomes a JSON string.
+    /// that are valid JSON stay as they are; any other text (the empty string too) is quoted with Go's strconv.Quote. That writes a
+    /// control character as \x07, which no JSON has: the check of the field then refuses the text, as PocketBase's does.
     /// </summary>
     internal static string? JsonFieldValue(string? s)
     {
@@ -317,7 +318,7 @@ public sealed partial class Rec : IModel
         if (s.Length == 0) return "\"\"";
         if (s is "null" or "true" or "false") return s;
         if ((char.IsAsciiDigit(s[0]) || s[0] is '-' or '"' or '[' or '{') && IsValidJson(s)) return s;
-        return Json.Write(w => w.WriteStringValue(s));
+        return GoJsonV1.QuoteBytes(System.Text.Encoding.UTF8.GetBytes(s));
     }
 
     internal static bool IsValidJson(string s)
@@ -671,14 +672,27 @@ internal sealed class RecordStore(Db db)
 /// <summary>Writes records exactly as PocketBase does: alphabetical keys, hidden fields removed, optional expand and ?fields= picking.</summary>
 internal static class RecordJson
 {
+    // How deep the records being written on this thread are inside each other (in "expand" or custom data): each takes
+    // stack, and a record that a hook put into itself, directly or through others, has no end.
+    [ThreadStatic] private static int t_inside;
+
+    private static void Enter()
+    {
+        if (t_inside >= 200) throw new NotSupportedException("json: cannot marshal from Go core.Record: exceeded max depth");
+        t_inside++;
+    }
+
     public static void Write(Utf8JsonWriter w, Rec rec, AuthInfo? viewer, Picker? picker = null)
     {
         if (rec.Visibility is not null || rec.EmailVisibilityOverride is not null || rec.ExportCustomData)
         {
-            WriteCustomized(w, rec, viewer, picker);
+            Enter();
+            try { WriteCustomized(w, rec, viewer, picker); }
+            finally { t_inside--; }
             return;
         }
         var c = rec.Collection;
+        rec.RefuseBrokenJson();
         var superuser = viewer?.IsSuperuser == true;
         var expand = rec.Expand is null ? default : picker?.For("expand") ?? Picker.Pick.Whole;
         var expandPending = expand.Keep;
@@ -750,6 +764,7 @@ internal static class RecordJson
                 if (!c.ColumnIndex.ContainsKey(key) && key is not ("collectionId" or "collectionName" or "expand")) keys.Add(key);
         keys.Sort(StringComparer.Ordinal);
 
+        rec.RefuseBrokenJson();
         w.WriteStartObject();
         foreach (var key in keys)
         {
@@ -776,9 +791,9 @@ internal static class RecordJson
                 if (pick.IsWhole)
                 {
                     w.WritePropertyName(key);
-                    WriteAny(w, value, viewer);
+                    WriteOwn(w, value, viewer, key);
                 }
-                else WritePicked(w, key, pick, x => { x.WritePropertyName(key); WriteAny(x, value, viewer); });
+                else WritePicked(w, key, pick, x => { x.WritePropertyName(key); WriteOwn(x, value, viewer, key); });
                 continue;
             }
             var f = c.Columns[i];
@@ -792,46 +807,34 @@ internal static class RecordJson
         w.WriteEndObject();
     }
 
-    /// <summary>A custom data value as Go's json writes it: maps with sorted keys, Go's float format, records as their JSON.</summary>
-    internal static void WriteAny(Utf8JsonWriter w, object? value, AuthInfo? viewer = null)
+    // A value that a program put into a record itself (its custom data, SetExpand), as Go's json writes it: with an error for
+    // what JSON doesn't have and for an object that contains itself. `path` is where it is, for that error.
+    private static void WriteOwn(Utf8JsonWriter w, object? value, AuthInfo? viewer, params ReadOnlySpan<string> path)
     {
         switch (value)
         {
             case null: w.WriteNullValue(); return;
             case string str: w.WriteStringValue(str); return;
             case bool b: w.WriteBooleanValue(b); return;
-            case long or int or short or sbyte or byte or ushort or uint: w.WriteNumberValue(Convert.ToInt64(value, CultureInfo.InvariantCulture)); return;
-            case ulong ul: w.WriteNumberValue(ul); return;
-            case double or float or decimal:
-                var d = Convert.ToDouble(value, CultureInfo.InvariantCulture);
-                if (double.IsFinite(d)) w.WriteRawValue(GoFloat.Json(d), skipInputValidation: true);
-                else w.WriteNullValue();
-                return;
-            case System.Text.Json.Nodes.JsonNode node: node.WriteTo(w); return;
-            case JsonElement el: el.WriteTo(w); return;
+            case long or int: w.WriteNumberValue(Convert.ToInt64(value, CultureInfo.InvariantCulture)); return;
+            case double d when double.IsFinite(d): w.WriteRawValue(GoFloat.Json(d), skipInputValidation: true); return;
             case Rec rec: Write(w, rec, viewer); return;
-            case byte[] bytes: w.WriteBase64StringValue(bytes); return;
-            case System.Collections.IDictionary map:
-                var entries = new List<(string Key, object? Value)>();
-                foreach (System.Collections.DictionaryEntry entry in map)
-                    entries.Add((Convert.ToString(entry.Key, CultureInfo.InvariantCulture) ?? "", entry.Value));
-                entries.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
-                w.WriteStartObject();
-                foreach (var (k, v) in entries)
-                {
-                    w.WritePropertyName(k);
-                    WriteAny(w, v, viewer);
-                }
-                w.WriteEndObject();
-                return;
-            case System.Collections.IEnumerable list:
-                w.WriteStartArray();
-                foreach (var item in list) WriteAny(w, item, viewer);
-                w.WriteEndArray();
-                return;
-            // Go's own kinds of values (times, points, raw JSON, spans), as their MarshalJSON writes them
-            default: w.WriteRawValue(GoJsonWriter.TryMarshal(value) ?? "null", skipInputValidation: true); return;
         }
+        var (whole, start) = (value, 0);
+        for (var i = path.Length - 1; i >= 0; i--)
+        {
+            whole = new Dictionary<string, object?>(StringComparer.Ordinal) { [path[i]] = whole };
+            start += OAuth2.GoJson.QuoteV2(path[i]).Length + 2; // {"key":
+        }
+        var json = GoJsonWriter.TryMarshal(whole, null, v => v switch
+        {
+            Rec rec => new GoJsonRaw(GoJsonWriter.Text(x => Write(x, rec, viewer))),
+            System.Text.Json.Nodes.JsonNode node => new GoJsonRaw(GoJsonWriter.Text(x => node.WriteTo(x))),
+            JsonElement el => new GoJsonRaw(GoJsonWriter.Text(x => el.WriteTo(x))),
+            decimal m => (double)m,
+            _ => v,
+        }, out var error) ?? throw new NotSupportedException(error);
+        w.WriteRawValue(json.AsSpan(start, json.Length - start - path.Length), skipInputValidation: true);
     }
 
     // The signed-in record itself. By id: a realtime client keeps the collection that was cached when it signed in.
@@ -839,6 +842,13 @@ internal static class RecordJson
 
     // `picker` holds the fields wanted under "expand", null for all of it.
     private static void WriteExpand(Utf8JsonWriter w, Rec rec, AuthInfo? viewer, Picker? picker)
+    {
+        Enter();
+        try { WriteExpanded(w, rec, viewer, picker); }
+        finally { t_inside--; }
+    }
+
+    private static void WriteExpanded(Utf8JsonWriter w, Rec rec, AuthInfo? viewer, Picker? picker)
     {
         w.WriteStartObject("expand");
         foreach (var (name, value) in rec.Expand!.OrderBy(x => x.Key, StringComparer.Ordinal))
@@ -859,7 +869,7 @@ internal static class RecordJson
             else
             {
                 // what a program put there itself (SetExpand)
-                WritePicked(w, name, pick, x => { x.WritePropertyName(name); WriteAny(x, value, viewer); });
+                WritePicked(w, name, pick, x => { x.WritePropertyName(name); WriteOwn(x, value, viewer, "expand", name); });
             }
         }
         w.WriteEndObject();
@@ -1021,7 +1031,11 @@ internal sealed class Payload : IDisposable
         // Go decodes XML into the route's struct by its Go field names, and fails for the routes that take a map. No client
         // of this API sends any, so it is a body that can't be read here, with the same answer.
         if (type.StartsWith("text/xml", StringComparison.Ordinal) || type.StartsWith("application/xml", StringComparison.Ordinal))
-            throw new BodyLoadException("XML syntax error: the API takes JSON or form bodies");
+        {
+            var (buffer, length) = await ReadAllAsync(ctx.Request.Body, ctx.RequestAborted);
+            _rented = buffer;
+            throw new BodyLoadException(buffer.AsSpan(0, length).Contains((byte)'<') ? "XML syntax error: the API takes JSON or form bodies" : "EOF");
+        }
         if (!type.StartsWith("multipart/form-data", StringComparison.Ordinal) && !type.StartsWith("application/x-www-form-urlencoded", StringComparison.Ordinal))
             throw ApiException.Create(400, "Unsupported Content-Type");
 

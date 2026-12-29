@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace SmrutiBase.Tests;
 
@@ -66,7 +69,7 @@ public class BackupZipTests
             SpinWait.SpinUntil(() => zip.Has("small.txt") || delete.IsCompleted);
             if (!zip.Has("small.txt"))
             {
-                await Assert.ThrowsAsync<InvalidOperationException>(() => delete);
+                await Assert.ThrowsAsync<BackupService.ZipClosedException>(() => delete);
                 await walk;
                 continue;
             }
@@ -101,4 +104,89 @@ public class BackupZipTests
         zip.Close();
         Assert.NotNull(zip.Failure);
     }
+
+    // Windows refuses a file with "access is denied" from the moment somebody deletes it until everybody who has it open
+    // lets it go. A backup that met this moment failed, about once in 25 on a busy computer.
+    [Fact]
+    public async Task A_file_or_folder_that_is_just_being_deleted_is_left_out()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("only Windows refuses a file that is being deleted");
+            return;
+        }
+        using var dir = new TempDir();
+        var data = Directory.CreateDirectory(dir.File("data")).FullName;
+        foreach (var name in new[] { "a.txt", "b.txt", "z.txt" }) File.WriteAllText(Path.Combine(data, name), name);
+        Directory.CreateDirectory(Path.Combine(data, "c"));
+        using (var zip = new BackupService.ZipWriter(dir.File("backup.zip")))
+        {
+            var file = BeingDeleted(Path.Combine(data, "b.txt"));
+            var folder = BeingDeleted(Path.Combine(data, "c"));
+            Assert.Throws<UnauthorizedAccessException>(() => File.OpenRead(Path.Combine(data, "b.txt")));
+            Assert.Throws<UnauthorizedAccessException>(() => Directory.GetFileSystemEntries(Path.Combine(data, "c")));
+            var walk = Task.Run(() => BackupService.CopyDirToZip(zip, data, "", [], new ConcurrentDictionary<string, byte>()));
+            SpinWait.SpinUntil(() => zip.Has("a.txt"));
+            await Task.Delay(50);
+            file.Dispose(); // gone now
+            await Task.Delay(50);
+            folder.Dispose();
+            await walk;
+            zip.Close();
+            Assert.Null(zip.Failure);
+        }
+        using var read = ZipFile.OpenRead(dir.File("backup.zip"));
+        Assert.Equal(["a.txt", "z.txt"], read.Entries.Select(e => e.FullName).Order());
+    }
+
+    [Fact]
+    public void A_file_that_is_in_the_zip_already_may_be_in_the_middle_of_its_deletion()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("only Windows refuses a file that is being deleted");
+            return;
+        }
+        using var dir = new TempDir();
+        var path = dir.File("a.txt");
+        File.WriteAllText(path, "a");
+        using var zip = new BackupService.ZipWriter(dir.File("backup.zip"));
+        zip.CopyFile(path, "a.txt"); // by the request that deletes it
+        using (BeingDeleted(path)) zip.CopyFile(path, "a.txt"); // by the walk, or by a second request
+        Assert.Null(zip.Failure);
+    }
+
+    [Fact]
+    public void A_file_without_the_right_to_read_it_still_makes_the_backup_fail()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("the test takes the right away as Windows does");
+            return;
+        }
+        using var dir = new TempDir();
+        var path = dir.File("a.txt");
+        File.WriteAllText(path, "a");
+        using var zip = new BackupService.ZipWriter(dir.File("backup.zip"));
+        using (BeingDeleted(path)) // for good: nobody lets it go
+            Assert.Throws<UnauthorizedAccessException>(() => zip.CopyFile(path, "a.txt"));
+    }
+
+    /// <summary>Marks a file or an empty folder as deleted; it is gone when the handle is closed.</summary>
+    private static SafeFileHandle BeingDeleted(string path)
+    {
+        const uint delete = 0x00010000, shareAll = 7, openExisting = 3, backupSemantics = 0x02000000;
+        const int fileDispositionInfo = 4;
+        var handle = CreateFile(path, delete, shareAll, 0, openExisting, backupSemantics, 0);
+        Assert.False(handle.IsInvalid);
+        byte yes = 1;
+        Assert.True(SetFileInformationByHandle(handle, fileDispositionInfo, ref yes, 1));
+        return handle;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode)]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref byte info, uint size);
 }

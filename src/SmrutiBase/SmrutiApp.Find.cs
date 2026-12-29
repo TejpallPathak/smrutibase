@@ -159,6 +159,8 @@ public sealed partial class SmrutiApp
         {
             case null: return column + " IS NULL";
             case string or byte[]: return column + "=" + p.Add(value);
+            // a date as the date fields store it
+            case GoInstant or DateTime or DateTimeOffset: return column + "=" + p.Add(GoDate.Format(GoDate.ParseDateTime(value)));
             case System.Collections.IEnumerable items:
                 var names = new List<string>();
                 foreach (var item in items) names.Add(p.Add(GoCast.Plain(item)));

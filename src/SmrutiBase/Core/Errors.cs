@@ -204,6 +204,9 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
     /// <summary>A 404 for a collection that wasn't found: PocketBase passes the finder's sql.ErrNoRows, which the request log keeps.</summary>
     internal static ApiException CollectionNotFound(string message = "The requested resource wasn't found.") =>
         new(404, message) { Details = "sql: no rows in result set" };
+
+    /// <summary>A 404 for a record that wasn't found, or whose rule doesn't let the request see it; the log keeps the finder's error.</summary>
+    internal static ApiException RecordNotFound(string details = "sql: no rows in result set") => new(404, "The requested resource wasn't found.") { Details = details };
     public static ApiException Forbidden(string message = "Only superusers can perform this action.") => new(403, message);
     public static ApiException Unauthorized(string message = "The request requires valid record authorization token.") => new(401, message);
 
@@ -235,6 +238,9 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
     /// </summary>
     internal string? DetailsJson { get; set; }
 
+    /// <summary>The failed checks came inside another error (<see cref="ValidationException.Joined"/>): the log then has them as "data", beside their text.</summary>
+    internal bool Joined { get; init; }
+
     /// <summary>
     /// The error's raw data as PocketBase's request log keeps it ("details"): the underlying error's text, or the
     /// failed checks as ozzo-validation writes them ({field: the validator's own text}, nested for nested errors), or null.
@@ -250,7 +256,13 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
         else if (Fields is { Count: > 0 })
         {
             w.WriteStartObject(key);
+            if (Joined) w.WriteStartObject("data");
             foreach (var (name, error) in Fields.OrderBy(x => x.Key, StringComparer.Ordinal)) w.WriteString(name, GoErrorText.Raw(error));
+            if (Joined)
+            {
+                w.WriteEndObject();
+                w.WriteString("raw", GoErrorText.Join(Fields));
+            }
             w.WriteEndObject();
         }
         else if (Tree is { IsEmpty: false } tree)
@@ -272,7 +284,7 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
     {
         if (Find<ApiException>(error) is { } api) return api;
         if (Find<ValidationException>(error) is { } invalid)
-            return invalid.Tree is { } tree ? new ApiException(400, message, tree: tree) : new ApiException(400, message, invalid.Errors);
+            return invalid.Tree is { } tree ? new ApiException(400, message, tree: tree) : new ApiException(400, message, invalid.Errors) { Joined = invalid.Joined };
         return null;
 
         static T? Find<T>(Exception e) where T : Exception => e switch

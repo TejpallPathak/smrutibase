@@ -356,9 +356,9 @@ internal static partial class RecordsApi
         }
         catch (Exception ex) when (ex is FilterException or StoredValueException or Microsoft.Data.Sqlite.SqliteException)
         {
-            throw ApiException.NotFound();
+            throw ApiException.RecordNotFound(ex is Microsoft.Data.Sqlite.SqliteException sqlite ? Views.SqliteMessage(sqlite) : ex.Message);
         }
-        return found.Count == 1 ? found[0] : throw ApiException.NotFound();
+        return found.Count == 1 ? found[0] : throw ApiException.RecordNotFound();
     }
 
     /// <summary>
@@ -509,7 +509,7 @@ internal static partial class RecordsApi
         // Like PocketBase: fetch without the rule, resolve the body's modifiers against it, then re-fetch with the rule.
         var plain = new SqlQuery();
         plain.Wheres.Add(Sql.Col(c.Name, "id") + " = " + plain.P.Add(id));
-        var existing = s.Records.Query(c, plain, 1, 0).FirstOrDefault() ?? throw ApiException.NotFound();
+        var existing = s.Records.Query(c, plain, 1, 0).FirstOrDefault() ?? throw ApiException.RecordNotFound();
         var rec = existing.Clone();
 
         if (given is null) await CheckUploadsAsync(e, c);

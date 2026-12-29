@@ -135,8 +135,9 @@ if ('pr' in args) {
         step('frontends-build', 'node', ['build.mjs'], join(root, 'tests/frontends')).then((ready) => ready && step('frontends', 'node', ['run.mjs'], join(root, 'tests/frontends'))),
       ]);
     };
-    await Promise.all([suites(), node('probes', 'tests/probe/run.mjs', '--alone=no').then(cleanCopy)]);
-    await node('probes-alone', 'tests/probe/run.mjs', '--alone=only');
+    // everything at once keeps the computer busy, and one on battery is three times slower: only a test that hangs is stopped
+    await Promise.all([suites(), node('probes', 'tests/probe/run.mjs', '--alone=no', '--patience=4').then(cleanCopy)]);
+    await node('probes-alone', 'tests/probe/run.mjs', '--alone=only', '--patience=4');
     await node('steady', 'tools/steady.mjs', '--changed', '--rounds=6'); // new and changed tests again, on few CPUs
   }
   const failed = results.filter((r) => !r.ok).map((r) => r.name);

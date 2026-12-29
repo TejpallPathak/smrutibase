@@ -8,6 +8,7 @@ public sealed partial class SmrutiApp
     {
         await new MigrationsRunner(this, Migrations.System).UpAsync();
         if (PocketBaseData.MadeBy(this)) await new MigrationsRunner(this, PocketBaseData.Migrations).UpAsync();
+        else await PocketBaseData.MarkAppliedAsync(this);
     }
 
     /// <summary>Applies the pending app migrations (<see cref="Migrations.App"/>).</summary>

@@ -95,6 +95,32 @@ public class GoRegexpTests
         Assert.Equal(87, cases.Count);
         Assert.Contains(cases, c => !c[2].GetBoolean());
         Assert.All(cases, c => Assert.Equal(c[2].GetBoolean(), GoRegex.Compile(c[0].GetString()!).IsMatch(c[1].GetString()!)));
+        Assert.All(cases, c => Assert.Equal(c[2].GetBoolean(), Exact(c[0].GetString()!).IsMatch(c[1].GetString()!)));
+    }
+
+    // The matcher that only some patterns need, for any pattern.
+    private static GoRegexNfa Exact(string pattern) => new(GoRegexpParser.Parse(pattern, ParseFlags.Perl));
+
+    /// <summary>What .NET's own Regex gets wrong (its (?:b+|){2} doesn't match an empty text), or never ends on.</summary>
+    [Theory]
+    [InlineData("^(b+|)+$", "", true)]
+    [InlineData("^(b+|)+$", "bb", true)]
+    [InlineData("^(b+|)+$", "a", false)]
+    [InlineData("^(b+|){2}$", "", true)]
+    [InlineData("^(aa|a|(x)?){2}b$", "b", true)]
+    [InlineData(@"(?s)\b*\n?\b+$", "Éb_ ", false)]
+    [InlineData(@"(?s)\b*\n?\b+$", "Éb_", true)]
+    [InlineData("^(a*)*$", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab", false)]
+    [InlineData(@"^(\b\w+\b ?)*$", "one two three four five six seven eight nine ten!", false)]
+    [InlineData("^(|a){1000}$", "a", true)]
+    [InlineData(@"\B", "😀", true)]
+    [InlineData(@"^\B.\B$", "😀", true)]
+    [InlineData("(?m)^(|x)+$", "a\n\nb", true)]
+    [InlineData("(?i)^(k|)+$", "K\u212Ak", true)]
+    public void Matches_what_dotNET_gets_wrong(string pattern, string text, bool matches)
+    {
+        Assert.Equal(matches, GoRegex.Compile(pattern).IsMatch(text));
+        Assert.Equal(matches, Exact(pattern).IsMatch(text));
     }
 
     /// <summary>RE2's search tests: each pattern on each text of its block, for a part of the text and for all of it.</summary>
@@ -117,11 +143,14 @@ public class GoRegexpTests
                     continue;
                 }
                 var (part, whole) = (GoRegex.Compile(pattern), GoRegex.Compile(@"\A(?:" + pattern + @")\z"));
+                var (exactPart, exactWhole) = (Exact(pattern), Exact(@"\A(?:" + pattern + @")\z"));
                 for (var i = 0; i < texts.Count; i++)
                 {
                     if (texts[i] is not { } text || results[i] == '-') continue;
                     searches += 2;
                     var got = (whole.IsMatch(text) ? 1 : 0) + (part.IsMatch(text) ? 2 : 0);
+                    var exact = (exactWhole.IsMatch(text) ? 1 : 0) + (exactPart.IsMatch(text) ? 2 : 0);
+                    if (exact != results[i] - '0') wrong.Add($"exactly: {pattern} on {JsonSerializer.Serialize(text)}: {exact}, not {results[i]}");
                     if (got != results[i] - '0') wrong.Add($"{pattern} on {JsonSerializer.Serialize(text)}: {got}, not {results[i]}");
                 }
             }

@@ -111,7 +111,7 @@ routerAdd("POST", "/cmd", (e) => {
   try {
     const auth = await (await fetch(srv.url + '/api/collections/_superusers/auth-with-password', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identity: srv.email, password: srv.password }) })).json();
     for (const [name, code] of Object.entries(cases)) {
-      const res = await fetch(srv.url + '/cmd', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ W, node: process.execPath, me, code }), signal: AbortSignal.timeout(30_000) });
+      const res = await fetch(srv.url + '/cmd', { method: 'POST', headers: { 'content-type': 'application/json', authorization: auth.token }, body: JSON.stringify({ W, node: process.execPath, me, code }), signal: AbortSignal.timeout(120_000) });
       console.log(`${name}:\n    ${mask(await res.text())}`);
     }
   } finally {

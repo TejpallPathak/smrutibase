@@ -21,6 +21,8 @@
     <ProjectReference Include="..\SmrutiBase\SmrutiBase.csproj" />
     <!-- JavaScript hooks (sb_hooks), PocketBase's jsvm plugin on QuickJS-ng. -->
     <ProjectReference Include="..\SmrutiBase.Jsvm\SmrutiBase.Jsvm.csproj" />
+    <!-- which release archive "smrutibase update" takes -->
+    <AssemblyMetadata Include="RuntimeIdentifier" Value="$(RuntimeIdentifier)" />
   </ItemGroup>
 
   <!-- Windows: SQLite linked into smrutibase.exe, so it is one file (decision D1, docs/TASKS.md), from

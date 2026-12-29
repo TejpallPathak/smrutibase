@@ -60,6 +60,8 @@ function main() {
   const stamp = createHash('sha256')
     .update(readFileSync(join(here, 'quickjs', 'VERSION')))
     .update(readFileSync(join(here, 'quickjs', 'engine.c')))
+    .update(readFileSync(join(here, 'quickjs', 'collate.c')))
+    .update(readFileSync(join(here, 'quickjs', 'collate-tables.h')))
     .update(readFileSync(join(here, 'quickjs', 'glue.c')))
     .update(readFileSync(script))
     .update(cflags)

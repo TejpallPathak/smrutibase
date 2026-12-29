@@ -67,7 +67,12 @@ internal static class UtilBinds
         _ => null,
     };
 
-    static void UnmarshalJson(JsVm vm, JsonElement json, object? dst)
+    /// <summary>Whether Go has a pointer to the value, which a body can be decoded into: a plain JavaScript value is a copy.</summary>
+    internal static bool IsModel(object? dst) =>
+        dst is Collection or Rec or AppSettings or Field or List<Field> or DbxStruct or GoSlice or GoPtr or Mail.MailMessage || (dst is not null && PartForm(dst) is not null);
+
+    /// <param name="exact">Whether names must have the same case as the fields; not so in a request's body.</param>
+    internal static void UnmarshalJson(JsVm vm, JsonElement json, object? dst, bool exact = true)
     {
         if (json.ValueKind == JsonValueKind.Null) return; // null leaves a pointer's target as it is
         void Check(GoShape shape)
@@ -95,10 +100,10 @@ internal static class UtilBinds
                 CollectionBinds.SetFields(list, json);
                 break;
             case DbxStruct model:
-                RequestBinds.DecodeJson(model, json, exact: true);
+                RequestBinds.DecodeJson(model, json, exact);
                 break;
             case GoSlice slice:
-                RequestBinds.DecodeSlice(slice, json);
+                RequestBinds.DecodeSlice(slice, json, exact);
                 break;
             case GoPtr pointer:
                 RequestBinds.DecodePointer(pointer, json);

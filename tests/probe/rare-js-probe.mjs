@@ -728,7 +728,7 @@ try {
     const [out, err] = [server.stdout().length, server.stderr().length];
     const res = await fetch(server.url + '/run', {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: su.authStore.token }, body: JSON.stringify({ code: block.slice(end + 1) }),
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(120_000),
     });
     const text = await res.text();
     let lines;

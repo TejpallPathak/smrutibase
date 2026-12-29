@@ -54,6 +54,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="SmrutiBase.Jsvm" />
     <InternalsVisibleTo Include="SmrutiBase.Tests" />
+    <!-- the prebuilt program, whose update command is made of the library's parts -->
+    <InternalsVisibleTo Include="smrutibase" />
   </ItemGroup>
 
   <ItemGroup>

@@ -362,7 +362,8 @@ public static partial class Apis
             }
             finally
             {
-                if (error is not null || e.Get(SkipSuccessActivityLogKey) is null) await e.App.State.Logs.AddAsync(e, start, error);
+                // an answer of 400 or more is logged there too, also one that was written without an error
+                if (error is not null || e.Get(SkipSuccessActivityLogKey) is null || e.Status is < 200 or >= 400) await e.App.State.Logs.AddAsync(e, start, error);
             }
         },
     };
