@@ -57,6 +57,8 @@ export async function step(p, r, i) {
   } else if (act === 'import') {
     const list = Array.from({ length: 1 + r.int(3) }, (_, k) => ({ id: `imported${String(i).padStart(5, '0')}${String(k).padStart(2, '0')}`, ...collection(r, p, `${name}i${k}`) }));
     const x = await p.send({ method: 'PUT', path: '/api/collections/import', as: 'su', body: { collections: r.chance(0.95) ? list : r.pick([null, [], 'x', {}]), deleteMissing: false } });
+    // PocketBase goes on with the collections of an import that failed until the next save; SmrutiBase reads them again
+    if (x.pb.status >= 400) await p.send({ method: 'PATCH', path: '/api/collections/users', as: 'su', body: {} }, { check: false });
     if (x.pb.status < 300 || x.sb.status < 300) await forget(list.map((c) => c.name));
   } else if (act === 'view') await p.send({ path: `/api/collections/${r.pick([...p.own, 'nope', 'docs', '_superusers', 'users'])}`, as: 'su' });
   else if (act === 'list') await p.send({ path: `/api/collections?${r.pick(['', "filter=type='base'", 'sort=-name', 'sort=type,name', 'filter=system=true', "filter=name~'c'%26%26type!='view'", 'filter=nope=1', 'fields=name', 'perPage=2&page=2', 'sort=nope', 'filter=created>1'])}`, as: 'su' }, { normal: sorted });
