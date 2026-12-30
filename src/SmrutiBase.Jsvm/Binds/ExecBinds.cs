@@ -165,12 +165,12 @@ internal static class ExecBinds
         new("waitDelay", (vm, s) => vm.ToJs(new GoDurationValue(C(s).WaitDelay)), (vm, s, v) => C(s).WaitDelay = SecurityBinds.GoInt64(vm, v)),
     ],
     [
-        new("combinedOutput", 0, (vm, s, _) => vm.NewByteSlice(Output(() => C(s).CombinedOutput()))),
+        new("combinedOutput", 0, (vm, s, _) => vm.NewByteSlice(Output(() => Blocked(C(s).CombinedOutput)))),
         new("environ", 0, (vm, s, _) => vm.ToJs(C(s).Environ())),
-        new("output", 0, (vm, s, _) => vm.NewByteSlice(Output(() => C(s).Output()))),
+        new("output", 0, (vm, s, _) => vm.NewByteSlice(Output(() => Blocked(C(s).Output)))),
         new("run", 0, (_, s, _) =>
         {
-            C(s).Run();
+            using (BlockedThreads.Enter()) C(s).Run();
             return JSValue.Undefined;
         }),
         new("start", 0, (_, s, _) =>
@@ -184,12 +184,17 @@ internal static class ExecBinds
         new("string", 0, (vm, s, _) => vm.NewString(C(s).String())),
         new("wait", 0, (_, s, _) =>
         {
-            C(s).Wait();
+            using (BlockedThreads.Enter()) C(s).Wait();
             return JSValue.Undefined;
         }),
     ]);
 
     static GoProcess P(object s) => (GoProcess)s;
+
+    static T Blocked<T>(Func<T> wait)
+    {
+        using (BlockedThreads.Enter()) return wait();
+    }
 
     // *os.Process
     static readonly GoType ProcessType = new("os.Process",
@@ -216,7 +221,10 @@ internal static class ExecBinds
             else P(s).SignalOther();
             return JSValue.Undefined;
         }),
-        new("wait", 0, (vm, s, _) => vm.ToJs(P(s).Wait())),
+        new("wait", 0, (vm, s, _) =>
+        {
+            using (BlockedThreads.Enter()) return vm.ToJs(P(s).Wait());
+        }),
         new("withHandle", 1, (vm, s, a) =>
         {
             var fn = OsBinds.Callback(vm, a, 0, "func(uintptr)");

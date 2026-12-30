@@ -93,7 +93,7 @@ internal static partial class RecordsApi
             try
             {
                 oe.Record = await s.Data.TransactionAsync(() =>
-                    OAuth2Submit(ctx, s, oe.Collection, oe.Record, link, oe.ProviderName, oauth2User, oe.CreateDataElement));
+                    OAuth2Submit(ctx, s, oe.Collection, oe.Record, link, oe.ProviderName, oauth2User, oe.CreateDataJson.Element));
             }
             catch (OAuth2Exception ex) { throw Logged(s, ApiException.BadRequest("Failed to authenticate."), ex); }
 
@@ -589,7 +589,7 @@ internal static class OAuth2Api
         if (HttpMethods.IsHead(ctx.Request.Method)) return Task.CompletedTask;
         var bytes = Encoding.UTF8.GetBytes(html);
         ctx.Response.ContentLength = bytes.Length;
-        return ctx.Response.Body.WriteAsync(bytes).AsTask();
+        return HeldAnswer.WriteAsync(ctx.Response, bytes);
     }
 
     // ---- the avatar ----

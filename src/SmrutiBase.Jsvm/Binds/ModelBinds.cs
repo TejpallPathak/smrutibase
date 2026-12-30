@@ -248,6 +248,7 @@ internal static class ModelBinds
     /// <summary>ozzo-validation's Errors (a failed save's error value): JSON of each field's own text, nested as objects.</summary>
     internal static readonly JsClass<ValidationException> ValidationErrorsClass = new JsClass<ValidationException>("Errors")
         .Method("error", 0, (c, e) => c.Vm.NewString(e.Message))
+        .Stringer(e => e.Message)
         // Go returns the errors that aren't nil as the method's error, which goja throws
         .Action("filter", 0, (_, e) => throw e)
         .MarshalJson(ErrorsJson)
@@ -263,9 +264,15 @@ internal static class ModelBinds
         w.WriteEndObject();
     });
 
-    /// <summary>Any other Go error (a GoError's <c>value</c>): its text.</summary>
+    /// <summary>
+    /// Any other Go error (a GoError's <c>value</c>, the <c>e.error</c> of a hook): its text. An error that a script threw has
+    /// the text and the place that PocketBase logs for it.
+    /// </summary>
     static readonly JsClass<Exception> GoErrorClass = new JsClass<Exception>("error")
-        .Method("error", 0, (c, e) => c.Vm.NewString(e.Message));
+        .Method("error", 0, (c, e) => c.Vm.NewString(TextOf(e)))
+        .Stringer(TextOf);
+
+    static string TextOf(Exception e) => e is ScriptException script ? script.GoText : e.Message;
 
     // Record.PublicExport: the values of what the record's JSON shows
     static Dictionary<string, object?> PublicExport(Rec r)
@@ -681,6 +688,7 @@ internal sealed class JsCallbackPump
     public void Wait(Task task)
     {
         task.ContinueWith(_ => _queue.CompleteAdding(), TaskScheduler.Default);
+        using var blocked = Runtime.BlockedThreads.Enter();
         foreach (var (run, done) in _queue.GetConsumingEnumerable())
         {
             try

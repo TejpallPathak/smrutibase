@@ -205,7 +205,7 @@ internal static class HttpBinds
         .Method("values", 1, (c, h) =>
         {
             var key = c.String(0);
-            return c.Return(h.Hidden(key) ? new List<string>() : h.Headers[key].Select(x => x ?? "").ToList());
+            return h.Hidden(key) || h.Headers[key].Count == 0 ? JSValue.Null : c.Return(h.Headers[key].Select(x => x ?? "").ToList()); // a nil slice
         })
         // a response's headers can't change once it started (Go ignores the change after WriteHeader)
         .Action("set", 2, (c, h) =>

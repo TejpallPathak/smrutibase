@@ -167,7 +167,7 @@ public sealed partial class DbQuery
 }
 
 /// <summary>
-/// A SQLite error from <see cref="DbQuery"/>, worded as PocketBase's SQLite driver (modernc.org/sqlite) words it:
+/// A SQLite error from <see cref="DbQuery"/>, or from the write at the end of a save or delete, worded as PocketBase's SQLite driver (modernc.org/sqlite) words it:
 /// "SQL logic error: near \"SELEC\": syntax error (1)". <see cref="Code"/> is SQLite's extended result code.
 /// </summary>
 public sealed class DbQueryException : Exception

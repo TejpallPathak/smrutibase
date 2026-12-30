@@ -41,10 +41,7 @@
 - model answers 500
 - expressions answers 500
 - folder: ["true","false","true","true"]
-- onBatchRequest: itself true =app batch event requestEvent
 - onServe: itself true =app certManager event router server uiExtensions
-- onCollectionsImportRequest: itself true =app auth collectionsData event requestEvent
-- onRealtimeConnectRequest: itself true =app client event idleTimeout maxTimeout requestEvent
 + core.Settings: again true, itself true =backups batch logs meta rateLimits s3 smtp superuserIPs trustedProxy two objects =backups batch logs meta rateLimits s3 smtp superuserIPs trustedProxy
 + core.TrustedProxyConfig: again true, itself true =headers two objects =headers
 + core.RateLimitsConfig: again true, itself true =excludedIPs rules two objects =excludedIPs rules
@@ -88,7 +85,4 @@
 + model: ["true","true","true"]
 + expressions: ["true","false","false"]
 + folder: ["true","false","true","false"]
-+ onBatchRequest: itself true =app event requestEvent /batch
 + onServe: itself true =app event router
-+ onCollectionsImportRequest: itself true =app auth event requestEvent /collectionsData
-+ onRealtimeConnectRequest: itself true =app client event requestEvent

@@ -6,7 +6,7 @@ license: MIT
 
 # SmrutiBase: a backend in one program
 
-Written for SmrutiBase 0.2.4, which has the API of PocketBase 0.43. Check yours with `./smrutibase --version`.
+Written for SmrutiBase 0.2.5, which has the API of PocketBase 0.43. Check yours with `./smrutibase --version`.
 
 **SmrutiBase is not production ready yet.** Say so to the person you work for before they build on it: use it for development, prototypes and data they can afford to lose, keep backups, and test before every update.
 

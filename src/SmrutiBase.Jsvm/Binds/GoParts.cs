@@ -164,17 +164,23 @@ internal static class GoParts
         string? failed = null;
         error = DbxBinds.EachElement(vm, value, "[]" + goType, (item, i) =>
         {
-            var made = new T();
-            if (Assign(vm, made, item)) list.Add(made);
+            if (Element<T>(vm, item, goType) is { } made) list.Add(made);
             else failed ??= "could not convert array element " + SecurityBinds.GoString(vm, item) + " to []" + goType + " at " + i + ": could not convert " + SecurityBinds.GoString(vm, item) + " to " + goType;
         }) ?? failed;
         return error is null ? list : null;
     }
 
+    // a slice of pointers ("*core.InternalRequest") keeps the objects themselves, any other a copy of each
+    static T? Element<T>(JsVm vm, JSValue value, string goType) where T : class, new()
+    {
+        if (goType[0] == '*' && vm.GetHost(value) is T same) return same;
+        var made = new T();
+        return Assign(vm, made, value) ? made : null;
+    }
+
     /// <summary>The element type of such a list, for the elements a script sets one by one.</summary>
     public static SliceKind Elements<T>(string goType) where T : class, new() => new(goType, (vm, v) =>
     {
-        var made = new T();
-        return Assign(vm, made, v) ? made : throw new JsErrorException(JsErrorKind.TypeError, "Go type conversion error: could not convert " + SecurityBinds.GoString(vm, v) + " to " + goType);
+        return Element<T>(vm, v, goType) ?? throw new JsErrorException(JsErrorKind.TypeError, "Go type conversion error: could not convert " + SecurityBinds.GoString(vm, v) + " to " + goType);
     }, () => new T(), (vm, x) => vm.ToJs(x), l => ((SliceField)l).Items);
 }

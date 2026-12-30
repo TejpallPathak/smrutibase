@@ -26,6 +26,7 @@ internal static class GoErrorText
         ValidationException invalid => Join(invalid.Errors),
         AfterTransactionException late => late.Message,
         AggregateException all => string.Join("\n", all.InnerExceptions.Select(Of)),
+        ScriptException script => script.GoText,
         _ => ex.Message,
     };
 

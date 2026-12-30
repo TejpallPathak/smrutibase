@@ -33,12 +33,13 @@ async function run(area) {
     for (let i = 0; i < steps && performance.now() < end; i++) { p.step = i; await module.step(p, r, i); if (ended(p)) break; }
     if (!p.ended) await module.finish?.(p, r);
     p.took = performance.now() - start;
-  } catch (e) { p.broken = e; } finally { await p.stop(); await module.cleanup?.(); }
+  } catch (e) { p.broken = e; } finally { await p.stop(); }
   return p;
 }
 // an area has two servers: at most ten areas at a time, and no more than there are CPUs
 const results = [], waiting = areas.map((area, i) => [area, i]);
 await Promise.all(Array.from({ length: Math.max(2, Math.min(10, availableParallelism())) }, async () => { for (let next; (next = waiting.shift());) results[next[1]] = await run(next[0]); }));
+for (const m of Object.values(modules)) await m.cleanup?.(); // every area made its hooks folder when it was read, also those that didn't run
 console.log(`Seconds: ${results.map((p) => `${p.area} ${Math.round((p.took ?? 0) / 1000)}`).join(', ')}`);
 let kinds = 0;
 for (const p of results) {

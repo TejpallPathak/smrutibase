@@ -164,7 +164,7 @@ internal static partial class SettingsApi
             try { await s.App.SaveAsync(se.NewSettings); }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                throw ApiException.From(ex, SettingsStore.SaveError) ?? new ApiException(400, SettingsStore.SaveError);
+                throw CollectionsApi.FindValidation(ex) is { } invalid ? ApiException.From(invalid, SettingsStore.SaveError)! : new ApiException(400, SettingsStore.SaveError) { Details = GoErrorText.Of(ex) };
             }
             await RecordsApi.WriteAfterSuccessTx(true, s, () =>
             {

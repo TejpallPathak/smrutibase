@@ -236,7 +236,8 @@ internal static class CoreBinds
         rt.SetFunction("sleep", 1, (v, _, args) =>
         {
             var ms = JsConvert.Int(v, JsVm.Arg(args, 0));
-            if (ms > 0) Thread.Sleep(TimeSpan.FromMilliseconds(ms));
+            if (ms <= 0) return JSValue.Undefined;
+            using (BlockedThreads.Enter()) Thread.Sleep(TimeSpan.FromMilliseconds(ms));
             return JSValue.Undefined;
         });
 
@@ -383,15 +384,20 @@ internal static class CoreBinds
     /// <summary>Waits for a .NET task on the calling thread, as goja's Go calls block the goroutine.</summary>
     public static void Wait(Task task)
     {
-        ScriptThread.Wait(task);
-        task.GetAwaiter().GetResult();
+        if (!task.IsCompleted)
+            using (BlockedThreads.Enter())
+            {
+                ScriptThread.Wait(task);
+                task.GetAwaiter().GetResult();
+            }
+        else task.GetAwaiter().GetResult();
     }
 
     /// <summary>Waits for a .NET task's result on the calling thread.</summary>
     public static T WaitFor<T>(Task<T> task)
     {
-        ScriptThread.Wait(task);
-        return task.GetAwaiter().GetResult();
+        Wait(task);
+        return task.Result;
     }
 
     static string Default(string message, string fallback) => message.Length == 0 ? fallback : message;

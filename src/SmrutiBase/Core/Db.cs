@@ -507,6 +507,12 @@ internal sealed class Db : IDisposable
     }
 }
 
+/// <summary>Several errors as one, as Go's errors.Join gives them: each one's text on a line of its own.</summary>
+internal sealed class JoinedException(params Exception[] errors) : AggregateException(errors)
+{
+    public override string Message => string.Join("\n", InnerExceptions.Select(GoErrorText.Of));
+}
+
 /// <summary>What the handlers that waited for a transaction's end threw: the transaction's result, although its commit stands.</summary>
 internal sealed class AfterTransactionException(IEnumerable<Exception> errors) : AggregateException(errors)
 {

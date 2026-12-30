@@ -545,7 +545,8 @@ internal static class FilterBuilder
     {
         if (!string.IsNullOrEmpty(filter))
         {
-            if (filter.Length > MaxFilterLength) throw new FilterException("max filter length limit reached");
+            // Go counts bytes: a filter in another script reaches the limit with fewer letters
+            if (Encoding.UTF8.GetByteCount(filter) > MaxFilterLength) throw new FilterException("max filter length limit reached");
             q.Wheres.Add(BuildExpr(filter, r));
         }
         if (string.IsNullOrEmpty(sort)) return;
@@ -553,7 +554,7 @@ internal static class FilterBuilder
         if (fields.Count > DefaultSortExprLimit) throw new FilterException("max sort expressions limit reached");
         foreach (var (name, dir) in fields)
         {
-            if (name.Length > MaxSortFieldLength) throw new FilterException("max sort field length limit reached");
+            if (Encoding.UTF8.GetByteCount(name) > MaxSortFieldLength) throw new FilterException("max sort field length limit reached");
             var expr = SortExpr(name, dir, r);
             if (name == "@rowid") expr = Sql.Q(rowidTable) + "." + expr;
             q.Orders.Add(expr);

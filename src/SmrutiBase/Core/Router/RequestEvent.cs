@@ -351,13 +351,13 @@ public class RequestEvent : HookEvent
         }
         if (!Response.HasStarted) Announce(body.Length);
         else if (Response.ContentLength is not null) return Task.CompletedTask;
-        return NoBody ? Task.CompletedTask : Response.Body.WriteAsync(body, HttpContext.RequestAborted).AsTask();
+        return NoBody ? Task.CompletedTask : HeldAnswer.WriteAsync(Response, body, HttpContext.RequestAborted);
     }
 
     private async Task WriteBoth(byte[] first, ReadOnlyMemory<byte> second)
     {
-        await Response.Body.WriteAsync(first, HttpContext.RequestAborted);
-        if (!second.IsEmpty) await Response.Body.WriteAsync(second, HttpContext.RequestAborted);
+        await HeldAnswer.WriteAsync(Response, first, HttpContext.RequestAborted);
+        if (!second.IsEmpty) await HeldAnswer.WriteAsync(Response, second, HttpContext.RequestAborted);
     }
 
     // 205 too: .NET refuses to send one there

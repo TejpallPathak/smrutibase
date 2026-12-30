@@ -284,7 +284,7 @@ internal static partial class RecordsApi
         await s.App.RecordRequestEmailChangeRequestHook.Trigger(new RecordRequestEmailChangeRequestEvent(e, c, record, newEmail), async ce =>
         {
             try { await Mailer.SendRecordChangeEmailAsync(s, ce.Record, ce.NewEmail); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { throw ApiException.BadRequest("Failed to request email change."); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { throw ApiException.From(ex, "Failed to request email change.") ?? new ApiException(400, "Failed to request email change.") { Details = GoErrorText.Of(ex) }; }
             await WriteAfterSuccessTx(true, s, () => NoContent(ctx));
         });
     }

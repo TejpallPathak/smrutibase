@@ -65,7 +65,7 @@ export const expected = {
   'file-types': { seconds: 12, lines: 2214 },
   'file-ids': { seconds: 13, lines: 58 },
   fields: { seconds: 2, lines: 137 },
-  files: { seconds: 6, lines: 208, mask: [[/("content-type":"image\/(?:png|jpeg)".*"content-length":)"\d+"(.*"body":"(?:png|jpe?g) )/, '$1"<size>"$2'], [/^(png thumb HEAD: .*"content-length":)"\d+"/, '$1"<size>"']] },
+  files: { seconds: 6, lines: 217, mask: [[/("content-type":"image\/(?:png|jpeg)".*"content-length":)"\d+"(.*"body":"(?:png|jpe?g) )/, '$1"<size>"$2'], [/^(png thumb HEAD: .*"content-length":)"\d+"/, '$1"<size>"']] },
   'filesystem-js': { seconds: 8, lines: 122, why: ["a struct's []byte field is a copy (RESULTS §8)"] },
   'form-body': {
     seconds: 9, lines: 130, mask: [goTrace],
@@ -78,6 +78,7 @@ export const expected = {
   },
   'go-texts-js': { seconds: 6, lines: 609, why: ['a number set in a date field that gives a year past 9999 shows as no date; PocketBase shows it until the record is read again'] },
   'hook-answers-js': { seconds: 10, lines: 181 },
+  'hook-events-js': { seconds: 16, lines: 94, why: ['PocketBase keeps what a hook changes in the collection of a view request, for every later request too'] },
   'hook-requests-js': {
     seconds: 9, lines: 97,
     why: ['HTTP allows no body with a 205, and PocketBase sends one', 'a header with a NUL gets a space for it, and a Content-Type with letters that are not ASCII is refused', 'the type of an answer after writeHeader(204), and the length of a HEAD answer, are there'],
@@ -145,6 +146,8 @@ export const expected = {
   'record-values-js': { seconds: 8, lines: 257 },
   'record-bodies': { seconds: 14, lines: 237 },
   'request-log': { seconds: 33, lines: 547 },
+  connections: { seconds: 12, lines: 72 },
+  'waiting-hooks': { check: true, seconds: 8, lines: 7, args: [] },
   'request-paths': { seconds: 9, lines: 129 },
   rules: { seconds: 7, lines: 204, anyOrder: [/^event payload expand\+fields: /] },
   s3: { seconds: 11, lines: 160, mask: [[/(PUT backups\/.* )size=\d+/, '$1size=<size>']] },

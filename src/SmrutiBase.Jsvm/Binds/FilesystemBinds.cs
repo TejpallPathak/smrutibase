@@ -558,6 +558,7 @@ internal static class FilesystemBinds
     {
         if (vm.GetHost(v) is Stream r) return GoUtf8.Decode(ReadAll(r, max));
         var x = Exported(vm, v);
+        if (x is FieldError error) return GoErrorText.Raw(error);
         if (GoCast.TryToString(x, out var s)) return s;
         return Json(x) ?? "";
     }

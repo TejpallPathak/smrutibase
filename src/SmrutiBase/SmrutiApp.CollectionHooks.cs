@@ -243,7 +243,7 @@ public sealed partial class SmrutiApp
                     errors.Add(new InvalidOperationException($"[{view.Name}] {ex.Message}", ex));
                 }
             }
-            if (errors.Count > 0) throw new AggregateException(string.Join("\n", errors.Select(x => x.Message)), errors);
+            if (errors.Count > 0) throw new JoinedException([.. errors]);
         });
     }
 

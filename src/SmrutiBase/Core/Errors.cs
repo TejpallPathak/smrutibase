@@ -309,7 +309,7 @@ internal static class ErrorWriter
         var buffer = new ArrayBufferWriter<byte>(256);
         using (var w = new Utf8JsonWriter(buffer, GoJsonEncoder.Options)) WriteBody(w, status, message, fields, tree);
         ctx.Response.ContentLength = buffer.WrittenCount;
-        return ctx.Response.Body.WriteAsync(buffer.WrittenMemory).AsTask();
+        return HeldAnswer.WriteAsync(ctx.Response, buffer.WrittenMemory);
     }
 
     /// <summary>The error object itself: {"data":{...},"message":"...","status":N}.</summary>

@@ -42,7 +42,7 @@ internal static partial class BatchApi
         public InternalRequest ToRequest() => new(Method, Url, Headers, Body, Files);
 
         public static Item From(InternalRequest r) =>
-            new() { Method = r.Method, Url = r.Url, Headers = r.Headers ?? new(StringComparer.Ordinal), Body = r.BodyElement, Files = r.Files };
+            new() { Method = r.Method, Url = r.Url, Headers = r.Headers ?? new(StringComparer.Ordinal), Body = r.BodyJson.Element, Files = r.Files };
     }
 
     /// <summary>A batch item failed: <see cref="Error"/> becomes its "response".</summary>
@@ -389,7 +389,7 @@ internal static partial class BatchApi
             {
                 case "POST": await RecordsApi.Create(e, s, collection, payload, writeAfterTx: false); break;
                 case "PATCH": await RecordsApi.Update(e, s, collection, id, payload, writeAfterTx: false); break;
-                default: await RecordsApi.Delete(e, s, collection, id, writeAfterTx: false); break;
+                default: await RecordsApi.Delete(e, s, collection, id, payload, writeAfterTx: false); break;
             }
             return (sub.Response.StatusCode, ((MemoryStream)sub.Response.Body).ToArray());
         }

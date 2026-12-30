@@ -181,13 +181,13 @@ internal sealed class RequestInfoView : IGoJsonMarshaler
         var other => throw new JsErrorException(JsErrorKind.TypeError, "could not convert " + GoTypes.NameOf(other, deref: false) + " to *core.Record"),
     };
 
-    static void Check(JsVm vm, string? error)
+    internal static void Check(JsVm vm, string? error)
     {
         if (error is not null) FilesystemBinds.Fail(vm, error);
     }
 
     // a map[string]any: such a map itself, or a new one with the object's entries
-    static string? AnyMap(JsVm vm, JSValue v, Action<Dictionary<string, object?>?> set)
+    internal static string? AnyMap(JsVm vm, JSValue v, Action<Dictionary<string, object?>?> set)
     {
         if (v.IsNullish) set(null);
         else if (!v.IsObject) return "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]interface {}";

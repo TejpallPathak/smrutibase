@@ -238,7 +238,7 @@ public sealed partial class SmrutiApp
             }
 
             try { await e.Next(); }
-            catch (SqliteException ex) when (RecordStore.UniqueError(c, ex) is { } unique) { throw unique; }
+            catch (DbQueryException ex) when (RecordStore.UniqueError(c, ex) is { } unique) { throw unique; }
         }
         catch (Exception ex)
         {
