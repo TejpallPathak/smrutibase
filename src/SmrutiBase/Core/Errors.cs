@@ -34,8 +34,10 @@ public sealed class ErrorTree
 
     public void Add(string key, FieldError error) => _items.TryAdd(key, error);
 
-    /// <summary>An error item with its own shape (the batch API's {"code","message","response":{...}}), written by <paramref name="write"/> as the value.</summary>
-    internal void AddRaw(string key, Action<Utf8JsonWriter> write) => _items.TryAdd(key, write);
+    /// <summary>An error item with its own shape (the batch API's {"code","message","response":{...}}), written by <paramref name="write"/> as the value; <paramref name="text"/> is the error as text.</summary>
+    internal void AddRaw(string key, string text, Action<Utf8JsonWriter> write) => _items.TryAdd(key, new RawItem(text, write));
+
+    private sealed record RawItem(string Text, Action<Utf8JsonWriter> Write);
 
     public ErrorTree Child(string key)
     {
@@ -64,8 +66,7 @@ public sealed class ErrorTree
         foreach (var (key, value) in _items)
         {
             if (value is ErrorTree t) { if (!t.IsEmpty) parts.Add(key + ": (" + t + ")"); }
-            else if (value is FieldError f) parts.Add(key + ": " + GoErrorText.Raw(f));
-            else parts.Add(key + ": error");
+            else parts.Add(key + ": " + (value is RawItem raw ? raw.Text : GoErrorText.Raw((FieldError)value)));
         }
         return parts.Count == 0 ? "" : string.Join("; ", parts) + ".";
     }
@@ -85,10 +86,10 @@ public sealed class ErrorTree
                 t.WriteMessages(w);
                 w.WriteEndObject();
             }
-            else if (value is Action<Utf8JsonWriter> raw)
+            else if (value is RawItem raw)
             {
                 w.WritePropertyName(key);
-                raw(w);
+                raw.Write(w);
             }
             else w.WriteString(key, GoErrorText.Raw((FieldError)value));
         }
@@ -136,10 +137,10 @@ public sealed class ErrorTree
                 t.WriteContent(w);
                 w.WriteEndObject();
             }
-            else if (value is Action<Utf8JsonWriter> raw)
+            else if (value is RawItem raw)
             {
                 w.WritePropertyName(key);
-                raw(w);
+                raw.Write(w);
             }
             else ErrorWriter.WriteField(w, key, (FieldError)value);
         }
@@ -238,8 +239,11 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
     /// </summary>
     internal string? DetailsJson { get; set; }
 
-    /// <summary>The failed checks came inside another error (<see cref="ValidationException.Joined"/>): the log then has them as "data", beside their text.</summary>
-    internal bool Joined { get; init; }
+    /// <summary>
+    /// The text of the error that the failed checks came in, when there was one around them (several errors joined, or
+    /// <see cref="ValidationException.Joined"/>): the log then has the checks as "data", beside this text as "raw".
+    /// </summary>
+    internal string? Raw { get; init; }
 
     /// <summary>
     /// The error's raw data as PocketBase's request log keeps it ("details"): the underlying error's text, or the
@@ -253,22 +257,18 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
             w.WritePropertyName(key);
             w.WriteRawValue(DetailsJson, skipInputValidation: true);
         }
-        else if (Fields is { Count: > 0 })
+        else if (Fields is { Count: > 0 } || Tree is { IsEmpty: false })
         {
             w.WriteStartObject(key);
-            if (Joined) w.WriteStartObject("data");
-            foreach (var (name, error) in Fields.OrderBy(x => x.Key, StringComparer.Ordinal)) w.WriteString(name, GoErrorText.Raw(error));
-            if (Joined)
+            if (Raw is not null) w.WriteStartObject("data");
+            if (Fields is { Count: > 0 })
+                foreach (var (name, error) in Fields.OrderBy(x => x.Key, StringComparer.Ordinal)) w.WriteString(name, GoErrorText.Raw(error));
+            else Tree!.WriteMessages(w);
+            if (Raw is not null)
             {
                 w.WriteEndObject();
-                w.WriteString("raw", GoErrorText.Join(Fields));
+                w.WriteString("raw", Raw);
             }
-            w.WriteEndObject();
-        }
-        else if (Tree is { IsEmpty: false } tree)
-        {
-            w.WriteStartObject(key);
-            tree.WriteMessages(w);
             w.WriteEndObject();
         }
         else w.WriteNull(key);
@@ -284,7 +284,10 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
     {
         if (Find<ApiException>(error) is { } api) return api;
         if (Find<ValidationException>(error) is { } invalid)
-            return invalid.Tree is { } tree ? new ApiException(400, message, tree: tree) : new ApiException(400, message, invalid.Errors) { Joined = invalid.Joined };
+        {
+            var raw = invalid.Joined || error is AggregateException ? GoErrorText.Of(error) : null;
+            return invalid.Tree is { } tree ? new ApiException(400, message, tree: tree) { Raw = raw } : new ApiException(400, message, invalid.Errors) { Raw = raw };
+        }
         return null;
 
         static T? Find<T>(Exception e) where T : Exception => e switch

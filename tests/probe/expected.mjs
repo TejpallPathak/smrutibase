@@ -78,7 +78,7 @@ export const expected = {
   },
   'go-texts-js': { seconds: 6, lines: 609, why: ['a number set in a date field that gives a year past 9999 shows as no date; PocketBase shows it until the record is read again'] },
   'hook-answers-js': { seconds: 10, lines: 181 },
-  'hook-events-js': { seconds: 16, lines: 94, why: ['PocketBase keeps what a hook changes in the collection of a view request, for every later request too'] },
+  'hook-events-js': { seconds: 18, lines: 114, why: ['PocketBase keeps what a hook changes in the collection of a view request, for every later request too'] },
   'hook-requests-js': {
     seconds: 9, lines: 97,
     why: ['HTTP allows no body with a 205, and PocketBase sends one', 'a header with a NUL gets a space for it, and a Content-Type with letters that are not ASCII is refused', 'the type of an answer after writeHeader(204), and the length of a HEAD answer, are there'],

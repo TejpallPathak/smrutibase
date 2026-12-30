@@ -111,7 +111,7 @@ export async function step(p, r) {
   }
   if (sse) await realtime(p, r, note);
   // (PocketBase sends to a client's topics in Go's random map order)
-  const said = (t) => (sse ? sorted(t).replace(/"said":"(.*)"/, (_, x) => `"said":"${x.split('\\n').sort().join('\\n')}"`) : sorted(t)).replace(/TypeError: [^"\\]*/g, 'TypeError').replace(/(?:\\n\\tat (?:(?!\\n|").)*)+(?:\\n(?=\\n))?/g, '').replace(/onRealtimeMessageSend: caught GoError: [^\\]*\\n/g, '').replace(/ at (?:<input>|<eval>|[^" ]*\.js):\d+:\d+/g, '').replace(/(Your one-time password is: <strong>|"password":")\w+/g, '$1#');
+  const said = (t) => (sse ? sorted(t).replace(/"said":"(.*)"/, (_, x) => `"said":"${x.split('\\n').sort().join('\\n')}"`) : sorted(t)).replace(/TypeError: [^"\\]*/g, 'TypeError').replace(/(?:\\n\\tat (?:(?!\\n|").)*)+(?:\\n(?=\\n))?/g, '').replace(/onRealtimeMessageSend: caught GoError: [^\\]*\\n/g, '').replace(/ at (?:anonymous \()?(?:<input>|<eval>|[^" ]*\.js):\d+:\d+(?:\(\d+\))?\)?/g, '').replace(/(Your one-time password is: <strong>|"password":")\w+/g, '$1#');
   if (/password|otp|reset|verify|email|realtime/.test(kind)) await settled(p, said);
   await p.send({ path: '/said' }, { note: `what the hooks saw: ${note}`, normal: said });
   await p.send({ method: 'POST', path: '/plan', body: { plan: '{}' } });

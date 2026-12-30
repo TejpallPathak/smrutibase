@@ -1,6 +1,7 @@
 // What hooks see and change around everything but records (TASKS B87, B88): the texts of errors, an answer that waits for
 // what a hook does after e.next(), and values of an event that a script changes in place: a batch, the collections of an
-// import, the meta of a sign-in and of an email, a batch item's body. And what the routes make of an error that a hook throws.
+// import, the meta of a sign-in and of an email, a batch item's body. And what the routes make of an error that a hook throws,
+// also when the hook runs at the end of a transaction (B91).
 // One line per case; the same on PocketBase and SmrutiBase.
 // Usage: node tests/probe/hook-events-js-probe.mjs [pb|sb]
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -114,6 +115,29 @@ try {
   await show('failed checks of a record while a collection is deleted', { onCollectionDelete: 'const r = new Record($app.findCollectionByNameOrId("notes")); r.set("t", "much too long"); $app.save(r); return e.next()' }, 'DELETE', '/api/collections/renamed');
   const ann = (await call('POST', '/api/collections/users/auth-with-password', { identity: user.email, password: 'long-enough-1' }, '')).data.token;
   for (const thrown of errors) await show(`an email change, ${thrown}`, { onMailerRecordEmailChangeSend: `throw ${thrown}` }, 'POST', '/api/collections/users/request-email-change', { newEmail: 'new@example.test' }, ann);
+
+  console.log('=== errors of hooks that run when a transaction ends');
+  const failing = { requests: [{ method: 'PATCH', url: note(1), body: { n: 50 } }, { method: 'POST', url: '/api/collections/notes/records', body: { t: 'much too long' } }] };
+  const last = async (url) => { await logsStored(srv.url, su); const { error, details } = (await call('GET', `/api/logs?filter=${encodeURIComponent(`data.url = '${url}' && data.status = 400`)}&sort=-@rowid&perPage=1`)).data.items[0].data; return mask(JSON.stringify([error, sorted(details)])); };
+  for (const thrown of ['new BadRequestError("late", { a: new ValidationError("c", "m") })', 'new ValidationError("code", "text")', 'new Error("plain")']) {
+    await show(`a batch that fails, then ${thrown}`, { onRecordAfterUpdateError: `throw ${thrown}` }, 'POST', '/api/batch', failing); console.log(`  in the request log: ${await last('/api/batch')}`);
+    await call('POST', '/set', { onRecordAfterUpdateError: `throw ${thrown}` });
+    await run('  a transaction that fails with its own error', caught(`$app.runInTransaction((a) => { const r = a.findRecordById("notes", "note00000000001"); r.set("n", 60); a.save(r); throw new ForbiddenError("mine") })`));
+    await run('  a transaction that fails with failed checks', caught(`$app.runInTransaction((a) => { const r = a.findRecordById("notes", "note00000000001"); r.set("n", 60); a.save(r); r.set("t", "much too long"); a.save(r) })`));
+    await call('POST', '/set', { onRecordAfterUpdateError: '' });
+  }
+  await run('two functions for the end that throw', caught('$app.runInTransaction((a) => { a.txInfo().onComplete((err) => { throw new Error("one") }); a.txInfo().onComplete((err) => { throw new BadRequestError("two") }); throw new Error("first") })'));
+  await run('the same after a commit', caught('$app.runInTransaction((a) => { a.txInfo().onComplete((err) => { throw new Error("one " + err) }); a.txInfo().onComplete((err) => { throw new BadRequestError("two") }) })'));
+  console.log(`the record is as it was -> ${(await call('GET', `${note(1)}?fields=n,t`)).shown}`);
+
+  console.log('=== a taken id and files, in the request log');
+  for (const fields of [['f1'], ['f1', 'f2']]) for (const sent of fields) {
+    const name = `files${fields.length}`;
+    await call('POST', '/api/collections', { name, type: 'base', ...open, fields: fields.map((f) => ({ name: f, type: 'file', maxSelect: 1 })) }); await call('POST', `/api/collections/${name}/records`, { id: 'taken0000000000' });
+    const form = new FormData(); form.set('id', 'taken0000000000'); form.set(sent, new Blob(['x']), 'x.txt');
+    const res = await fetch(`${srv.url}/api/collections/${name}/records`, { method: 'POST', body: form });
+    console.log(`${fields.length} file fields, a file for ${sent} -> ${res.status} ${mask(JSON.stringify(sorted(await res.json())))} | ${await last(`/api/collections/${name}/records`)}`);
+  }
 
   console.log('=== what a hook changes is for its own answer');
   await show('a collection that a hook changes', { onCollectionViewRequest: 'e.collection.fields.removeByName("t"); say(e.collection.fields.length); return e.next()' }, 'GET', '/api/collections/notes?fields=name,fields.name');

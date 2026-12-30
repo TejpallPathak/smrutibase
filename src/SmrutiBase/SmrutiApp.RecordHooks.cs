@@ -213,7 +213,14 @@ public sealed partial class SmrutiApp
         var oldNames = isCreate ? [] : FileNames(rec, stored: true);
         if (uploads.Count > 0)
         {
-            CheckIdForFiles(rec);
+            try { CheckIdForFiles(rec); }
+            catch (ValidationException taken)
+            {
+                // PocketBase's file fields run inside each other, the last one outermost, and each one joins what an inner one returns
+                var last = c.Columns.Last(f => f.Type == "file").Name;
+                taken.Joined = rec.FileChanges!.GetValueOrDefault(last)?.OfType<PendingFile>().Any() != true;
+                throw;
+            }
             await s.Files.SaveAsync(c, rec.Id, uploads.Select(u => u.File), isNew: isCreate);
         }
         var uploaded = uploads.Select(u => u.Name).ToList();

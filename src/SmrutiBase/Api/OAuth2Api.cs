@@ -96,6 +96,8 @@ internal static partial class RecordsApi
                     OAuth2Submit(ctx, s, oe.Collection, oe.Record, link, oe.ProviderName, oauth2User, oe.CreateDataJson.Element));
             }
             catch (OAuth2Exception ex) { throw Logged(s, ApiException.BadRequest("Failed to authenticate."), ex); }
+            // hooks that ran when the transaction ended threw errors of their own
+            catch (AggregateException ex) { throw ApiException.From(ex, "Failed to authenticate.") ?? Logged(s, ApiException.BadRequest("Failed to authenticate."), ex); }
 
             var r = oe.Record;
             var meta = global::SmrutiBase.Json.WriteBytes(w => oauth2User.WriteMeta(w, oe.IsNewRecord));

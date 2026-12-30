@@ -54,20 +54,31 @@ const talk = (s, pieces, together) => new Promise((resolve) => {
   c.setNoDelay(true); c.on('data', (d) => got.push(d)); c.on('end', () => done('ended')); c.on('close', () => done('ended')); c.on('error', () => done('reset'));
   c.on('connect', async () => { if (together) return c.write(Buffer.concat(pieces.map((x) => x.bytes))); for (const x of pieces) { if (over) return; c.write(x.bytes); if (x.pause) await new Promise((d) => setTimeout(d, x.pause)); } });
 });
-/** The answers that came on a connection, without what each server adds to them. */
-function answers(p, s, { end, bytes }, methods) {
+/** The answers that came on a connection, without what each server adds to them. One that a reset cut off is no answer. */
+export function answers(p, s, { end, bytes }, methods) {
   const out = []; let rest = bytes;
   for (const method of methods) {
-    let at = rest.indexOf('\r\n\r\n'); if (at < 0) { out.push(rest.length ? `cut off: ${rest.length} bytes` : 'no answer'); break; }
+    const cut = () => { out.push(rest.length && end !== 'reset' ? `cut off: ${rest.length} bytes` : 'no answer'); rest = Buffer.alloc(0); };
+    let at = rest.indexOf('\r\n\r\n'), whole = true; if (at < 0) { cut(); break; }
     const [first, ...head] = rest.subarray(0, at).toString('latin1').split('\r\n'), get = (k) => head.find((h) => h.toLowerCase().startsWith(`${k}:`))?.slice(k.length + 1).trim(), status = first.split(' ')[1]; rest = rest.subarray(at + 4);
     let body = Buffer.alloc(0);
     if (method !== 'HEAD' && status !== '204' && status !== '304') {
-      if (/chunked/i.test(get('transfer-encoding') ?? '')) { const parts = []; for (;;) { at = rest.indexOf('\r\n'); const n = parseInt(rest.subarray(0, at).toString(), 16); parts.push(rest.subarray(at + 2, at + 2 + n)); rest = rest.subarray(at + 4 + n); if (!n) break; } body = Buffer.concat(parts); } else { const n = Number(get('content-length') ?? rest.length); body = rest.subarray(0, n); rest = rest.subarray(n); }
+      if (/chunked/i.test(get('transfer-encoding') ?? '')) { const parts = []; for (;;) { at = rest.indexOf('\r\n'); const n = parseInt(rest.subarray(0, Math.max(at, 0)).toString(), 16); if (!(rest.length >= at + 4 + n)) { whole = false; break; } parts.push(rest.subarray(at + 2, at + 2 + n)); rest = rest.subarray(at + 4 + n); if (!n) break; } body = Buffer.concat(parts); } else { const n = Number(get('content-length') ?? rest.length); whole = rest.length >= n; if (whole) { body = rest.subarray(0, n); rest = rest.subarray(n); } }
+      if (!whole) { cut(); break; }
     }
     if (/^(400|414|431)$/.test(status) && !get('cross-origin-opener-policy')) { out.push('refused'); rest = Buffer.alloc(0); break; } // by the server itself: Go says why, Kestrel doesn't
     out.push(`${status} ${get('content-type') ?? ''} ${p.mask(s, body.toString('utf8'))}`);
   }
   return [...out, ...(rest.length ? [`${rest.length} bytes more`] : []), end];
+}
+
+/**
+ * A server that refuses a request, or leaves a large body, ends the connection, and what was on its way may get lost: only
+ * what came from both is compared then. Go does it sooner than SmrutiBase, which reads on, so its clean end counts.
+ */
+export function onlyWhatCame(a, b) {
+  const lost = (x) => x.at(-1) === 'reset' || x.at(-2) === 'no answer';
+  if (lost(a) || (lost(b) && b.at(-1) === 'reset')) { const n = Math.min(...[a, b].map((x) => x.length - 1 - (x.at(-2) === 'no answer' ? 1 : 0))); a.length = n; b.length = n; }
 }
 
 export async function step(p, r) {
@@ -76,10 +87,7 @@ export async function step(p, r) {
   const pieces = way !== 'pieces' ? list : list.flatMap((x) => { const out = []; let at = 0; for (let k = r.int(4); k > 0 && at < x.bytes.length; k--) { const n = 1 + r.int(Math.min(x.bytes.length - at, r.pick([20, 400, 1e6]))); out.push({ bytes: x.bytes.subarray(at, at + n), pause: r.int(4) }); at += n; } out.push({ bytes: x.bytes.subarray(at) }); return out; });
   p.count += list.length;
   const [a, b] = await Promise.all([p.pb, p.sb].map(async (s) => answers(p, s, await talk(s, pieces, way === 'together'), list.map((x) => x.method))));
-  // A server that refuses a request, or leaves a large body, ends the connection, and what was on its way may get lost: only
-  // what came from both is compared then. Go does it sooner than SmrutiBase, which reads on, so its clean end counts.
-  const lost = (x) => x.at(-1) === 'reset' || x.at(-2) === 'no answer';
-  if (lost(a) || (lost(b) && b.at(-1) === 'reset')) { const n = Math.min(...[a, b].map((x) => x.length - 1 - (x.at(-2) === 'no answer' ? 1 : 0))); a.length = n; b.length = n; }
+  onlyWhatCame(a, b);
   if (JSON.stringify(a) === JSON.stringify(b)) return;
   const i = a.findIndex((x, k) => x !== b[k]);
   p.differs(`${way}: ${list.map((x) => x.note).join(' + ')}`, a.join('\n'), b.join('\n'), {}, `${(list[i]?.note ?? 'end').replace(/\d+/g, '#')}: ${(a[i] ?? '').slice(0, 30)} | ${(b[i] ?? '').slice(0, 30)}`.replace(/[0-9a-f]{32}/g, '#'));

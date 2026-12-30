@@ -152,7 +152,8 @@ internal sealed class Db : IDisposable
     /// Runs <paramref name="work"/> in one write transaction that every read and write on this database inside it joins
     /// (PocketBase's RunInTransaction). Commits when it returns, rolls back when it throws. Inside another transaction
     /// it simply runs as part of it, as PocketBase's nested RunInTransaction does. The <see cref="OnComplete"/>
-    /// callbacks run once it ends, in the order they were added.
+    /// callbacks run once it ends, in the order they were added. When they throw after a rollback, the error is a
+    /// <see cref="JoinedException"/> with the transaction's own error first: look for an error in it, not only at it.
     /// </summary>
     public async Task<T> TransactionAsync<T>(Func<Task<T>> work)
     {
@@ -179,8 +180,8 @@ internal sealed class Db : IDisposable
             try { scope.Tx.Rollback(); } catch (SqliteException) { /* already rolled back by SQLite */ }
             scope.Tx.Dispose();
             _writeLock.Exit();
-            // The transaction's own error stays the result (the batch API reads it); the callbacks' errors are logged.
-            if (await RunAllAsync(scope.OnComplete, txError) is { } afterError) Console.Error.WriteLine($"[error] after rollback: {afterError}");
+            // What the callbacks throw is part of the result, after the transaction's own error (PocketBase's errors.Join).
+            if (await RunAllAsync(scope.OnComplete, txError) is { } afterError && txError is not GoPanicException) throw new JoinedException(txError, afterError);
             throw;
         }
         scope.Tx.Dispose();
