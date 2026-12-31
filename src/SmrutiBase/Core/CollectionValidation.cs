@@ -102,12 +102,13 @@ internal static class CollectionValidation
             foreach (var old in original.Fields.Where(f => f.System))
                 if (fields.FirstOrDefault(f => f.Id == old.Id) is not { } kept || kept.Name != old.Name)
                     return Err(("validation_system_field_change", "System fields cannot be deleted or renamed."));
-            // ensureNoFieldsTypeChange
-            for (var i = 0; i < fields.Count; i++)
-                if (original.Fields.FirstOrDefault(f => f.Id == fields[i].Id) is { } old && old.Type != fields[i].Type)
-                    tree.Add(Index(i), ("validation_field_type_change", "Field type cannot be changed."));
-            if (!tree.IsEmpty) return tree;
         }
+        // ensureNoFieldsTypeChange: a new collection is compared with the fields every collection of its type starts with
+        List<Field> before = original?.Fields ?? (c.IsAuth ? [Collection.IdField(), .. Collection.AuthSystemFields()] : c.Type == "base" ? [Collection.IdField()] : []);
+        for (var i = 0; i < fields.Count; i++)
+            if (before.FirstOrDefault(f => f.Id == fields[i].Id) is { } old && old.Type != fields[i].Type)
+                tree.Add(Index(i), ("validation_field_type_change", "Field type cannot be changed."));
+        if (!tree.IsEmpty) return tree;
         // checkReservedAuthKeys
         if (c.IsAuth)
         {

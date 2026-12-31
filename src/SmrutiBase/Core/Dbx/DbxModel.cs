@@ -538,6 +538,7 @@ internal static class DbxModel
         GoKind.Bool => "bool",
         GoKind.Time => "time",
         GoKind.DateTime => "date_time",
+        GoKind.GeoPoint => "geo_point",
         GoKind.JsonMap => "jsonmap[interface {}]",
         GoKind.NullStringMap => "null_string_map",
         GoKind.Record => "record",

@@ -47,7 +47,19 @@ internal static class GoJsonText
     /// from the root down each last value, not finished: json v2 decodes token by token, so a value of the wrong type
     /// before the mistake is the error Go gives (<see cref="GoShape.FirstError"/>).
     /// </summary>
-    internal sealed record Broken(string Error, byte[]? Prefix, int Open);
+    internal sealed record Broken(string Error, byte[]? Prefix, int Open, byte[] Data)
+    {
+        /// <summary>
+        /// The error when what lies <paramref name="depth"/> containers deep is read whole, as a type with an UnmarshalJSON
+        /// of its own gets it (consumeValue): the checks are the same, but some have another text there.
+        /// </summary>
+        public string ErrorFrom(int depth)
+        {
+            var r = new Reader(Data, build: false, depth);
+            var start = r.SkipSpace();
+            return start < Data.Length && Kind(Data[start]) is '{' or '[' && r.ReadValue(start, out _) is { } error ? error : Error;
+        }
+    }
 
     /// <summary>
     /// jsontext's error for the first value of <paramref name="data"/>, or null when it is valid; with
@@ -57,11 +69,11 @@ internal static class GoJsonText
     {
         var r = new Reader(data, build: false);
         var start = r.SkipSpace();
-        if (start == data.Length) return new Broken(r.SyntaxError("unexpected EOF", start, []), null, 0);
+        if (start == data.Length) return new Broken(r.SyntaxError("unexpected EOF", start, []), null, 0, data);
         var stack = new List<Frame>();
         var error = Kind(data[start]) is '{' or '[' ? r.ReadValue(start, out _, stack) : r.ReadScalar(start, out _, []);
-        if (error is null) return whole && r.CheckEof(out var end) is { } trailing ? new Broken(trailing, data[..end], 0) : null;
-        if (stack.Count == 0) return new Broken(error, null, 0);
+        if (error is null) return whole && r.CheckEof(out var end) is { } trailing ? new Broken(trailing, data[..end], 0, data) : null;
+        if (stack.Count == 0) return new Broken(error, null, 0, data);
         var prefix = new MemoryStream();
         prefix.Write(data, 0, stack[^1].End);
         for (var i = stack.Count - 1; i >= 0; i--)
@@ -70,7 +82,7 @@ internal static class GoJsonText
             if (stack[i].IsObject && stack[i].Count % 2 == 1 && i == stack.Count - 1) prefix.Write(":null"u8);
             prefix.WriteByte(stack[i].IsObject ? (byte)'}' : (byte)']');
         }
-        return new Broken(error, prefix.ToArray(), stack.Count);
+        return new Broken(error, prefix.ToArray(), stack.Count, data);
     }
 
     /// <summary>The type's name in an error: Go names only the kind of a type whose name has more than 100 characters.</summary>
@@ -117,7 +129,8 @@ internal static class GoJsonText
     }
 
     // build: make the values; without it only check the text (then a number may be of any size)
-    private sealed class Reader(byte[] buf, bool build = true)
+    // wholeFrom: how many containers deep a value is read whole (Broken.ErrorFrom)
+    private sealed class Reader(byte[] buf, bool build = true, int wholeFrom = int.MaxValue)
     {
         private int _pos;
 
@@ -156,7 +169,13 @@ internal static class GoJsonText
                 var afterPrevious = p;
                 var next = Kind(buf[p]);
                 byte delim = 0;
-                if (buf[p] is (byte)':' or (byte)',')
+                if (stack.Count > wholeFrom)
+                {
+                    if (WholeDelim(ref p, stack) is { } wrong) return wrong;
+                    next = Kind(buf[p]);
+                    delim = NeedDelim(top, next); // just checked
+                }
+                else if (buf[p] is (byte)':' or (byte)',')
                 {
                     delim = buf[p];
                     _pos = p + 1;
@@ -192,7 +211,7 @@ internal static class GoJsonText
                             // errMismatchDelim, worded by where the decoder was
                             if (top is null || top.Count == 0) return SyntaxError(InvalidCharacter(p, "at start of value"), p, Pointer(stack, 1));
                             var where = top.IsObject ? "after object value (expecting ',' or '}')" : "after array element (expecting ',' or ']')";
-                            return SyntaxError(InvalidCharacter(p, where), p, Pointer(stack, -1));
+                            return SyntaxError(InvalidCharacter(p, where), p, Parent(stack));
                         }
                         if (top.IsObject && top.Count % 2 == 1) return SyntaxError(InvalidCharacter(p, "at start of value"), p, Pointer(stack, 1));
                         stack.RemoveAt(stack.Count - 1);
@@ -227,6 +246,38 @@ internal static class GoJsonText
             if (top.Map is not null) top.Map[top.Name!] = item;
             else top.List?.Add(item);
             top.Count++;
+        }
+
+        // The parent of the pointer to the token about to be read: Go says that a wrong closing bracket is a problem there.
+        private static List<string> Parent(List<Frame> stack)
+        {
+            var pointer = Pointer(stack, 1);
+            if (pointer.Count > 0) pointer.RemoveAt(pointer.Count - 1);
+            return pointer;
+        }
+
+        // consumeObject and consumeArray up to the next name, value or closing bracket, at p.
+        private string? WholeDelim(ref int p, List<Frame> stack)
+        {
+            var top = stack[^1];
+            var end = top.IsObject ? (byte)'}' : (byte)']';
+            if (top.IsObject && top.Count % 2 == 1)
+            {
+                if (buf[p] != ':') return SyntaxError(InvalidCharacter(p, "after object name (expecting ':')"), p, Pointer(stack, 0));
+            }
+            else if (buf[p] == end) return null;
+            else if (top.Count > 0 && buf[p] != ',')
+                return SyntaxError(InvalidCharacter(p, top.IsObject ? "after object value (expecting ',' or '}')" : "after array element (expecting ',' or ']')"), p, Pointer(stack, -1));
+            if (top.Count > 0)
+            {
+                _pos = p + 1;
+                p = SkipSpace();
+                if (p == buf.Length) return SyntaxError("unexpected EOF", p, Pointer(stack, 0));
+            }
+            if (top.IsObject && top.Count % 2 == 0)
+                return buf[p] == '"' ? null : SyntaxError(InvalidCharacter(p, "at start of string (expecting '\"')"), p, Pointer(stack, -1));
+            if (buf[p] is not ((byte)',' or (byte)':' or (byte)'}' or (byte)']')) return null;
+            return SyntaxError(InvalidCharacter(p, "at start of value"), p, Pointer(stack, 1));
         }
 
         // needDelim: ':' after an object name, ',' after a member or element (not before an end), else none.

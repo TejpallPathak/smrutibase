@@ -9,6 +9,14 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+process.env.DOTNET_CLI_TELEMETRY_OPTOUT ??= '1'; // building a C# program for a test tells nobody about it
+
+/**
+ * What a test server gets, so that it never asks somebody else's server: a proxy that nobody listens on. Requests to this
+ * computer don't go through it. (PocketBase loads the picture of a new OAuth2 user past every proxy: a test must not let
+ * one of a real address be loaded.)
+ */
+export const noInternet = Object.fromEntries(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy'].map((k) => [k, 'http://127.0.0.1:1']).concat(['NO_PROXY', 'no_proxy'].map((k) => [k, '127.0.0.1,localhost,::1'])));
 const ext = process.platform === 'win32' ? '.exe' : '';
 
 export function exePath(kind) {
@@ -115,7 +123,7 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
   args.push(...dirs, ...extraArgs);
 
   let output = '', stdout = '', stderr = '';
-  const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  const proc = spawn(exe, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...noInternet, ...env } });
   proc.stdout.setEncoding('utf8').on('data', (d) => { output += d; stdout += d; });
   proc.stderr.setEncoding('utf8').on('data', (d) => { output += d; stderr += d; });
   const url = `http://127.0.0.1:${port}`;

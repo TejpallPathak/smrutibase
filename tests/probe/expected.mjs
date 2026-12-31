@@ -53,7 +53,7 @@ export const expected = {
     why: ['a stored value too short to hold a nonce makes PocketBase panic; SmrutiBase stops with an error'],
   },
   'equality-js': {
-    seconds: 6, lines: 276,
+    seconds: 6, lines: 275,
     why: [
       'comparing two objects for a Go map type with methods ends the request with a 500 in PocketBase (a Go panic); here they are not equal',
       'a list, a date or a rare part read twice from one object is a new object where goja keeps the first, and a list is the same one through two objects (RESULTS §8)',
@@ -103,6 +103,7 @@ export const expected = {
   memory: { check: true, seconds: 40, lines: 8, alone: true, args: ['sb', '--seconds=6', '--rounds=4'] },
   'mails-js': { seconds: 24, lines: 2766, why: [strictDelete] },
   'flags-js': { seconds: 5, lines: 7000 },
+  'members-js': { seconds: 12, lines: 349 },
   'models-js': { seconds: 10, lines: 8000 },
   'go-templates-js': { seconds: 10, lines: 8000 },
   'structs-js': { seconds: 10, lines: 1200 },

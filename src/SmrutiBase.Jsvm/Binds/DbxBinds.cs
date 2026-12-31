@@ -260,7 +260,7 @@ internal static class DbxBinds
         .Action("scanMap", 1, (_, r) => DbxScan.ScanMapChecked(r, new DbxNullStringMap()))
         .Method("columns", 0, (c, r) => r.Closed ? throw new DbxError("sql: Rows are closed") : c.Return(r.Columns))
         .Action("close", 0, (_, r) => r.Closed = true)
-        .Method("err", 0, (c, r) => r.IterError is { } e ? c.Return(new DbxError(e)) : JSValue.Null)
+        .Action("err", 0, (_, r) => { if (r.IterError is { } e) throw new DbxError(e); }) // goja throws an error that is all a function returns
         .Method("nextResultSet", 0, (_, _) => JSValue.Bool(false))
         .Method("columnTypes", 0, DbxHookBinds.ColumnTypes);
 
@@ -521,10 +521,8 @@ internal static class DbxBinds
     // createTable's columns: map[string]string.
     static Dictionary<string, string> TextMap(JsCall c, int index)
     {
-        var r = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (Map(c, index) is { } map)
-            foreach (var (k, v) in map) r[k] = v as string ?? GoCast.ToString(v);
-        return r;
+        Dictionary<string, string>? map = null;
+        return GoParts.TextMap(c.Vm, c[index], m => map = m) is { } error ? throw SecurityBinds.Param(index, error) : map ?? new(StringComparer.Ordinal);
     }
 
     static object? Value(JsCall c, int index) => Norm(c.AnyMarkingFunctions(index));
@@ -939,14 +937,14 @@ internal static class DbxBinds
         {
             if (_byKey.TryGetValue(key, out var pair)) return pair;
             var get = vm.NewFunction("get", 0, (v, th, _) =>
-                v.GetHost(th) is DbxStruct s && s.Shape.ByKey.TryGetValue(key, out var i) ? v.ToJs(s.Values[i]) : JSValue.Undefined);
+                v.GetHost(th) is DbxStruct s && s.Shape.ByKey.TryGetValue(key, out var i) ? v.ToJs(s.Shape.Fields[i].Type.Kind is GoKind.DateTime or GoKind.GeoPoint ? s.PlaceOf(i) : s.Values[i]) : JSValue.Undefined);
             JSValue set;
             try
             {
                 set = vm.NewFunction("set", 1, (v, th, args) =>
                 {
                     if (v.GetHost(th) is DbxStruct s && s.Shape.ByKey.TryGetValue(key, out var i))
-                        if (Assign(v, s.Shape.Fields[i].Type, JsVm.Arg(args, 0), s.Values[i], x => s.Values[i] = x) is { } error) FilesystemBinds.Fail(v, error);
+                        if (Assign(v, s.Shape.Fields[i].Type, JsVm.Arg(args, 0), s.Values[i], x => s.Replace(i, x)) is { } error) FilesystemBinds.Fail(v, error);
                     return JSValue.Undefined;
                 });
             }
@@ -967,6 +965,21 @@ internal static class DbxBinds
                 vm.Free(set);
             }
             _byKey.Clear();
+        }
+    }
+
+    // a member of an object that goes into a point: one that isn't there leaves the point's own
+    static double Coordinate(JsVm vm, JSValue v, string name, double own)
+    {
+        if (!vm.Has(v, name)) return own;
+        var x = vm.Get(v, name);
+        try
+        {
+            return x.IsNullish ? 0 : vm.ToNumber(x);
+        }
+        finally
+        {
+            vm.Free(x);
         }
     }
 
@@ -998,6 +1011,12 @@ internal static class DbxBinds
                 else if (vm.GetHost(v) is GoInstant date) set(date);
                 else if (!v.IsObject) return Wrong();
                 return null; // another object has nothing that a DateTime shows, so the field stays
+            case GoKind.GeoPoint:
+                if (v.IsNullish) set(default(GeoPoint));
+                else if (vm.GetHost(v) is GeoPoint point) set(point);
+                else if (!v.IsObject) return Wrong();
+                else set(new GeoPoint(Coordinate(vm, v, "lon", ((GeoPoint)current!).Lon), Coordinate(vm, v, "lat", ((GeoPoint)current!).Lat)));
+                return null;
             case GoKind.Record or GoKind.Collection:
                 if (v.IsNullish) set(null);
                 else if (vm.GetHost(v) is { } model && (t.Kind == GoKind.Record ? model is Rec : model is Collection)) set(model);

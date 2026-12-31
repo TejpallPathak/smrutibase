@@ -410,7 +410,14 @@ public sealed class Collection : IModel
             (id.System, id.Required, id.PrimaryKey, id.Hidden) = (true, true, true, false);
             if (id.Pattern.Length == 0) id.Pattern = RecordValidation.DefaultIdPattern;
         }
-        else Fields.Insert(0, IdField());
+        else
+        {
+            // NewFieldsList(append([]Field{id}, fields...)): the list is made again, so a later field named id, of another
+            // type and without an id of its own, takes the default one's place, and the check then misses the primary key
+            List<Field> given = [IdField(), .. Fields];
+            Fields.Clear();
+            foreach (var f in given) CollectionJson.AddField(Fields, -1, f);
+        }
         // PocketBase's initDefaultFields adds each auth field it doesn't find by name and type through FieldsList.Add
         // without an id: it replaces a field of that name in place (keeping its id), or goes at the end with the type
         // plus the CRC-32 of its name (made unique). One it finds keeps its settings but the system ones.

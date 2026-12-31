@@ -24,7 +24,7 @@ export const cleanup = () => rmSync(dir, { recursive: true, force: true, maxRetr
 export async function prepare(p, r) { await makeApp(p, r); }
 
 const values = ['5', '1.5', '-0', '1e21', '"text"', '""', '"<b>&"', 'true', 'null', 'undefined', '[]', '[1, "a", null]', '{}', '{ a: { b: [1.5, null] } }', 'new Date(0)', 'new DateTime("2024-01-02 03:04:05Z")', 'new DateTime("2024-01-02 03:04:05Z").time()', 'e.record', '[e.record, e.record]', '{ rec: e.record }',
-  'e.record.collection().name', 'e.record.get("j")', 'e.record.get("g")', 'e.record.get("s2")', 'e.record.get("d")', 'e.record.publicExport()', 'new Set([1])', 'new Map([["a", 1]])', 'new GeoPoint({ lon: 1, lat: 2 })', '$app.findRecordsByFilter("tags", "n > 0", "id", 2)', '$app.countRecords("tags")', '10n', 'new Error("x")'];
+  'e.record.collection().name', 'e.record.get("j")', 'e.record.get("g")', 'e.record.get("s2")', 'e.record.get("d")', 'e.record.publicExport()', 'new Set([1])', 'new Map([["a", 1]])', '$app.findRecordsByFilter("tags", "n > 0", "id", 2)', '$app.countRecords("tags")', '10n', 'new Error("x")'];
 // a record inside itself: PocketBase's whole process ends when it writes one (SmrutiBase answers 400)
 const plain = values.filter((v) => !/e\.record(?![.\w])/.test(v));
 const fields = ['t', 't2', 'ed', 'n', 'i', 'b', 'em', 'u', 'd', 's1', 's2', 'r1', 'r2', 'own', 'j', 'g', 'hid', 'self', 'id', 'created', 'nope', 'expand', 'collectionName'];

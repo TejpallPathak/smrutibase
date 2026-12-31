@@ -255,6 +255,7 @@ internal static class CollectionBinds
             switch (f.Type)
             {
                 case "autodate": return c.Return(GoDate.ParseDateTime(raw));
+                case "geoPoint": return c.Return(ModelBinds.ScanPoint(c, 1, default));
                 case "password": return c.Return(new Dictionary<string, object?> { ["lastError"] = null, ["hash"] = GoCast.ToString(raw), ["plain"] = "" });
             }
             var record = RecordWith(f);

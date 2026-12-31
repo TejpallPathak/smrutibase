@@ -38,7 +38,9 @@ internal static class SettingsBinds
         .Method("clone", 0, (c, s) => c.Return(s.Clone()))
         .Action("merge", 1, (c, s) =>
         {
-            var other = c.Host<AppSettings>(0) ?? throw new GoPanicException(GoStructs.NilPanic);
+            // (goja would make settings without any value of another object, and empty these)
+            var other = c.Host<AppSettings>(0) ?? throw (c[0].IsNullish ? new GoPanicException(GoStructs.NilPanic)
+                : SecurityBinds.Param(0, "could not convert " + SecurityBinds.GoString(c.Vm, c[0]) + " to core.Settings"));
             using var doc = global::SmrutiBase.Json.Parse(SettingsJson.ToBytes(other, secrets: true));
             SettingsJson.Merge(s, doc.RootElement);
         })

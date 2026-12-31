@@ -59,7 +59,8 @@ internal static class HookBinds
         .Method("bind", 1, (c, h) =>
         {
             var vm = c.Vm;
-            if (!c[0].IsObject) throw new GoPanicException(GoStructs.NilPanic);
+            if (c[0].IsNullish) throw new GoPanicException(GoStructs.NilPanic);
+            if (!c[0].IsObject || vm.IsFunction(c[0])) throw SecurityBinds.Param(0, "could not convert " + SecurityBinds.GoString(vm, c[0]) + " to hook.Handler");
             var func = vm.Get(c[0], "func");
             var id = vm.Get(c[0], "id");
             var priority = vm.Get(c[0], "priority");
@@ -167,7 +168,9 @@ internal static class HookBinds
 
     static string Bind(JsVm vm, HookRef h, JSValue function, string id, int priority)
     {
-        if (!vm.IsFunction(function)) throw new GoPanicException(GoStructs.NilPanic);
+        // Go takes a nil function and panics when the hook calls it
+        if (function.IsNullish) return h.Point.Bind(h.App, h.Tags, _ => throw new GoPanicException(GoStructs.NilPanic), id, priority);
+        if (!vm.IsFunction(function)) throw SecurityBinds.Param(0, "could not convert " + SecurityBinds.GoString(vm, function) + " to func(hook.Resolver) error");
         if (h.Own)
         {
             var own = new ScriptFunction(vm, function);

@@ -39,7 +39,7 @@ internal static class FormsBinds
                 var result = JSValue.Undefined;
                 try
                 {
-                    result = vm.Call(fn, JSValue.Undefined, appValue, recordValue);
+                    result = vm.CallBack(fn, JSValue.Undefined, appValue, recordValue);
                     if (vm.GetHost(result) is Exception error) throw error;
                 }
                 finally

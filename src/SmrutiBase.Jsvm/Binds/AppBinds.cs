@@ -478,15 +478,7 @@ internal static class AppBinds
     /// </summary>
     internal static void CallForError(JsVm vm, JSValue function, JSValue arg)
     {
-        JSValue result;
-        try
-        {
-            result = vm.Call(function, JSValue.Undefined, arg);
-        }
-        catch (Exception e) when (ReferenceEquals(vm.ThrownValue, e))
-        {
-            throw new JsThrownException(e);
-        }
+        var result = vm.CallBack(function, JSValue.Undefined, arg);
         try
         {
             if (vm.GetHost(result) is Exception error) throw error;
@@ -532,7 +524,7 @@ internal static class AppBinds
         try
         {
             idsValue = vm.ToJs(ids);
-            result = vm.Call(fn, JSValue.Undefined, fieldValue, idsValue);
+            result = vm.CallBack(fn, JSValue.Undefined, fieldValue, idsValue);
             return RecordsOf(JsConvert.Export(vm, result));
         }
         finally
@@ -764,7 +756,7 @@ internal static class AppBinds
             var items = c.Any(0) switch
             {
                 null => [],
-                List<object?> list => list.ConvertAll(x => (IReadOnlyDictionary<string, object?>)(x as Dictionary<string, object?>
+                List<object?> list => list.ConvertAll(x => (IReadOnlyDictionary<string, object?>)(x is null ? [] : x as Dictionary<string, object?>
                     ?? throw SecurityBinds.Param(0, "could not convert " + GoTypes.NameOf(x, deref: false) + " to map[string]interface {}"))),
                 var other => throw SecurityBinds.Param(0, "could not convert " + GoTypes.NameOf(other, deref: false) + " to []map[string]interface {}"),
             };

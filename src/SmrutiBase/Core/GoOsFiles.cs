@@ -446,7 +446,7 @@ internal static partial class GoOs
         }
         if (s_windows)
         {
-            RemoveTree(path);
+            GoRoot.RemoveAllIn(WindowsSplitPath(path));
             return;
         }
         var (parent, name) = SplitPath(path);
@@ -497,39 +497,23 @@ internal static partial class GoOs
         return inner ?? new GoPathError("unlinkat", name, rmdirErr);
     }
 
-    // Windows: the children first, then the folder itself (removeAllFrom on the folder's entries)
-    static void RemoveTree(string path)
+    // splitPath on Windows: the volume belongs to the parent, and so does the first separator after it
+    internal static (string Parent, string Name) WindowsSplitPath(string path)
     {
-        GoFileStat st;
-        try
+        var prefix = GoFilepath.VolumeNameLength(path);
+        if (path.Length > prefix && IsPathSeparator(path[prefix]))
         {
-            st = LstatInfo(path);
+            if (prefix == 0) prefix = 1; // \foo
+            else if (path[prefix - 1] == ':') prefix++; // c:\foo
         }
-        catch (GoNetError e) when (IsNotExist(e))
-        {
-            return;
-        }
-        if (st.IsDir())
-        {
-            List<string> names;
-            try
-            {
-                using var f = OpenFile(path, ORdonly | ODirectory, 0);
-                names = f.ReadDirNames(-1);
-            }
-            catch (GoNetError e) when (IsNotExist(e))
-            {
-                return;
-            }
-            foreach (var n in names) RemoveTree(GoFilepath.Join(path, n));
-        }
-        try
-        {
-            RemovePath(path);
-        }
-        catch (GoNetError e) when (IsNotExist(e))
-        {
-        }
+        var i = path.Length - 1;
+        while (i >= prefix && IsPathSeparator(path[i])) i--;
+        path = path[..(i + 1)];
+        while (i >= prefix && !IsPathSeparator(path[i])) i--;
+        var name = path[(i + 1)..];
+        while (i >= prefix && IsPathSeparator(path[i])) i--;
+        var parent = path[..(i + 1)];
+        return (parent.Length == 0 ? "." : parent, name.Length == 0 ? "." : name);
     }
 
     internal static bool EndsWithDot(string path) =>

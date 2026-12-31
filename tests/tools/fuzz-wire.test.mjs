@@ -1,8 +1,10 @@
 // Tests of how the random requests over a raw connection read the answers (tests/fuzz/areas/wire.mjs).
 // Run them with: node --test "tests/tools/*.test.mjs"
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { answers, onlyWhatCame } from '../fuzz/areas/wire.mjs';
+import { after, test } from 'node:test';
+import { answers, cleanup, onlyWhatCame } from '../fuzz/areas/wire.mjs';
+
+after(cleanup); // the area makes its hooks folder when it is read
 
 const p = { mask: (_, text) => text }, methods = ['GET', 'GET'];
 const read = (text, end) => answers(p, null, { end, bytes: Buffer.from(text) }, methods);

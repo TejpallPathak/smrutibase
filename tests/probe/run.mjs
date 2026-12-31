@@ -167,6 +167,9 @@ function compare(probe, pbText, sbText) {
   let a = lines(probe, pbText), b = lines(probe, sbText);
   const count = a.length, floor = probe.lines ?? 1;
   if (count < floor) problems.push(`PocketBase's output has ${count} lines, at least ${floor} are expected: the probe stopped early, or cases are gone`);
+  // a case that names something PocketBase doesn't have fails in the same way on both servers and compares nothing
+  const unknown = a.filter((l) => /ReferenceError: [\w$]+ is not defined/.test(l));
+  if (unknown.length) problems.push(`${unknown.length} cases use a name that PocketBase doesn't know, so they compare nothing\n     ${unknown.slice(0, 3).map((l) => l.slice(0, 200)).join('\n     ')}`);
   // what PocketBase answers at random can't be compared: SmrutiBase's own line is checked against the known one
   const random = (l) => probe.random?.some((re) => re.test(l)) ?? false;
   const own = b.filter(random);

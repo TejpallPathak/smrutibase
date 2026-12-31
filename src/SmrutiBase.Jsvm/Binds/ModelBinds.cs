@@ -60,7 +60,7 @@ internal static class ModelBinds
     internal static readonly JsClass<GeoPoint> GeoPointClass = new JsClass<GeoPoint>("GeoPoint")
         .Replaced("lon", p => JSValue.Number(p.Lon), (vm, p, v) => p with { Lon = v.IsNullish ? 0 : vm.ToNumber(v) })
         .Replaced("lat", p => JSValue.Number(p.Lat), (vm, p, v) => p with { Lat = v.IsNullish ? 0 : vm.ToNumber(v) })
-        .Action("scan", 1, (c, p) => c.Vm.SetHost(c.This, ScanPoint(c, p)))
+        .Action("scan", 1, (c, p) => c.Vm.SetHost(c.This, ScanPoint(c, 0, p)))
         .Method("asMap", 0, (c, p) => c.Return(new Dictionary<string, object?> { ["lon"] = p.Lon, ["lat"] = p.Lat }))
         .Method("string", 0, (c, p) => c.Vm.NewString(p.ToString()))
         .Method("value", 0, (c, p) => c.Vm.NewString(p.ToString()))
@@ -84,13 +84,11 @@ internal static class ModelBinds
         JsRuntime.Of(c.Vm).FillArray(c.This, Encoding.UTF8.GetBytes(raw).Select(b => (object)(long)b));
     }
 
-    static readonly GoShape PointShape = GoShape.Struct("types.GeoPoint", ("lon", GoShape.Float64), ("lat", GoShape.Float64));
-
     // GeoPoint.Scan: null and "" leave the point as it is, JSON sets the members it has
-    static GeoPoint ScanPoint(JsCall c, GeoPoint point)
+    internal static GeoPoint ScanPoint(JsCall c, int index, GeoPoint point)
     {
         byte[] data;
-        switch (c.Any(0))
+        switch (c.Any(index))
         {
             case null: return point;
             case GeoPoint other: return other;
@@ -99,25 +97,14 @@ internal static class ModelBinds
             case GoJsonRaw r: data = Encoding.UTF8.GetBytes(r.Raw ?? ""); break;
             case var v:
                 data = Encoding.UTF8.GetBytes(GoJsonWriter.TryMarshal(v, null, null, out var error)
-                    ?? throw ScanError(c, "unable to marshalize value for scanning: " + error));
+                    ?? throw ScanError(c, index, "unable to marshalize value for scanning: " + error));
                 break;
         }
-        if (data.Length == 0) return point;
-        try
-        {
-            using var doc = DecodeJson(data, PointShape);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return default; // null
-            double Read(string name, double old) => doc.RootElement.TryGetProperty(name, out var v) ? v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 0 : old;
-            return new GeoPoint(Read("lon", point.Lon), Read("lat", point.Lat));
-        }
-        catch (GoError error)
-        {
-            throw ScanError(c, error.Message);
-        }
+        return GeoPoint.Decode(data, ref point) is { } wrong ? throw ScanError(c, index, wrong) : point;
     }
 
-    static GoError ScanError(JsCall c, string error) =>
-        new("[GeoPoint] unable to scan value " + CommandBinds.Sprintf("%v", c, 0) + ": " + error);
+    static GoError ScanError(JsCall c, int index, string error) =>
+        new("[GeoPoint] unable to scan value " + CommandBinds.Sprintf("%v", c, index) + ": " + error);
 
     // ---- core.Record ----------------------------------------------------------------------------------------------
 

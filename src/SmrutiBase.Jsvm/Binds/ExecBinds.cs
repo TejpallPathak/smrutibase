@@ -234,7 +234,7 @@ internal static class ExecBinds
                 var arg = vm.ToJs(new GoUintptr((nuint)h));
                 try
                 {
-                    vm.Free(vm.Call(fn, JSValue.Undefined, arg));
+                    vm.Free(vm.CallBack(fn, JSValue.Undefined, arg));
                 }
                 finally
                 {

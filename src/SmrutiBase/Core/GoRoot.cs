@@ -779,6 +779,23 @@ internal sealed class GoRoot
         _ => e,
     };
 
+    /// <summary>os.RemoveAll on Windows, for a path that Remove can't delete: from its parent folder, of which only the attributes must be readable.</summary>
+    internal static void RemoveAllIn((string Parent, string Name) path)
+    {
+        try
+        {
+            using var parent = new Dir(GoFile.OpenWindowsHandle(path.Parent, 3, 0));
+            RemoveAllFrom(parent, path.Name);
+        }
+        catch (GoNetError e) when (GoOs.IsNotExist(e))
+        {
+        }
+        catch (GoPathError e) when (e.Op != "open")
+        {
+            throw new GoPathError(e.Op, path.Parent + GoFilepath.Separator + e.PathText, e.Err);
+        }
+    }
+
     // os.removeAllFrom
     static void RemoveAllFrom(Dir parentFd, string baseName)
     {
