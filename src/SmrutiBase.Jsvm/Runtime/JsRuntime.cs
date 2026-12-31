@@ -90,7 +90,7 @@ internal sealed class JsRuntime : IDisposable
 
     bool Wrap(JsVm vm, object value, out JSValue result)
     {
-        if (JsClass.Find(value.GetType()) is not { } c)
+        if (JsClass.Find(value is IGoPlace place ? place.Value.GetType() : value.GetType()) is not { } c)
         {
             result = default;
             return false;

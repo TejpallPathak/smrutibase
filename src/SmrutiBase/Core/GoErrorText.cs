@@ -38,6 +38,7 @@ internal static class GoErrorText
     public static string Raw(FieldError e)
     {
         if (e.GoText is { } exact) return exact;
+        if (e.Render is not null) return e.Text; // a script's own
         var m = e.Message;
         if (WithPeriod.Contains(e.Code)) return m;
         var lower = Lowercase.Contains(e.Code);

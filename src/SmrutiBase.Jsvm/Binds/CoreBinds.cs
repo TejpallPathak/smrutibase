@@ -93,29 +93,16 @@ internal static class CoreBinds
     /// <summary>ozzo-validation's ErrorObject (<c>new ValidationError(code, message)</c>).</summary>
     internal static readonly JsClass<FieldError> ValidationErrorClass = new JsClass<FieldError>("ValidationError")
         .Method("code", 0, (c, e) => c.Vm.NewString(e.Code))
-        .Method("message", 0, (c, e) => c.Vm.NewString(e.Message))
+        .Method("message", 0, (c, e) => c.Vm.NewString(e.Render is null ? GoErrorText.Raw(e) : e.Message))
         .Method("error", 0, (c, e) => c.Vm.NewString(GoErrorText.Raw(e)))
-        .Method("setMessage", 1, (c, e) => c.Return(e with { Message = c.String(0), GoText = null }))
-        // ozzo writes the params into the message's {{.name}} places when it gives the error's text; here they go in at once
-        .Method("setParams", 1, (c, e) => c.Return(c.Any(0) is Dictionary<string, object?> map
-            ? e with
-            {
-                Params = [.. map.Select(p => new KeyValuePair<string, object>(p.Key, p.Value!))], GoText = null,
-                Message = map.Aggregate(e.Message, (text, p) => text.Replace("{{." + p.Key + "}}", GoCast.ToString(p.Value), StringComparison.Ordinal)),
-            }
-            : e with { Params = null }))
-        .Method("addParam", 2, (c, e) =>
+        .Method("setMessage", 1, (c, e) => c.Return(ErrorParams.Given(e) with { Message = c.String(0) }))
+        .Method("setParams", 1, (c, e) => c.Return(ErrorParams.Given(e) with
         {
-            var name = c.String(0);
-            var value = c.Any(1);
-            return c.Return(e with
-            {
-                Params = [.. e.Params?.Where(p => p.Key != name) ?? [], new(name, value!)], GoText = null,
-                Message = e.Message.Replace("{{." + name + "}}", GoCast.ToString(value), StringComparison.Ordinal),
-            });
-        })
-        .Method("setCode", 1, (c, e) => c.Return(e with { Code = c.String(0) }))
-        .Method("params", 0, (c, e) => c.Return(e.Params?.ToDictionary(p => p.Key, p => (object?)p.Value) ?? []))
+            Params = c[0].IsUndefined || c[0].IsNull ? null : new ErrorParams(CollectionBinds.AnyMapParam(c, 0)),
+        }))
+        .Method("addParam", 2, (c, e) => c.Return(ErrorParams.Add(e, c.String(0), c.Any(1))))
+        .Method("setCode", 1, (c, e) => c.Return(ErrorParams.Given(e) with { Code = c.String(0) }))
+        .Method("params", 0, (c, e) => ErrorParams.MapOf(e) is { } map ? LiveViews.ToJs(c.Vm, map) : JSValue.Null)
         .Stringer(GoErrorText.Raw);
 
     /// <summary>A middleware made in JavaScript (<c>new Middleware(fn, priority, id)</c>; PocketBase's gojaHookHandler).</summary>
@@ -167,7 +154,7 @@ internal static class CoreBinds
         var values = args.Select(vm.ToJs).ToArray();
         try
         {
-            var result = vm.Call(function, JSValue.Undefined, values);
+            var result = vm.CallBack(function, JSValue.Undefined, values);
             try
             {
                 return JsConvert.Export(vm, result);
@@ -248,7 +235,7 @@ internal static class CoreBinds
             GoCast.ToString(JsConvert.Export(v, JsVm.Arg(args, 2)))));
         Constructor(rt, "ValidationError", 2, ValidationErrorClass, (v, args) => new FieldError(
             JsConvert.Export(v, JsVm.Arg(args, 0)) as string ?? "",
-            JsConvert.Export(v, JsVm.Arg(args, 1)) as string ?? ""));
+            JsConvert.Export(v, JsVm.Arg(args, 1)) as string ?? "") { Render = ErrorParams.Render });
         BindModels(rt);
         DbxBinds.Bind(rt);
         SecurityBinds.Bind(rt);

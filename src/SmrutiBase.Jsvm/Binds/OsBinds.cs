@@ -618,7 +618,7 @@ internal static class OsBinds
         JSValue r;
         try
         {
-            r = vm.Call(fn, vm.Global, p, i, e);
+            r = vm.CallBack(fn, vm.Global, p, i, e);
         }
         finally
         {
@@ -652,7 +652,7 @@ internal static class OsBinds
         var fd = vm.ToJs(Fd(f));
         try
         {
-            var r = vm.Call(v, JSValue.Undefined, fd);
+            var r = vm.CallBack(v, JSValue.Undefined, fd);
             try
             {
                 return vm.ToBoolean(r);

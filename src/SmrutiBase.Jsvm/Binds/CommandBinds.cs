@@ -357,7 +357,7 @@ internal static class CommandBinds
         Text("calledAs", c => c.CalledAs),
         Text("commandPath", c => c.CommandPath),
         M("commandPathPadding", 0, (_, c) => JSValue.Int32(c.CommandPathPadding)),
-        M("commands", 0, (x, c) => x.Return(c.Commands.ToList())),
+        M("commands", 0, (x, c) => c.Commands.Any() ? x.Return(c.Commands.ToList()) : JSValue.Null),
         M("containsGroup", 1, (x, c) => JSValue.Bool(c.ContainsGroup(Str(x, 0)))),
         M("context", 0, (x, c) => x.Return(c.Context)),
         A("debugFlags", 0, (_, c) => c.DebugFlags()),

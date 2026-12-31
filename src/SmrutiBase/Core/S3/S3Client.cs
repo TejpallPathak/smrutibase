@@ -75,8 +75,16 @@ internal sealed class S3Client(S3Config cfg)
     public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string url, HttpContent? content, IEnumerable<KeyValuePair<string, string>>? headers,
         CancellationToken ct, bool readBody = false)
     {
-        var uri = new Uri(url, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
-        if (uri.Scheme == "https" && TlsProblem.Value is { } problem) throw new S3Exception($"{GoOp(method)} \"{url}\": {problem}");
+        Uri uri;
+        string shown; // the address as Go's errors show it
+        try
+        {
+            shown = GoStr.ToText(NetUrl.Parse(GoStr.FromText(url)).ToString());
+            uri = new Uri(url, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
+        }
+        catch (GoNetError ex) { throw new S3Exception(ex.Message, inner: ex); } // http.NewRequest reads it first, and says what is wrong with it
+        catch (UriFormatException ex) { throw new S3Exception($"{GoOp(method)} \"{url}\": {ex.Message}", inner: ex); }
+        if (uri.Scheme == "https" && TlsProblem.Value is { } problem) throw new S3Exception($"{GoOp(method)} \"{shown}\": {problem}");
 
         using var req = new HttpRequestMessage(method, uri) { Content = content };
         var host = Authority(url);
@@ -116,7 +124,7 @@ internal sealed class S3Client(S3Config cfg)
         try { res = await Http.SendAsync(req, readBody ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead, ct); }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException)
         {
-            throw new S3Exception($"{GoOp(method)} \"{url}\": {GoNetError(ex, url, ct)}", inner: ex);
+            throw new S3Exception($"{GoOp(method)} \"{shown}\": {GoReason(ex, url, ct)}", inner: ex);
         }
         if ((int)res.StatusCode < 400) return res;
 
@@ -269,7 +277,7 @@ internal sealed class S3Client(S3Config cfg)
     });
 
     /// <summary>The cause of a failed request in the words Go's net package uses for the common cases.</summary>
-    private static string GoNetError(Exception ex, string url, CancellationToken ct)
+    private static string GoReason(Exception ex, string url, CancellationToken ct)
     {
         if (ex is OperationCanceledException) return ct.IsCancellationRequested ? "context canceled" : "context deadline exceeded";
         var host = Authority(url);

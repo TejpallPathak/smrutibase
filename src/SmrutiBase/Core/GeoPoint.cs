@@ -17,6 +17,31 @@ public readonly record struct GeoPoint(double Lon, double Lat)
     /// <summary>The point as PocketBase stores and prints it (GeoPoint.String(): Go's JSON of {"lon","lat"}).</summary>
     public override string ToString() => Format(Lon, Lat);
 
+    /// <summary>The struct as Go's json reads it.</summary>
+    internal static readonly GoShape Shape = GoShape.Struct("types.GeoPoint", ("lon", GoShape.Float64), ("lat", GoShape.Float64));
+
+    /// <summary>
+    /// What GeoPoint.Scan does with a value's JSON text: "" leaves the point as it is, null empties it, an object sets the
+    /// members it has. Go's error when it can't be read.
+    /// </summary>
+    internal static string? Decode(byte[] json, ref GeoPoint point)
+    {
+        if (json.Length == 0) return null;
+        if (GoJsonText.FirstError(json, whole: true) is { } broken) return Shape.FirstError(broken, exactNames: true);
+        using var doc = SmrutiBase.Json.Parse(json);
+        if (Shape.Check(doc.RootElement, exactNames: true) is { } error) return error;
+        point = point.With(doc.RootElement);
+        return null;
+    }
+
+    /// <summary>The point with the members of a JSON object that its <see cref="Shape"/> accepts, or 0,0 for null.</summary>
+    internal GeoPoint With(JsonElement v)
+    {
+        if (v.ValueKind != JsonValueKind.Object) return default;
+        double Read(string name, double old) => v.TryGetProperty(name, out var x) ? x.ValueKind == JsonValueKind.Number ? x.GetDouble() : 0 : old;
+        return new(Read("lon", Lon), Read("lat", Lat));
+    }
+
     /// <summary>A stored geoPoint value as a point.</summary>
     internal static GeoPoint FromStored(object? stored)
     {

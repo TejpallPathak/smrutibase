@@ -16,6 +16,15 @@ public sealed record FieldError(string Code, string Message, IReadOnlyList<KeyVa
     /// </summary>
     internal string? GoText { get; init; }
 
+    /// <summary>
+    /// Puts <see cref="Params"/> into <see cref="Message"/>. In Go a message is a template of its params
+    /// (<c>"at most {{.max}}"</c>); a script's messages are read that way, by the plugin that has Go's templates.
+    /// </summary>
+    internal Func<FieldError, string>? Render { get; init; }
+
+    /// <summary>The message with its params in it: ozzo-validation's <c>Error()</c>.</summary>
+    internal string Text => Render is not null && Params is { Count: > 0 } ? Render(this) : Message;
+
     public static implicit operator FieldError((string Code, string Message) t) => new(t.Code, t.Message);
 
     internal static FieldError With(string code, string message, string param, object value) => new(code, message, [new(param, value)]);
@@ -310,7 +319,15 @@ internal static class ErrorWriter
         ctx.Response.StatusCode = status;
         ctx.Response.ContentType = "application/json";
         var buffer = new ArrayBufferWriter<byte>(256);
-        using (var w = new Utf8JsonWriter(buffer, GoJsonEncoder.Options)) WriteBody(w, status, message, fields, tree);
+        try
+        {
+            using var w = new Utf8JsonWriter(buffer, GoJsonEncoder.Options);
+            WriteBody(w, status, message, fields, tree);
+        }
+        catch (ParamException)
+        {
+            buffer.ResetWrittenCount(); // the status went out before Go's encoder met the value
+        }
         ctx.Response.ContentLength = buffer.WrittenCount;
         return HeldAnswer.WriteAsync(ctx.Response, buffer.WrittenMemory);
     }
@@ -337,7 +354,7 @@ internal static class ErrorWriter
     {
         w.WriteStartObject(name);
         w.WriteString("code", error.Code);
-        w.WriteString("message", Go.Sentenize(error.Message));
+        w.WriteString("message", Go.Sentenize(error.Text));
         if (error.Params is { Count: > 0 })
         {
             w.WriteStartObject("params");
@@ -354,11 +371,18 @@ internal static class ErrorWriter
                         foreach (var item in list) w.WriteStringValue(item);
                         w.WriteEndArray();
                         break;
-                    default: w.WriteString(k, v.ToString()); break;
+                    default: // null, true, a list, a map, a date
+                        var json = GoJsonWriter.TryMarshal(v, null, null, out var problem) ?? throw new ParamException(problem);
+                        w.WritePropertyName(k);
+                        w.WriteRawValue(json, skipInputValidation: true);
+                        break;
                 }
             }
             w.WriteEndObject();
         }
         w.WriteEndObject();
     }
+
+    // A param that has no JSON, such as a function
+    private sealed class ParamException(string? message) : Exception(message);
 }

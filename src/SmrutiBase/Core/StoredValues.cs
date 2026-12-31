@@ -142,8 +142,6 @@ internal static class StoredValues
         return dot < 0 || (part.Length is > 0 and < 15 && whole.Length + part.Length <= 15 && !part.ContainsAnyExceptInRange('0', '9') && part[^1] != '0' && (whole is not "0" || part[0] != '0'));
     }
 
-    private static readonly GoShape PointShape = GoShape.Struct("types.GeoPoint", ("lon", GoShape.Float64), ("lat", GoShape.Float64));
-
     // GeoPoint.Scan, whose error refuses the whole record
     private static string Point(object raw)
     {
@@ -151,11 +149,11 @@ internal static class StoredValues
         if (s.Length == 0) return GeoPoint.ZeroText;
         var bytes = raw as byte[] ?? System.Text.Encoding.UTF8.GetBytes(s);
         string? error;
-        if (GoJsonText.FirstError(bytes, whole: true) is { } broken) error = PointShape.FirstError(broken, exactNames: true);
+        if (GoJsonText.FirstError(bytes, whole: true) is { } broken) error = GeoPoint.Shape.FirstError(broken, exactNames: true);
         else
         {
             using var doc = Json.Parse(bytes);
-            error = PointShape.Check(doc.RootElement, exactNames: true);
+            error = GeoPoint.Shape.Check(doc.RootElement, exactNames: true);
             if (error is null) return GeoPoint.ScanObject(doc.RootElement);
         }
         throw new StoredValueException("[GeoPoint] unable to scan value " + s + ": " + error);

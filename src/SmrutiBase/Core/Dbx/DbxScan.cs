@@ -4,7 +4,7 @@ using System.Text;
 namespace SmrutiBase;
 
 /// <summary>The kinds of Go type a script's values and scan targets have (reflect.Kind, with the types PocketBase names).</summary>
-internal enum GoKind { String, Int64, Float64, Bool, Time, DateTime, JsonMap, JsonArray, Ptr, Struct, Record, Collection, Slice, Map, Interface, NullStringMap }
+internal enum GoKind { String, Int64, Float64, Bool, Time, DateTime, JsonMap, JsonArray, Ptr, Struct, Record, Collection, Slice, Map, Interface, NullStringMap, GeoPoint }
 
 /// <summary>A Go type as dbx and database/sql see a scan target: its kind, element type, struct shape and Go's name for it.</summary>
 internal sealed class DbxType
@@ -22,6 +22,7 @@ internal sealed class DbxType
     public static readonly DbxType Bool = new(GoKind.Bool, "bool");
     public static readonly DbxType Time = new(GoKind.Time, "time.Time");
     public static readonly DbxType DateTime = new(GoKind.DateTime, "types.DateTime");
+    public static readonly DbxType GeoPoint = new(GoKind.GeoPoint, "types.GeoPoint");
     public static readonly DbxType JsonMap = new(GoKind.JsonMap, "types.JSONMap[interface {}]");
     public static readonly DbxType JsonArray = new(GoKind.JsonArray, "types.JSONArray[interface {}]");
     public static readonly DbxType Record = new(GoKind.Record, "core.Record");
@@ -63,6 +64,7 @@ internal sealed class DbxType
         GoKind.Bool => false,
         GoKind.Time => GoTime.Utc(GoInstant.Zero),
         GoKind.DateTime => GoInstant.Zero,
+        GoKind.GeoPoint => default(GeoPoint),
         GoKind.JsonMap => new GoJsonMap(null),
         GoKind.JsonArray => new GoJsonArray(null),
         GoKind.Struct => DbxStruct.Zero(Shape!),
@@ -87,6 +89,7 @@ internal static class GoTypes
         byte[] => "[]uint8",
         GoTime or DateTime => "time.Time",
         GoInstant => "types.DateTime",
+        GeoPoint => "types.GeoPoint",
         GoNamedSlice s => s.GoType,
         List<object?> => "[]interface {}",
         System.Numerics.BigInteger => deref ? "big.Int" : "*big.Int",
@@ -125,6 +128,7 @@ internal static class GoTypes
         bool => DbxType.Bool,
         DateTime or GoTime => DbxType.Time,
         GoInstant => DbxType.DateTime,
+        GeoPoint => DbxType.GeoPoint,
         GoJsonMap => DbxType.JsonMap,
         GoJsonArray => DbxType.JsonArray,
         Dictionary<string, object?> => DbxType.Map,
@@ -208,11 +212,55 @@ internal sealed class DbxShape
     internal GoStructType? StructType { get; set; }
 }
 
+/// <summary>A place in a Go value (a struct's field) that a script holds as an object of the value in it.</summary>
+internal interface IGoPlace
+{
+    object Value { get; set; }
+}
+
 /// <summary>An instance of a DynamicModel struct (a pointer to it, as PocketBase returns it).</summary>
 internal sealed class DbxStruct(DbxShape shape, object?[] values) : IGoJsonMarshaler
 {
     public DbxShape Shape { get; } = shape;
     public object?[] Values { get; } = values;
+
+    // the fields that a script holds as objects
+    private Place?[]? _places;
+
+    /// <summary>
+    /// The field as a script holds it (Go hands out a pointer to it): what a script changes in the object, it changes in
+    /// the struct, and what the struct gets, the object shows.
+    /// </summary>
+    public IGoPlace PlaceOf(int index) => (_places ??= new Place?[Values.Length])[index] ??= new(this, index);
+
+    /// <summary>Another value for a field. An object that a script holds of the old one keeps that, as goja's does.</summary>
+    public void Replace(int index, object? value)
+    {
+        if (_places?[index] is { } held)
+        {
+            held.Leave();
+            _places[index] = null;
+        }
+        Values[index] = value;
+    }
+
+    private sealed class Place(DbxStruct owner, int index) : IGoPlace
+    {
+        private DbxStruct? _owner = owner;
+        private object? _own;
+
+        public object Value
+        {
+            get => (_owner is { } s ? s.Values[index] : _own)!;
+            set
+            {
+                if (_owner is { } s) s.Values[index] = value;
+                else _own = value;
+            }
+        }
+
+        public void Leave() => (_own, _owner) = (Value, null);
+    }
 
     public static DbxStruct Zero(DbxShape shape)
     {
@@ -478,6 +526,18 @@ internal static class DbxScan
 
     // ---- database/sql's convertAssign ------------------------------------------------------------------------------
 
+    // GeoPoint.Scan: a text is JSON, any other value is written as JSON first; NULL leaves the point as it is
+    private static string? ScanGeoPoint(Slot dest, object? src)
+    {
+        if (src is null) return null;
+        var point = dest.Get() is GeoPoint old ? old : default;
+        var json = src as byte[] ?? Encoding.UTF8.GetBytes(src as string ?? GoJsonWriter.TryMarshal(src) ?? "");
+        if (GeoPoint.Decode(json, ref point) is { } error)
+            return "[GeoPoint] unable to scan value " + (src is byte[] bytes ? "[" + string.Join(' ', bytes) + "]" : AsString(src)) + ": " + error;
+        dest.Set(point);
+        return null;
+    }
+
     private static string? ConvertAssign(Slot dest, object? src)
     {
         var t = dest.Type;
@@ -518,6 +578,8 @@ internal static class DbxScan
                 return ScanJsonMap(dest, src);
             case GoKind.JsonArray:
                 return ScanJsonArray(dest, src);
+            case GoKind.GeoPoint:
+                return ScanGeoPoint(dest, src);
             case GoKind.DateTime:
                 dest.Set(src switch
                 {

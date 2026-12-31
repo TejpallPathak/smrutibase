@@ -410,6 +410,22 @@ internal sealed unsafe class JsVm : IDisposable
         }
     }
 
+    /// <summary>
+    /// <see cref="Call"/> for a function that a script gave to a host function, which runs it now: a host object the
+    /// function throws (<c>throw new BadRequestError(...)</c>) goes out through the host function as the same object.
+    /// </summary>
+    public JSValue CallBack(JSValue function, JSValue thisValue, params ReadOnlySpan<JSValue> args)
+    {
+        try
+        {
+            return Call(function, thisValue, args);
+        }
+        catch (Exception e) when (ReferenceEquals(ThrownValue, e))
+        {
+            throw new JsThrownException(e);
+        }
+    }
+
     /// <summary>Calls a function (owned result). Pending promise jobs run before it returns, when this is the outermost call.</summary>
     public JSValue Call(JSValue function, JSValue thisValue, params ReadOnlySpan<JSValue> args)
     {
@@ -951,8 +967,11 @@ internal sealed unsafe class JsVm : IDisposable
     public object? GetHost(JSValue value)
     {
         var p = HostPointer(value);
-        return p == 0 ? null : GCHandle.FromIntPtr(p).Target;
+        return p == 0 ? null : ValueAt(p);
     }
+
+    // What a host object's handle holds: the value itself, or the place in a Go struct that it is in.
+    static object? ValueAt(nint handle) => GCHandle.FromIntPtr(handle).Target is var x && x is IGoPlace place ? place.Value : x;
 
     // The GCHandle a host object (of any of the three classes) carries, or 0.
     nint HostPointer(JSValue value)
@@ -1166,7 +1185,7 @@ internal sealed unsafe class JsVm : IDisposable
         try
         {
             // every byte slice's array carries the same mark, whatever its bytes
-            return GCHandle.FromIntPtr(a).Target is { } x and not GoByteSliceMark && GCHandle.FromIntPtr(b).Target is { } y && SameHost(x, y) ? 1 : 0;
+            return ValueAt(a) is { } x and not GoByteSliceMark && ValueAt(b) is { } y && SameHost(x, y) ? 1 : 0;
         }
         catch (Exception)
         {
@@ -1250,7 +1269,8 @@ internal sealed unsafe class JsVm : IDisposable
         var p = HostPointer(value);
         if (p == 0) throw new ArgumentException("not a host object", nameof(value));
         var handle = GCHandle.FromIntPtr(p);
-        handle.Target = target;
+        if (handle.Target is IGoPlace place) place.Value = target;
+        else handle.Target = target;
     }
 
     uint NewAtom(string name)

@@ -29,10 +29,12 @@ public sealed partial class SmrutiApp
     {
         ArgumentNullException.ThrowIfNull(json);
         using var doc = Json.Parse(json);
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) throw new CollectionJsonException("json: cannot unmarshal JSON " +
-            doc.RootElement.ValueKind.ToString().ToLowerInvariant() + " into Go []map[string]interface {}");
-        return ImportCollectionsAsync(doc.RootElement.EnumerateArray().Select(x => x.Clone()).ToList(), deleteMissing);
+        if (ImportItems.Check(doc.RootElement) is { } error) throw new CollectionJsonException(error);
+        List<JsonElement> items = doc.RootElement.ValueKind == JsonValueKind.Null ? [] : [.. doc.RootElement.EnumerateArray().Select(x => x.Clone())];
+        return ImportCollectionsAsync(items, deleteMissing);
     }
+
+    private static readonly GoShape ImportItems = GoShape.Slice(GoShape.MapAny);
 
     internal async Task ImportCollectionsAsync(IReadOnlyList<JsonElement> toImport, bool deleteMissing)
     {
@@ -43,7 +45,8 @@ public sealed partial class SmrutiApp
         foreach (var item in toImport)
         {
             // Go re-marshals each map, so its keys come sorted and a repeated key keeps its last value.
-            var data = Json.Parse(GoJsonWriter.TryMarshal(item) ?? "{}").RootElement;
+            // null is a map without keys.
+            var data = Json.Parse(item.ValueKind == JsonValueKind.Null ? "{}" : GoJsonWriter.TryMarshal(item) ?? "{}").RootElement;
             var identifier = Identifier(data, "id") is { Length: > 0 } id ? id : Identifier(data, "name");
             var existing = identifier.Length > 0 ? FindByNameOrIdIgnoringCase(identifier) : null;
             Collection c;

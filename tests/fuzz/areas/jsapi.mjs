@@ -20,7 +20,7 @@ const hooks = String.raw`
 routerAdd("POST", "/call", (e) => {
   const rec = $app.findFirstRecordByFilter("posts", "title = 'one'"), users = $app.findCollectionByNameOrId("users")
   const fsys = () => $app.newFilesystem()
-  const all = [${values}, ${moreValues}, ...Object.entries({ $apis, $dbx, $filesystem, $filepath, $mails, $security }).map(([k, v]) => [k, () => v]),
+  const all = [${values}, ${moreValues}, ["ozzo_validation.Error", () => new ValidationError("a", "at most {{.max}}").setParams({ max: 5, a: [1] })], ...Object.entries({ $apis, $dbx, $filesystem, $filepath, $mails, $security }).map(([k, v]) => [k, () => v]),
     ["new", () => ({ ${constructors.map((c) => `${c}: (...a) => new ${c}(...a)`).join(', ')} })], ["global", () => ({ ${functions.join(', ')} })]].filter(Boolean)
   const sorted = (x, depth) => {
     if (depth > 12 || x === null || typeof x !== "object") return x
@@ -38,7 +38,13 @@ routerAdd("POST", "/call", (e) => {
   if (q.get("list")) return e.json(200, all.map(([label, make]) => {
     try { const v = make(); return [label, v === null || v === undefined || typeof v !== "object" ? [] : Object.keys(v).filter((k) => typeof v[k] === "function").sort().map((k) => [k, v[k].length])] } catch (err) { return [label, []] }
   }))
-  const [index, name, args] = JSON.parse(q.get("call")), out = []
+  if (q.get("inside")) { $app.store().set("inside", JSON.parse(e.requestInfo().body.inside)); return e.noContent(204) }
+  const [index, name, args, then] = JSON.parse(q.get("call")), out = [], known = $app.store().get("inside")
+  // what the result's own getters give: a mistake inside it shows only there
+  const inside = (r) => {
+    if (r === null || typeof r !== "object" || Array.isArray(r) || r instanceof Error) return
+    for (const k of Object.keys(r).sort().filter((k) => typeof r[k] === "function" && known[k] === 0).slice(0, 25)) { let x; try { x = S(r[k]()) } catch (err) { x = "throws " + String(err) } out.push(" ." + k + "() " + x.slice(0, 400)) }
+  }
   let value
   try { value = all[index][1]() } catch (err) { return e.string(200, "no value: " + String(err)) }
   try {
@@ -46,9 +52,17 @@ routerAdd("POST", "/call", (e) => {
     out.push(S(r))
     if (r && typeof r === "object" && !Array.isArray(r)) { const t = String(r); if (t !== "[object Object]" && t.length < 500) out.push("text " + t); out.push("keys " + Object.keys(r).sort().slice(0, 60).join(" ")) }
     if (Array.isArray(r)) out.push("list of " + r.length)
+    inside(r)
+    // and a second call, of one of the result's methods
+    const more = r !== null && typeof r === "object" ? Object.keys(r).sort().filter((k) => typeof r[k] === "function" && known[k] > 0) : []
+    if (then && more.length) {
+      const k = more[then[0] % more.length], second = new Function("rec", "users", "e", "fsys", "return [" + then[1] + "]")(rec, users, e, fsys).slice(0, known[k])
+      out.push("then ." + k); const x = r[k](...second); out.push(S(x)); inside(x)
+    }
   } catch (err) { out.push("throws " + String(err)); if (err && err.value !== undefined) out.push("value " + S(err.value)) }
   if (!["$", "n", "g"].includes(all[index][0][0]) && !/App|PocketBase|Event|Request|Response|Broker|Client/.test(all[index][0])) out.push("then " + S(value))
   if (value && all[index][0] === "dbx.Rows") value.close()
+  $app.reloadCachedCollections() // PocketBase keeps what a script changes in rec.collection()
   return e.string(200, out.join("\n"))
 }, $apis.requireAuth())
 `;
@@ -64,10 +78,17 @@ const never = [
   [/^(reflect|sql|cobra|dbx\.DB|url\.URL$|core\.BaseApp in|uploaded file|http\.Request$|router|cron)/, /./], [/./, /^(run\w*Migrations|sync\w*|expandRecords?|\w*[lL]ock|marshalJSON|unmarshalJSON|scan|driverValue)$/], // Go's own plumbing
   [/./, /^(restart|start|stop|execute\w*|bootstrap|resetBootstrapState|clearBootstrap|createBackup|restoreBackup|\w*[vV]acuum|delete|deleteTable|deleteView|deleteAll\w*|deleteOldLogs|truncateCollection|importCollections\w*|save\w*|unsafe\w*|reload\w*|removeAll|reset|setAll|sendMessage|discard|removeSubscriptions?|unregister)$/],
   [/RequestEvent|http\.ResponseWriter|^\$apis$|TestEmail|TestS3/, /^(json|string|html|xml|blob|stream|redirect|noContent|fileFS|flush|write\w*|error|next|bindBody|multipartReader|unmarshalRequestBody|hijack|.*[eE]rror|submit|setCookie|recordAuthResponse|enrich\w*|gzip|static|bodyLimit|requireAuth|require\w*|skip\w*|activityLogger|toApiError)$/],
-  [/cobra/, /^(execute\w*|help\w*|usage\w*|print\w*|gen\w*|debugFlags)$/], [/^(exec|os)\.|fs\.FS/, /./], [/security/, /random|encrypt|JWT/i], [/filepath/, /^(walk|walkDir|glob|abs|evalSymlinks)$/], [/slog|context|TxApp/, /^(handler|with|withGroup|done|deadline)$/],
+  [/core\.Settings/, /^merge$/], [/cobra/, /^(execute\w*|help\w*|usage\w*|print\w*|gen\w*|debugFlags)$/], [/^(exec|os)\.|fs\.FS/, /./], [/security/, /random|encrypt|JWT/i], [/filepath/, /^(walk|walkDir|glob|abs|evalSymlinks)$/], [/slog|context|TxApp/, /^(handler|with|withGroup|done|deadline)$/],
   [/core\.Record|OTP|MFA|AuthOrigin|ExternalAuth|users|Forms?|forms/, /(new\w*Token|setRandomPassword|refreshTokenKey|setPassword)$/], [/Mailer|mails/, /^send/], [/App|PocketBase/, /^(rootCmd|logger|db|auxDB|\w*DB|\w*Query|cron|settings|store|subscriptionsBroker|newMailClient|new\w*Filesystem|on\w*|runIn\w*|auxRunIn\w*|dataDir|logsStats|findLogById)$/],
 ];
-const args = ['"text"', '""', '"5"', '"id"', '"title"', '"posts"', '"users"', '"docs"', '"é✓"', '"a/b.txt"', '"title = \'one\'"', '"id:length > 2"', '"2024-02-29 10:00:00.000Z"', '"{\\"a\\":1}"', '5', '0', '-1', '1.5', '1e20', 'NaN', 'true', 'false', 'null', 'undefined',
+// A result's type isn't known here, so of its methods only those are called that take the same number of arguments in
+// every type that has them, and that aren't left out for any value.
+const inside = (types) => {
+  const counts = {}, left = [/^(close|begin\w*|commit|rollback|kill|signal|wait|bind\w*|trigger|length|updated|created|rows?|one|all|column|insert|update|merge|unwrap)$/, ...never.map(([, m]) => m).filter((m) => m.source !== '.')];
+  for (const [key, list] of Object.entries(types)) { const name = key.split('.').pop(), n = list.some((t) => t.startsWith('...')) ? -1 : list.length; counts[name] = name in counts && counts[name] !== n ? -1 : n; }
+  return Object.fromEntries(Object.entries(counts).filter(([name, n]) => n >= 0 && !left.some((m) => m.test(name))));
+};
+const args = ['"text"', '"{{.a}} {{len .title}}"', '""', '"5"', '"id"', '"title"', '"posts"', '"users"', '"docs"', '"é✓"', '"a/b.txt"', '"title = \'one\'"', '"id:length > 2"', '"2024-02-29 10:00:00.000Z"', '"{\\"a\\":1}"', '5', '0', '-1', '1.5', '1e20', 'NaN', 'true', 'false', 'null', 'undefined',
   '[]', '["a", "title"]', '[1, 2, 300]', '[null]', '{}', '{ a: 1 }', '{ name: "x", id: "y", title: "t" }', 'new Date(0)', '(x) => x', '(...a) => a.length', '() => { throw new Error("mine") }', 'rec', 'users', 'users.fields', 'rec.get("data")', 'new DateTime("2024-01-02 03:04:05Z")', 'new DateTime("2024-01-02 03:04:05Z").time()',
   'new Uint8Array([65, 66])', 'new Set(["a"])', 'new Map([["a", 1]])', '10n', '/a/', '$dbx.exp("1=1")', '$dbx.hashExp({ title: "one" })', 'new Record(users)', 'new TextField({ name: "f" })', 'new DynamicModel({ id: "", title: "" })', 'arrayOf(new DynamicModel({ id: "" }))', 'nullString()', 'new BadRequestError("x")', 'e', '$app', '...["a", "b"]'];
 
@@ -111,6 +132,7 @@ export async function prepare(p, r) {
   await su('POST', '/api/collections', { id: 'fuzzposts000001', name: 'posts', type: 'base', ...open, fields: [{ id: 'f_title', name: 'title', type: 'text' }, { id: 'f_data', name: 'data', type: 'json' }, { id: 'f_point', name: 'point', type: 'geoPoint' }, { id: 'f_doc', name: 'doc', type: 'file', maxSelect: 1 }, { id: 'f_own', name: 'own', type: 'relation', collectionId: '_pb_users_auth_', maxSelect: 1 }] });
   await su('POST', '/api/collections/posts/records', { id: 'fuzzpost0000001', title: 'one', data: { a: 3 }, point: { lon: 1, lat: 2 }, own: p.users[0].id });
   p.fixed.add('fuzzposts000001').add('fuzzpost0000001');
+  await su('POST', '/call?inside=1', { inside: JSON.stringify(inside(types)) });
   const list = await p.send({ method: 'POST', path: '/call?list=1', as: 'ann' }, { check: false });
   p.methods = JSON.parse(list.pb.text).flatMap(([label, names], i) => (names ?? []).filter(([name]) => !never.some(([v, m]) => v.test(label) && m.test(name))).map(([name, n]) => ({ i, label, name, n, types: types[`${label}.${name}`] })));
   p.typed = p.methods.filter((m) => m.types);
@@ -122,7 +144,9 @@ export async function step(p, r) {
   const list = m.types ? m.types.flatMap((t) => (t.startsWith('...') ? Array.from({ length: r.int(3) }, () => one(t.slice(3))) : [one(t)])) : Array.from({ length: m.n }, () => one());
   if (r.chance(0.04)) list.pop();
   const given = list.join(', ');
-  await p.send({ method: 'POST', path: `/call?${new URLSearchParams({ call: JSON.stringify([m.i, m.name, given]) })}`, as: 'ann', timeout: 5000 }, { note: `${m.label} .${m.name}(${given})`, normal: (t) => t.replace(/0x[0-9a-f]{6,}/g, '<pointer>'),
+  await p.send({ method: 'POST', path: `/call?${new URLSearchParams({ call: JSON.stringify([m.i, m.name, given, r.chance(0.5) ? [r.int(100), Array.from({ length: 3 }, () => r.pick(args)).join(', ')] : null]) })}`, as: 'ann', timeout: 5000 }, { note: `${m.label} .${m.name}(${given})`, normal: (t) => t.replace(/0x[0-9a-f]{6,}/g, '<pointer>').replace(/"__execStart":"[^"]*"/g, '"__execStart":"<time>"')
+    // what the insides of a context and a builder look like as JSON, and in which words goja refuses an argument
+    .replaceAll('{"context":{}}', '{}').replaceAll('{"baseBuilder":{}}', '{}').replace(/throws TypeError: .*/g, 'throws TypeError'),
     // what matters first: a value that differs; then a call that PocketBase refuses, or refuses in other words
     group: (a, b) => { const kind = (t) => (/^(0|500|400) /.test(t) ? 'fails' : t.startsWith('200 throws') ? 'throws' : 'gives'); return `${kind(a)}/${kind(b)} ${m.label} ${m.name}`; } });
 }

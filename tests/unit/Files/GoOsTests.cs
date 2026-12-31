@@ -47,6 +47,45 @@ public sealed class GoOsTests : IDisposable
     }
 
     [Fact]
+    public void Removing_a_folder_leaves_only_what_cannot_be_removed()
+    {
+        for (var i = 0; i < 30; i++) File_($"full/{i:00}/a.txt");
+        var held = File_("full/15/held.txt");
+        File.SetAttributes(File_("full/20/read-only.txt"), FileAttributes.ReadOnly);
+        if (OperatingSystem.IsWindows())
+        {
+            using (new FileStream(held, FileMode.Open, FileAccess.Read, FileShare.None))
+                Assert.Equal(@"unlinkat <W>\full\15\held.txt: The process cannot access the file because it is being used by another process.", Error(() => GoOs.RemoveAll(At("full"))));
+            // Go goes on after a file it can't remove: everything else is gone
+            Assert.Equal(["15", @"15\held.txt"], Directory.EnumerateFileSystemEntries(At("full"), "*", SearchOption.AllDirectories).Select(x => Path.GetRelativePath(At("full"), x)).Order(StringComparer.Ordinal));
+        }
+        GoOs.RemoveAll(At("full"));
+        Assert.False(Directory.Exists(At("full")));
+
+        // more entries than one read of the folder gives, a path with a slash at its end, and a name past 260 characters
+        for (var i = 0; i < 1100; i++) File_($"many/{i}");
+        GoOs.RemoveAll(At("many/"));
+        Assert.False(Directory.Exists(At("many")));
+        var deep = At(string.Join('/', Enumerable.Repeat(new string('d', 60), 6)));
+        GoOs.MkdirAll(deep, 0x1FF);
+        GoOs.RemoveAll(At(new string('d', 60)));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_dir));
+        GoOs.RemoveAll(At("none/at/all"));
+    }
+
+    [Fact]
+    public void A_windows_path_is_split_where_Go_splits_it()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        foreach (var (path, parent, name) in new[]
+                 {
+                     (@"c:\a\b", @"c:\a", "b"), ("c:/a/b//", "c:/a", "b"), (@"c:\a", @"c:\", "a"), (@"c:\", @"c:\", "."), ("c:a", "c:", "a"), (@"\a", @"\", "a"), ("a", ".", "a"),
+                     (@"a\\b", "a", "b"), (@"\\server\share\x\y", @"\\server\share\x", "y"),
+                 })
+            Assert.Equal((parent, name), GoOs.WindowsSplitPath(path));
+    }
+
+    [Fact]
     public void Names_that_the_system_refuses_give_its_own_error()
     {
         var longName = At(new string('x', 300));

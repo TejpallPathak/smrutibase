@@ -517,7 +517,7 @@ internal static class RequestBinds
             case Rec r:
                 if (root.ValueKind == JsonValueKind.Null) return;
                 if (GoCast.Plain(root) is not Dictionary<string, object?> map)
-                    throw new GoNetError("json: cannot unmarshal JSON " + GoShape.KindName(root.ValueKind) + " into Go core.Record");
+                    throw new GoNetError("json: cannot unmarshal JSON " + GoShape.KindName(root.ValueKind) + " into Go map[string]interface {}");
                 r.Load(map);
                 break;
         }
@@ -614,6 +614,7 @@ internal static class RequestBinds
         GoKind.Bool => GoShape.Bool,
         GoKind.DateTime => GoShape.String, // its UnmarshalJSON reads a string; a text that is no date is the zero time
         GoKind.Time => TimeShape,
+        GoKind.GeoPoint => GeoPoint.Shape,
         GoKind.Map => GoShape.MapAny,
         GoKind.JsonMap => GoShape.Map(GoShape.Any, t.Name),
         GoKind.JsonArray => GoShape.Slice(GoShape.Any, t.Name),
@@ -633,6 +634,7 @@ internal static class RequestBinds
             case GoKind.Float64: return v.GetDouble();
             case GoKind.Bool: return v.GetBoolean();
             case GoKind.DateTime: return GoDate.ParseDateTime(v.GetString());
+            case GoKind.GeoPoint: return (existing is GeoPoint point ? point : default).With(v);
             case GoKind.Time: return TimeBinds.ParseStrict(Encoding.UTF8.GetBytes(v.GetString()!));
             case GoKind.Map:
             case GoKind.JsonMap:
@@ -720,7 +722,7 @@ internal static class RequestBinds
                 if (!isSlice) prefix = field.Key;
                 continue;
             }
-            if (ft.Kind != GoKind.Struct)
+            if (ft.Kind is not (GoKind.Struct or GoKind.GeoPoint))
             {
                 if (!data.TryGetValue(name, out var values) || values.Count == 0) continue;
                 if (isSlice)
@@ -735,6 +737,15 @@ internal static class RequestBinds
                 continue;
             }
             if (isSlice) continue;
+            if (ft.Kind == GoKind.GeoPoint)
+            {
+                prefix = field.Key;
+                var point = (GeoPoint)s.Values[i]!;
+                if (data.TryGetValue(prefix + ".lon", out var lon) && lon.Count > 0) point = point with { Lon = (double)SetRegular(DbxType.Float64, lon[0])! };
+                if (data.TryGetValue(prefix + ".lat", out var lat) && lat.Count > 0) point = point with { Lat = (double)SetRegular(DbxType.Float64, lat[0])! };
+                set(point);
+                continue;
+            }
             // as Go does, the struct's tag becomes the prefix of the fields after it too
             prefix = field.Key;
             var nested = s.Values[i] as DbxStruct ?? DbxStruct.Zero(ft.Shape!);

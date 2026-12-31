@@ -75,7 +75,7 @@ internal static class XmlBinds
                     Append(null);
                 }
                 return;
-            case GoKind.DateTime: // a struct to encoding/xml, whose only field it can't see
+            case GoKind.DateTime or GoKind.GeoPoint: // a struct to encoding/xml, whose only field it can't see; a point's have no names there
                 Skip(xml);
                 return;
             case GoKind.Time:

@@ -81,7 +81,35 @@ internal sealed partial class GoShape
     {
         if (broken.Prefix is null) return broken.Error;
         using var doc = Json.Parse(broken.Prefix);
-        return Check(doc.RootElement, "", exactNames, broken.Open) ?? broken.Error;
+        return Check(doc.RootElement, "", exactNames, broken.Open)
+            ?? (WholeDepth(doc.RootElement, broken.Open, exactNames) is { } depth ? broken.ErrorFrom(depth) : broken.Error);
+    }
+
+    // How deep the value lies that the mistake is in and that its type's own UnmarshalJSON gets whole; null when none does.
+    private int? WholeDepth(JsonElement value, int open, bool exact)
+    {
+        var shape = this;
+        for (var depth = 0; depth < open; depth++)
+        {
+            switch (shape._kind)
+            {
+                case Kinds.Custom:
+                    return depth;
+                case Kinds.Slice when value.ValueKind == JsonValueKind.Array && value.GetArrayLength() is var n and > 0:
+                    (shape, value) = (shape._element!, value[n - 1]);
+                    break;
+                case Kinds.Map or Kinds.Struct when value.ValueKind == JsonValueKind.Object && value.GetPropertyCount() > 0:
+                    var last = value.EnumerateObject().Last();
+                    if (shape._kind == Kinds.Map) shape = shape._element!;
+                    else if (shape.FieldIndex(last.Name, exact) is var f and >= 0) shape = shape._fields[f].Type;
+                    else return null;
+                    value = last.Value;
+                    break;
+                default:
+                    return null;
+            }
+        }
+        return null;
     }
 
     /// <summary>As <see cref="Check(JsonElement, bool, int)"/> for a value found at <paramref name="pointer"/> (its errors name that place).</summary>

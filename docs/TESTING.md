@@ -197,7 +197,7 @@ To see that a new test catches the change, run it once against a build without i
   - **The repository** (`Repository/`): one version number everywhere; the scripts that documents and skills name exist, their links work, and the test skill expects the same results as `CLAUDE.md`.
 - **Run:** `dotnet test --project tests/unit -c Release` (one class: add `--filter-class "*PickerTests"`)
 - **Pass:** `failed: 0`.
-- **Last result:** 348 tests on Windows x64 (2026-12-26), two of them for Linux and macOS only.
+- **Last result:** 535 tests on Windows x64 (2027-01-01), two of them for Linux and macOS only.
 - On macOS the curve constants are checked against their published values only: Apple's crypto can't export a named curve ("Only named curves are supported on this platform").
 
 ### 4b. Custom routes and request hooks: `tests/hooks/`
@@ -232,7 +232,7 @@ To see that a new test catches the change, run it once against a build without i
 - `containers.mjs` runs the server in Linux images with and without OpenSSL 3 (the matrix's distro jobs): with it https must work, without it the error must be clear and a plain `serve` must run.
 - **Run:** `node tests/https/https.mjs` (`--only=start,renewal` for some parts)
 - **Pass:** `HTTPS: all 57 checks passed` (58 on Linux and macOS, where the files' modes are checked too).
-- **Last result:** 57/57 on Windows x64 (2026-12-26). It hasn't run on Linux and macOS yet.
+- **Last result:** 57/57 on Windows x64 (2027-01-01), and 58/58 on Linux and macOS in the [matrix of 2026-12-31](https://github.com/TejpallPathak/smrutibase/actions/runs/52896958451).
 - **Not covered:** the real Let's Encrypt. [`skills/smrutibase/references/deploy.md`](../skills/smrutibase/references/deploy.md) says how to try its practice server on a public server.
 
 ### 4d. A developer's own server: `tests/sample/sample.mjs`
@@ -415,7 +415,7 @@ To see that a new test catches the change, run it once against a build without i
   - The NuGet package holds the 5 static SQLite libraries, and the sample published from it in AlmaLinux 8 passes its 12 checks (`tests/sample/sample.mjs --no-build`).
   - Linux and Windows archives must be one file (`tools/release/pack-archive.mjs` refuses a shared library beside the program).
 - **Run:** a dry run at Actions > Release > Run workflow (no release is made), or a tag `vX.Y.Z` on `main` (`docs/RELEASING.md`). About 15 minutes either way.
-- **Last result:** a complete build of version 0.2.4 ([dry run of 2026-12-30](https://github.com/TejpallPathak/smrutibase/actions/runs/52626840950)): all 6 platforms, the package, the sample and the checksums passed.
+- **Last result:** a complete build of version 0.2.5 ([dry run of 2026-12-31](https://github.com/TejpallPathak/smrutibase/actions/runs/52922493222)): all 6 platforms, the package, the sample and the checksums passed.
 - **Locally (Windows):**
   - `node tools/release/smoke-binary.mjs --exe=artifacts/smrutibase-win-x64/smrutibase.exe --expect-version=<v>`;
   - `node tools/release/pack-archive.mjs --rid=win-x64 --version=<v> --from=artifacts/smrutibase-win-x64 --out=<folder>`.
@@ -425,12 +425,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 119 probes, about 115,200 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 120 probes, about 115,600 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 119 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 119 on Windows x64 (2026-12-31). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 120 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 120 on Windows x64 (2027-01-01). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -509,6 +509,7 @@ To see that a new test catches the change, run it once against a build without i
   - `png-files-js-probe.mjs` (B76: 2,672 good and broken PNG files; identical)
   - `json-values-js-probe.mjs` (B77: JSON texts in json fields, realtime events with them, half of a surrogate pair everywhere; 415 lines, 6 known differences)
   - `dynamic-model-js-probe.mjs` (B70: every kind of field of a `DynamicModel` with values of every kind, its lists and maps changed in place, a query's rows that a script changes and sends, and `e.bindBody` from forms, JSON and XML, 1,831 lines, 1 known difference)
+  - `members-js-probe.mjs` (B95 to B98: about 200 members of the JavaScript API that few hooks use, validation errors with params, what a function throws, wrong S3 addresses, broken JSON of a collection)
   - `dates-js-probe.mjs` (B71: every text that becomes a date with one character changed at each place, layouts, a time's own readers, arithmetic, a JavaScript `Date` as text, date fields; identical, 1,599 lines)
   - `look-path-js-probe.mjs` (T6: how `$os.cmd` finds a program by its name when the server runs with another PATH: relative folders, quotes, gaps, the same program twice, on Windows other lists of endings; Linux and macOS have cases of their own; identical, 288 lines on Windows)
   - `storage-js-probe.mjs` (B69: the storage on disk at its edges: odd file names, copies, damaged side files, folders, thumb sizes, very long paths; identical)
@@ -553,18 +554,18 @@ To see that a new test catches the change, run it once against a build without i
 
 - **Proves:** what nobody thought of. `fuzz.mjs` makes requests up from a seed (26 areas: records, filters, rules, files, collections, settings, system records, realtime, odd methods, paths and headers; expressions in hooks, raw requests to hooks, `$http.send`, emails, OAuth2, the request log, S3, command lines, automigrate, a data folder that changes hands; whole programs in hooks, the hooks around sign-ins, emails, collections, settings, files, realtime and batches, connections with large and split requests, rate limits, a backup restored in the running server), sends each one to PocketBase and to SmrutiBase, and compares every answer. `storm.mjs` runs on SmrutiBase alone: 24 clients at once, while a superuser changes fields and settings and makes backups. Hooks move money between accounts in transactions, some of which fail halfway. Then every record, stored file and counted number must be there, and nothing else.
 - **Run:** `node tests/fuzz/fuzz.mjs` (one to two minutes; its line `Seconds:` says how long each area took) and `node tests/fuzz/storm.mjs` (25 seconds). Both are part of `check.mjs --pr`, of every pull request's CI and of the matrix, always with seed 1.
-- **Look for mistakes:** `node tests/fuzz/fuzz.mjs --seed=7 --count=1000`, one area with `--areas=filters`, the JavaScript engine's own functions with `--areas=engine` (its known differences are in RESULTS §8), a longer storm with `--seed=2 --seconds=60 --clients=48`. The same seed sends the same requests again, so a difference comes back.
+- **Look for mistakes:** `node tests/fuzz/fuzz.mjs --seed=7 --count=1000`, one area with `--areas=filters`, the JavaScript engine's own functions with `--areas=engine` (its known differences are in RESULTS §8), every method of every object a hook can reach with `--areas=jsapi` (odd arguments differ, so read what it lists), a longer storm with `--seed=2 --seconds=60 --clients=48`. The same seed sends the same requests again, so a difference comes back.
 - **Read a difference:** the step, the request, and both answers from where they part. The first one of an area may cause the others. When it is a mistake of SmrutiBase, put the shortest request that shows it into the probe of its feature, then correct the program. When both servers only made up something else (an id, a time), hide that in `lib.mjs`.
 - **The admin UI:** `node tests/fuzz/monkey.mjs --seed=3` clicks and types in four windows and fails on a script error, a 5xx answer or an empty page. By hand, before a release: what it does depends on how fast the pages are.
 - **Pass:** `Fuzz: 0 kinds of differences in ... requests`, `Storm: all held` and `Monkey: ... nothing wrong`.
-- **Last result:** the first two on Windows x64 (2026-12-30), the monkey on 2026-12-30 with 0.2.4. Releases 0.2.2 to 0.2.4 fail the first, and 0.2.2 fails the second in three of four runs.
+- **Last result:** the first two on Windows x64 (2027-01-01), the monkey on 2026-12-30 with 0.2.4. Releases 0.2.2 to 0.2.4 fail the first, and 0.2.2 fails the second in three of four runs.
 
 ### 9b. Code that no test reaches: `tools/coverage.mjs`
 
 - **Shows:** which lines and methods of the server and the JavaScript binding no test runs. Use it to choose what to test next, not as a goal: a line that ran may still give a wrong answer that nobody compares.
 - **Run:** `node tools/coverage.mjs` on Windows x64 with Visual Studio's C++ tools (about five minutes). `--report --file=Backups` reads the last run again for one file, `--only=compat,unit` runs some suites.
 - **How:** it builds the server, the C# test hosts and the unit tests without Native AOT, lets Microsoft's `dotnet-coverage` count their lines, and runs the probes, compat, the hooks suites, migrations, the random requests, the skill, the admin UI and the unit tests on them. The probe `cli-flags` always fails there: it copies the program alone, and these builds are more than one file.
-- **Last result:** 61,208 of 67,333 lines (90.9%), 2026-12-28. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
+- **Last result:** 62,881 of 68,461 lines (91.8%), 2026-12-31. Code for Linux and macOS counts as not reached. The whole list is in `artifacts/coverage/untested.txt`.
 
 ### 10. JavaScript engine check: `tests/jsengine/`
 

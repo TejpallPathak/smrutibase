@@ -19,10 +19,12 @@ function info(r, id) {
   for (const [k, v] of Object.entries(all)) if (r.chance(0.92)) o[k] = odd(v);
   return r.of([20, o], [0.5, () => r.pick(values)], [0.5, []]);
 }
+/** The pictures of Discord's and Yandex's users have an address of theirs, whatever the fake provider says: nobody loads those. */
+export const mapping = (r, name) => ({ ...r.pick([{}, { name: 'name' }, { name: 'name', username: 'name' }, { id: 'name' }]), avatarURL: /^(discord|yandex)$/.test(name) ? '' : 'avatar' });
 export async function step(p, r) {
   const name = r.pick(p.names), id = r.pick(['1', '77', r.id()]), at = fake.endpoints(name), body = info(r, id);
   const config = { name, clientId: 'cid', clientSecret: 'secret', ...at, displayName: r.pick(['', 'Mine']), pkce: r.pick([null, true, false]), extra: r.pick([undefined, {}, { jwksURL: `${fake.url}/jwks`, issuers: [fake.url] }, { x: 1 }]) };
-  await p.send({ method: 'PATCH', path: base, as: 'su', body: { oauth2: { enabled: true, mappedFields: r.pick([{}, { name: 'name' }, { name: 'name', username: 'name' }, { id: 'name' }]), providers: [config] } } }, { note: `provider ${name} ${JSON.stringify(config.extra)}` });
+  await p.send({ method: 'PATCH', path: base, as: 'su', body: { oauth2: { enabled: true, mappedFields: mapping(r, name), providers: [config] } } }, { note: `provider ${name} ${JSON.stringify(config.extra)}` });
   const claims = { iss: fake.url, aud: 'cid', sub: id, exp: Math.floor(Date.now() / 1000) + r.pick([3600, -100]), iat: Math.floor(Date.now() / 1000), name: 'Claim', email: `${id}@oauth.test`, email_verified: r.pick([true, 'true', false, null, 1]), ...(r.chance(0.1) && { aud: 'other' }), ...(r.chance(0.1) && { iss: 'x' }) };
   const idToken = r.of([3, () => fake.sign(claims, { alg: r.pick(['RS256', 'EdDSA', 'PS256', 'RS512']) })], [1, () => fake.sign(claims, { alg: 'none' })], [0.5, 'x.y.z'], [2, undefined]);
   const scenario = { userinfo: { status: r.of([12, 200], [0.5, 401], [0.5, 500], [0.5, 204]), body: r.of([14, body], [0.5, '{"id":1'], [0.5, ''], [0.5, '{"id":"a","id":"b"}']) }, emails: r.pick([undefined, { status: 200, body: [{ email: `${id}@mails.test`, primary: true, verified: true, is_confirmed: true, is_primary: true }] }, { status: 200, body: { values: [{ email: `${id}@v.test`, is_primary: true, is_confirmed: true }] } }, { status: 500, body: 'x' }]),
