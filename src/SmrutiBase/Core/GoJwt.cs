@@ -53,6 +53,18 @@ internal static class GoJwt
         return new Token(claims, alg, parts, DecodeSegment(parts[2], "signature"));
     }
 
+    /// <summary>The claims that ParseUnverifiedJWT returns when the caller ignores its error: none when the head or they can't be read.</summary>
+    public static Dictionary<string, object?> UnverifiedClaims(string token)
+    {
+        if (Split(token) is not { } parts) return [];
+        try
+        {
+            GoJsonV1.Unmarshal(DecodeSegment(parts[0], "header"), "map[string]interface {}");
+            return GoJsonV1.Unmarshal(DecodeSegment(parts[1], "claim"), "jwt.MapClaims") ?? [];
+        }
+        catch (Exception ex) when (ex is GoJwtException or GoJsonV1Exception) { return []; }
+    }
+
     /// <summary>
     /// PocketBase's security.ParseJWT: a parser that accepts only HS256, the signature checked with the key, then the
     /// default claim checks (exp and nbf).

@@ -239,10 +239,10 @@ internal static partial class RecordsApi
     {
         if (!hooks && !(c.IsAuth && !superuser) && !e.Request.Query.ContainsKey("expand")) return;
         var keepAlive = new List<JsonDocument>();
-        var body = RuleBody(rec, payload, superuser, keepAlive);
+        var (body, values) = RuleBody(rec, payload, superuser, keepAlive);
         foreach (var d in keepAlive) e.Response.RegisterForDispose(d);
         e.State.Payload ??= payload;
-        e.State.Info = RequestInfo.From(e.HttpContext, body);
+        e.State.Info = RequestInfo.From(e.HttpContext, body, values);
     }
 
     /// <summary>
@@ -376,32 +376,52 @@ internal static partial class RecordsApi
     /// <summary>
     /// The body a create or update rule sees as @request.body: like PocketBase's recordDataFromRequest, every field key
     /// (including field+, +field and field- modifiers) is replaced by the field's resulting value under its plain name,
-    /// and hidden fields are dropped for non-superusers (except an auth collection's password).
+    /// and hidden fields are dropped for non-superusers (except an auth collection's password). The second result is
+    /// <see cref="RequestInfo.BodyValues"/>.
     /// </summary>
-    private static Dictionary<string, JsonElement> RuleBody(Rec result, Payload payload, bool superuser, List<JsonDocument> keepAlive)
+    private static (Dictionary<string, JsonElement> Body, Dictionary<string, object>? Values) RuleBody(Rec result, Payload payload, bool superuser, List<JsonDocument> keepAlive)
     {
         var c = result.Collection;
         var body = new Dictionary<string, JsonElement>(payload.BindMap(), StringComparer.Ordinal);
+        Dictionary<string, object>? values = null;
         var fieldKeys = payload.Fields.Keys.Concat(payload.Files.Keys).Distinct().ToList();
         foreach (var key in fieldKeys)
         {
             var f = c.GetField(key) ?? c.GetField(key.TrimEnd('+', '-')) ?? c.GetField(key.TrimStart('+'));
             if (f is null) continue;
             body.Remove(key);
-            var doc = global::SmrutiBase.Json.Parse(Json.Write(w => WriteRuleValue(w, f, f.Type == "password" ? result.Get(f.Name) : result.RawGet(f.Name))));
+            var value = f.Type == "password" ? result.Get(f.Name) : result.RawGet(f.Name);
+            var doc = global::SmrutiBase.Json.Parse(Json.Write(w => WriteRuleValue(w, f, value)));
             keepAlive.Add(doc);
             body[f.Name] = doc.RootElement;
+            if (GoValue(f, value) is { } own) (values ??= new(StringComparer.Ordinal))[f.Name] = own;
         }
         if (!superuser)
-            foreach (var f in c.Columns.Where(f => f.Hidden && !(c.IsAuth && f.Name == "password"))) body.Remove(f.Name);
-        return body;
+            foreach (var f in c.Columns.Where(f => f.Hidden && !(c.IsAuth && f.Name == "password")))
+            {
+                body.Remove(f.Name);
+                values?.Remove(f.Name);
+            }
+        return (body, values);
     }
+
+    // What a rule compares where that isn't what the value's JSON says (RequestInfo.BodyValues), or null.
+    private static object? GoValue(Field f, object? v) => f.Type switch
+    {
+        "json" => v is string { Length: > 0 } js ? js : "null",
+        "geoPoint" => v is string { Length: > 0 } gp ? gp : GeoPoint.ZeroText,
+        "number" when ToDouble(v) is var d && !double.IsFinite(d) => d,
+        _ => null,
+    };
 
     private static void WriteRuleValue(Utf8JsonWriter w, Field f, object? v)
     {
         switch (f.Type)
         {
-            case "number": w.WriteNumberValue(ToDouble(v)); return;
+            case "number":
+                if (ToDouble(v) is var d && double.IsFinite(d)) w.WriteNumberValue(d);
+                else w.WriteNullValue();
+                return;
             case "bool": w.WriteBooleanValue(v is long b ? b != 0 : v is true); return;
             case "json":
                 if (v is string js && js.Length > 0) w.WriteRawValue(js, skipInputValidation: true);
@@ -456,7 +476,8 @@ internal static partial class RecordsApi
             var keepAlive = new List<JsonDocument>();
             try
             {
-                var info = RequestInfo.From(ctx, RuleBody(rec, payload, superuser, keepAlive));
+                var (body, values) = RuleBody(rec, payload, superuser, keepAlive);
+                var info = RequestInfo.From(ctx, body, values);
                 if (c.CreateRule.Length > 0)
                 {
                     bool ok;
@@ -532,9 +553,10 @@ internal static partial class RecordsApi
             var keepAlive = new List<JsonDocument>();
             try
             {
-                var body = RuleBody(rec, payload, superuser, keepAlive);
-                if (c.UpdateRule.Length > 0) FindWithRule(ctx, s, c, id, c.UpdateRule, RequestInfo.From(ctx, body));
-                manage = AuthAccess.HasManageAccess(s, existing, RequestInfo.From(ctx, body));
+                var (body, values) = RuleBody(rec, payload, superuser, keepAlive);
+                var info = RequestInfo.From(ctx, body, values);
+                if (c.UpdateRule.Length > 0) FindWithRule(ctx, s, c, id, c.UpdateRule, info);
+                manage = AuthAccess.HasManageAccess(s, existing, info);
             }
             finally { foreach (var d in keepAlive) d.Dispose(); }
         }

@@ -21,7 +21,8 @@ export async function startS3({ accessKey = 'sbtestkey', secret = 'sbtestsecret'
   const uploads = new Map(); // uploadId -> { bucket, key, type, meta, parts: Map<number, Buffer> }
   const log = [];
   let nextUpload = 1;
-  const state = { down: false };
+  // down: every request gets a 503; cut: a download ends after half of its bytes, with a broken connection
+  const state = { down: false, cut: false };
 
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -122,6 +123,11 @@ export async function startS3({ accessKey = 'sbtestkey', secret = 'sbtestsecret'
           return send(206, headers, obj.body.subarray(start, end + 1));
         }
         headers['Content-Length'] = obj.body.length;
+        if (state.cut && req.method === 'GET') {
+          entry.status = 200;
+          res.writeHead(200, headers);
+          return void res.write(obj.body.subarray(0, obj.body.length >> 1), () => res.destroy());
+        }
         return send(200, headers, obj.body);
       }
       return error(405, 'MethodNotAllowed', 'The specified method is not allowed against this resource.');

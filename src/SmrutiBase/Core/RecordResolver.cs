@@ -144,6 +144,7 @@ internal sealed partial class RecordResolver : IFieldResolver
     /// <summary>Looks up context/method/query/headers/body/auth values like PocketBase's extractNestedVal.</summary>
     private (bool Found, object? Value) Extract(string[] path)
     {
+        if (path is ["body", var name] && _info!.BodyValues?.TryGetValue(name, out var own) == true) return (true, own);
         object? current = path[0] switch
         {
             "context" => _info!.Context,
@@ -236,7 +237,7 @@ internal sealed partial class RecordResolver : IFieldResolver
             case bool or double or long:
                 break;
             case string s:
-                if (_base.GetField(last) is { Type: "number" } && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var d)) value = d;
+                if (_base.GetField(last) is { Type: "number" } && GoCast.ParseFloat(s) is { } d) value = d;
                 break;
             case JsonElement je:
                 value = GoJson(je);
@@ -416,7 +417,7 @@ internal sealed partial class RecordResolver : IFieldResolver
 
         private ResolverResult BodyLower(Field f)
         {
-            var name = r.Params.Add(CastString(r.BodyValue(f.Name)));
+            var name = r.Params.Add(r._info?.BodyValues?.GetValueOrDefault(f.Name) as string ?? CastString(r.BodyValue(f.Name)));
             return new ResolverResult { Identifier = "LOWER(" + name + ")", Params = [name] };
         }
 

@@ -247,8 +247,11 @@ public sealed partial class SmrutiApp
         });
     }
 
+    // In a transaction that goes on (an import, a script's runInTransaction) the cache holds what isn't committed yet. A
+    // request that has nothing to do with it may read the old state again meanwhile, so it is read once more after the commit.
     private void ReloadCollections(string warning)
     {
+        State.Data.AfterCommitOnce(nameof(ReloadCollections), () => ReloadCollections(warning));
         try { State.Collections.Reload(); }
         catch (Exception ex) { State.Logs.AddApp(4, warning, ("error", ex.Message)); }
     }

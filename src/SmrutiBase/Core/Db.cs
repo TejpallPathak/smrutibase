@@ -110,6 +110,8 @@ internal sealed class Db : IDisposable
         public List<Func<Exception?, Task>> OnComplete { get; init; } = [];
         /// <summary>The transaction's apps, each with the app it was made from (SmrutiApp.InTransaction).</summary>
         public List<(SmrutiApp Source, SmrutiApp View)> Apps { get; init; } = [];
+        /// <summary>What <see cref="AfterCommitOnce"/> has queued.</summary>
+        public HashSet<string> Once { get; init; } = [];
         /// <summary>The transaction committed or rolled back.</summary>
         public bool Ended { get; set; }
     }
@@ -209,6 +211,12 @@ internal sealed class Db : IDisposable
         if (!OnComplete(error => { if (error is null) action(); return Task.CompletedTask; })) action();
     }
 
+    /// <summary>Inside <see cref="TransactionAsync"/>: runs <paramref name="action"/> after the commit, once for each <paramref name="key"/>. Outside: does nothing.</summary>
+    public void AfterCommitOnce(string key, Action action)
+    {
+        if (Ambient is { } a && a.Once.Add(key)) AfterCommit(action);
+    }
+
     /// <summary>
     /// Async work that runs now, or after the commit when inside <see cref="TransactionAsync"/>;
     /// either way it finishes before the request answers, as in PocketBase.
@@ -246,7 +254,7 @@ internal sealed class Db : IDisposable
     // The scopes without this database's.
     private TxScope? Without(TxScope? scope) => scope is null ? null
         : scope.Owner == this ? scope.Outer
-        : new TxScope(scope.Owner, scope.Tx, Without(scope.Outer)) { OnComplete = scope.OnComplete, Apps = scope.Apps };
+        : new TxScope(scope.Owner, scope.Tx, Without(scope.Outer)) { OnComplete = scope.OnComplete, Apps = scope.Apps, Once = scope.Once };
 
     internal readonly struct DetachedScope(object? saved) : IDisposable
     {

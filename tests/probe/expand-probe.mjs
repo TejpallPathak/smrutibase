@@ -171,6 +171,18 @@ try {
     line(`realtime ${x.token ? 'superuser' : 'guest'} ${x.ev.startsWith('ex_a') ? 'expand="b.c,bs,nope"' : 'expand="hb,vb,ex_hback_via_h"'}`, tree(x.data.record));
   for (const ac of conns) ac.abort();
 
+  // ---- paths that meet in the same records, up to four relations deep
+  const deep = {}, deepRel = (name, to, maxSelect = 1) => ({ name, type: 'relation', collectionId: deep[to].id, maxSelect });
+  for (const [name, fields] of [['leafs', () => []], ['mids', () => [deepRel('x', 'leafs'), deepRel('y', 'leafs'), deepRel('many', 'leafs', 5)]], ['tops', () => [deepRel('m', 'mids'), deepRel('ms', 'mids', 5)]], ['roots', () => [deepRel('top', 'tops'), deepRel('tops', 'tops', 5)]]])
+    deep[name] = await mkCol({ name, type: 'base', listRule: '', viewRule: '', fields: [{ name: 'name', type: 'text' }, ...fields()] });
+  const id = (n) => n.padEnd(15, '0'), put = (c2, name, data = {}) => api('POST', `/api/collections/${c2}/records`, { id: id(name), name, ...data }, su);
+  for (const n of ['leaf1', 'leaf2', 'leaf3']) await put('leafs', n);
+  for (const n of ['mid1', 'mid2']) await put('mids', n, { x: id('leaf1'), y: id('leaf2'), many: [id('leaf3'), id('leaf1')] });
+  for (const n of ['top1', 'top2']) await put('tops', n, { m: id('mid1'), ms: [id('mid2'), id('mid1')] });
+  await put('roots', 'root1', { top: id('top1'), tops: [id('top2'), id('top1')] });
+  for (const [from, name, paths] of [['roots', 'root1', ['top.m.x,top.m.y', 'top.m.x,top.m.many', 'top.ms.x,top.ms.y', 'tops.m.x,tops.m.y', 'tops.ms.x,tops.ms.many,tops.m.y', 'top.m,top.m.x,top.m.y', 'top.m.x,top.m', 'top.m.x,top.ms.y,top.m.y,tops.m.many', 'top.m.x,top.m.nope.x']], ['leafs', 'leaf1', ['mids_via_x.y,mids_via_x.many', 'mids_via_x.tops_via_m.ms,mids_via_x.tops_via_m.m.y', 'mids_via_x.tops_via_m.ms.x,mids_via_x.tops_via_m.ms.y']]])
+    for (const path of paths) line(`${from} ${path}`, tree((await api('GET', `/api/collections/${from}/records/${id(name)}?expand=${encodeURIComponent(path)}`)).json));
+
   await logsStored(srv.url, su);
   const logs = await api('GET', '/api/logs?perPage=200&sort=created&filter=' + encodeURIComponent('level != 0'), undefined, su);
   line('warning logs', logs.json.items.length);

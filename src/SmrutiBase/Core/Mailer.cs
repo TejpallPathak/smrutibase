@@ -129,15 +129,27 @@ internal static class Mailer
             if (field.Type is not ("autodate" or "date" or "bool" or "number")) val = HtmlEscape(val);
             placeholders.TryAdd("{RECORD:" + field.Name + "}", val);
         }
-        // EmailTemplate.Resolve (Go walks its map in random order; here the order is fixed).
-        var subject = template.Subject;
-        var body = template.Body;
-        foreach (var (k, v) in placeholders)
+        return (Fill(template.Subject, placeholders), MailLayout.Html.Replace("{CONTENT}", Fill(template.Body, placeholders), StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// EmailTemplate.Resolve, in one pass: a value that looks like a placeholder itself, such as a user's name
+    /// "{RECORD:email}", stays as it is (B94). PocketBase replaces one placeholder after the other in the random order of
+    /// a Go map, so there it depends on chance.
+    /// </summary>
+    internal static string Fill(string text, IReadOnlyDictionary<string, string> placeholders)
+    {
+        var filled = new StringBuilder(text.Length);
+        var from = 0;
+        for (var at = text.IndexOf('{'); at >= 0; at = text.IndexOf('{', at))
         {
-            subject = subject.Replace(k, v, StringComparison.Ordinal);
-            body = body.Replace(k, v, StringComparison.Ordinal);
+            var end = text.IndexOf('}', at);
+            if (end < 0) break;
+            if (!placeholders.TryGetValue(text[at..(end + 1)], out var value)) { at++; continue; }
+            filled.Append(text, from, at - from).Append(value);
+            from = at = end + 1;
         }
-        return (subject, MailLayout.Html.Replace("{CONTENT}", body, StringComparison.Ordinal));
+        return filled.Append(text, from, text.Length - from).ToString();
     }
 
     /// <summary>Record.GetString: spf13/cast's ToString of the field's value (a list of values gives "").</summary>
@@ -160,7 +172,7 @@ internal static class Mailer
             case "geoPoint":
                 return v is string gp && gp.Length > 0 ? gp : GeoPoint.ZeroText;
             case "json":
-                return v as string ?? "";
+                return v is string { Length: > 0 } js ? js : "null";
         }
         if (f.IsMulti) return "";
         return v as string ?? Convert.ToString(v, CultureInfo.InvariantCulture) ?? "";

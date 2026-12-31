@@ -10,6 +10,8 @@
 //    server with it. (A backup there: app-js-probe.mjs, on both servers.)
 // 5. The app's migrations that are newer than the backup run after the restore, as they do at PocketBase's restart. One
 //    that fails is reported, and leaves the restored data as it is.
+// 6. A backup on S3 is restored like a local one. When S3 is down, breaks off in the middle or has only half of the file,
+//    the server goes on with the data it has.
 //
 // Usage: node tests/probe/backups-safety-probe.mjs
 import { randomBytes } from 'node:crypto';
@@ -18,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
+import { startS3 } from '../lib/s3.mjs';
 import { startServer } from '../lib/servers.mjs';
 import { zipFiles, zipOf } from '../lib/zip.mjs';
 
@@ -47,6 +50,7 @@ writeFileSync(join(migrations, '1_plans.js'), `migrate((app) => {
   app.save(new Collection({ name: 'plans', type: 'base', fields: [{ name: 'title', type: 'text' }] }));
 })`);
 writeFileSync(join(hooks, 'failing.pb.js'), `routerAdd('POST', '/failing/{on}', (e) => { $app.store().set('failing', e.request.pathValue('on') === 'yes'); return e.noContent(204) });`);
+const s3 = await startS3({ buckets: ['backups'] });
 const srv = await startServer('sb', { extraArgs: [`--hooksDir=${hooks}`, '--hooksWatch=false', `--migrationsDir=${migrations}`] });
 const dir = srv.dataDir, tempDir = join(dir, '.sb_temp');
 
@@ -234,8 +238,40 @@ try {
   await su.backups.restore('good.zip');
   await signIn();
   check('and the next restore works again', await plans());
+
+  // --- 6. A backup on S3 ----------------------------------------------------------------------------------------------
+  console.log('== 6. a backup on S3');
+  const toS3 = { endpoint: s3.url, region: s3.region, bucket: 'backups', accessKey: s3.accessKey, secret: s3.secret, forcePathStyle: true, enabled: true };
+  await su.settings.update({ backups: { s3: toS3 } });
+  const titles = async () => (await docs.getFullList()).map((d) => d.t).sort().join(','), before = await titles();
+  await su.backups.create('far.zip');
+  check('a backup goes to S3', s3.keys('backups').some((k) => k === 'far.zip') && !existsSync(join(dir, 'backups', 'far.zip')), s3.keys('backups').join(','));
+  const live = await docs.create(form('live'));
+  const restore = async () => { try { await su.backups.restore('far.zip'); return 'restored'; } catch (e) { return `${e.status} ${e.response?.message}`; } };
+  const goesOn = async (what, answer) => {
+    check(`${what}: refused`, /^400 /.test(answer), answer);
+    const file = await fetch(su.files.getURL(live, live.f));
+    check(`${what}: the server goes on with its data and files`, (await titles()).includes('live') && file.status === 200 && (await file.text()) === 'live');
+    check(`${what}: nothing is left behind`, !existsSync(tempDir) || readdirSync(tempDir).length === 0, existsSync(tempDir) ? readdirSync(tempDir).join(',') : '');
+  };
+  s3.state.down = true;
+  await goesOn('S3 is down', await restore());
+  s3.state.down = false; s3.state.cut = true;
+  await goesOn('S3 breaks off in the middle', await restore());
+  s3.state.cut = false;
+  const object = s3.object('backups', 'far.zip'), whole = object.body;
+  object.body = whole.subarray(0, whole.length >> 1);
+  await goesOn('half a file on S3', await restore());
+  object.body = whole;
+  check('the whole backup is restored from S3', (await restore()) === 'restored');
+  await signIn();
+  check('its data is there, and nothing that came later', (await titles()) === before && (await fetch(su.files.getURL(live, live.f))).status === 404, await titles());
+  const [first] = await docs.getFullList();
+  check('and its files', (await (await fetch(su.files.getURL(first, first.f))).text()) === first.t);
+  check('and nothing is left behind', !existsSync(tempDir) || readdirSync(tempDir).length === 0);
 } finally {
   await srv.stop();
+  await s3.stop();
   rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
 const failed = results.filter((ok) => !ok).length;
