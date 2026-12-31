@@ -85,25 +85,11 @@ internal static partial class RecordsApi
     private static FieldError? EmailFieldError(string email) =>
         RequiredLength(email) ?? (Validators.IsEmail(email) ? null : ("validation_is_email", "Must be a valid email address."));
 
-    /// <summary>A token claim as Go reads it from the unverified payload (spf13/cast's ToString, or only a string).</summary>
+    /// <summary>A claim of a token that isn't checked yet, as Go reads it (spf13/cast's ToString, or only a string).</summary>
     private static string Claim(string token, string name, bool castToString = true)
     {
-        var parts = token.Split('.');
-        if (parts.Length != 3) return "";
-        try
-        {
-            using var doc = Json.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(parts[1]));
-            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty(name, out var v)) return "";
-            return v.ValueKind switch
-            {
-                JsonValueKind.String => v.GetString()!,
-                JsonValueKind.Number when castToString => GoFloat.F(v.GetDouble()),
-                JsonValueKind.True when castToString => "true",
-                JsonValueKind.False when castToString => "false",
-                _ => "",
-            };
-        }
-        catch (Exception ex) when (ex is FormatException or JsonException) { return ""; }
+        var v = GoJwt.UnverifiedClaims(token).GetValueOrDefault(name);
+        return castToString ? GoCast.ToString(v) : v as string ?? "";
     }
 
     // ---- verification ----
@@ -284,7 +270,7 @@ internal static partial class RecordsApi
         await s.App.RecordRequestEmailChangeRequestHook.Trigger(new RecordRequestEmailChangeRequestEvent(e, c, record, newEmail), async ce =>
         {
             try { await Mailer.SendRecordChangeEmailAsync(s, ce.Record, ce.NewEmail); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { throw ApiException.BadRequest("Failed to request email change."); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { throw ApiException.From(ex, "Failed to request email change.") ?? new ApiException(400, "Failed to request email change.") { Details = GoErrorText.Of(ex) }; }
             await WriteAfterSuccessTx(true, s, () => NoContent(ctx));
         });
     }

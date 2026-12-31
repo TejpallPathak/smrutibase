@@ -153,7 +153,7 @@ internal sealed class HttpsFront : ICertReport
             builder.Logging.ClearProviders();
             builder.WebHost.ConfigureKestrel(k =>
             {
-                k.AddServerHeader = false;
+                AppHost.LikeGo(k);
                 if (listen.Any) k.ListenAnyIP(listen.Port);
                 else k.Listen(listen.Ip!, listen.Port);
             });

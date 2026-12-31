@@ -657,11 +657,11 @@ internal sealed class RecordStore(Db db)
     /// field "Value must be unique."; SQLite names them in its message: "UNIQUE constraint failed: table.a, table.b".
     /// Returns null for any other error.
     /// </summary>
-    internal static ValidationException? UniqueError(Collection c, SqliteException ex)
+    internal static ValidationException? UniqueError(Collection c, DbQueryException ex)
     {
-        if (ex.SqliteErrorCode != 19 || !ex.Message.Contains("UNIQUE constraint failed", StringComparison.Ordinal)) return null;
-        var at = ex.Message.IndexOf("failed: ", StringComparison.Ordinal);
-        var columns = at < 0 ? new List<string>() : ex.Message[(at + 8)..].TrimEnd('\'', '.').Split(", ")
+        if (ex.InnerException is not SqliteException { SqliteErrorCode: 19 } error || !error.Message.Contains("UNIQUE constraint failed", StringComparison.Ordinal)) return null;
+        var at = error.Message.IndexOf("failed: ", StringComparison.Ordinal);
+        var columns = at < 0 ? new List<string>() : error.Message[(at + 8)..].TrimEnd('\'', '.').Split(", ")
             .Select(x => x[(x.LastIndexOf('.') + 1)..].Trim())
             .Where(name => c.GetField(name) is not null).ToList();
         if (columns.Count == 0) return null;

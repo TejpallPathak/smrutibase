@@ -180,7 +180,8 @@ internal static class CollectionsApi
         var ctx = e.HttpContext;
         Req.RequireSuperuser(ctx);
         var c = s.Collections.Get(name);
-        return s.App.CollectionViewRequestHook.Trigger(new CollectionRequestEvent(e, c), ve =>
+        // a handler gets a copy: what it changes is for this answer only
+        return s.App.CollectionViewRequestHook.Trigger(new CollectionRequestEvent(e, s.App.CollectionViewRequestHook.Length > 0 ? c.Clone() : c), ve =>
         {
             var answer = ve.Collection;
             return RecordsApi.WriteAfterSuccessTx(true, s, () => Respond.Json(ctx, 200, w => answer.Write(w)));
@@ -284,7 +285,8 @@ internal static class CollectionsApi
         try { await s.App.SaveAsync(c); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw ApiException.From(ex, message) ?? ApiException.BadRequest(Go.Sentenize(message + " Raw error: \n" + SmrutiApp.ImportErrorText(ex)));
+            // an API error that a hook threw is a reason like any other here, not the answer
+            throw FindValidation(ex) is { } invalid ? ApiException.From(invalid, message)! : ApiException.BadRequest(Go.Sentenize(message + " Raw error: \n" + SmrutiApp.ImportErrorText(ex)));
         }
     }
 
@@ -346,7 +348,7 @@ internal static class CollectionsApi
 
     private const string ImportFailed = "Failed to import collections.";
 
-    private static ValidationException? FindValidation(Exception? ex) => ex switch
+    internal static ValidationException? FindValidation(Exception? ex) => ex switch
     {
         null => null,
         ValidationException v => v,
@@ -365,7 +367,8 @@ internal static class CollectionsApi
             try { await s.App.DeleteAsync(de.Collection); }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                throw ApiException.BadRequest(s.Collections.DeleteFailedMessage(de.Collection));
+                var failed = s.Collections.DeleteFailedMessage(de.Collection);
+                throw FindValidation(ex) is { } invalid ? ApiException.From(invalid, failed)! : ApiException.BadRequest(failed);
             }
             await RecordsApi.WriteAfterSuccessTx(true, s, () =>
             {

@@ -42,14 +42,25 @@ internal static partial class BatchApi
         public InternalRequest ToRequest() => new(Method, Url, Headers, Body, Files);
 
         public static Item From(InternalRequest r) =>
-            new() { Method = r.Method, Url = r.Url, Headers = r.Headers ?? new(StringComparer.Ordinal), Body = r.BodyElement, Files = r.Files };
+            new() { Method = r.Method, Url = r.Url, Headers = r.Headers ?? new(StringComparer.Ordinal), Body = r.BodyJson.Element, Files = r.Files };
     }
 
-    /// <summary>A batch item failed: <see cref="Error"/> becomes its "response".</summary>
-    private sealed class ItemFailed(int index, ApiException error) : Exception(error.Message)
+    private const string Failed = "Batch transaction failed.";
+
+    /// <summary>A batch item failed: <paramref name="error"/> becomes its "response" (PocketBase's BatchResponseError).</summary>
+    private static ValidationException ItemFailed(int index, ApiException error)
     {
-        public int Index { get; } = index;
-        public ApiException Error { get; } = error;
+        var tree = new ErrorTree();
+        tree.Child("requests").AddRaw(index.ToString(CultureInfo.InvariantCulture), "Batch request failed.", w =>
+        {
+            w.WriteStartObject();
+            w.WriteString("code", "batch_request_failed");
+            w.WriteString("message", "Batch request failed.");
+            w.WritePropertyName("response");
+            ErrorWriter.WriteBody(w, error);
+            w.WriteEndObject();
+        });
+        return new ValidationException(tree);
     }
 
     /// <summary>The item's method and URL match no batch action (PocketBase: a plain error, not an API error).</summary>
@@ -327,29 +338,20 @@ internal static partial class BatchApi
                     ctx.RequestAborted.ThrowIfCancellationRequested();
                     results.Add(await RunOneAsync(ctx, s, items[i], i));
                     // PocketBase stops waiting once the timeout passes and rolls everything back.
-                    if (clock.Elapsed > timeout) throw new TimeoutException();
+                    if (clock.Elapsed > timeout) throw new TimeoutException("batch transaction timeout");
                 }
                 return true;
             });
             return results;
         }
-        catch (TimeoutException)
+        catch (TimeoutException late)
         {
-            throw new ApiException(400, "Batch transaction failed.");
+            throw new ApiException(400, Failed) { Details = late.Message };
         }
-        catch (ItemFailed failed)
+        catch (Exception ex) when (ex is ValidationException or AggregateException)
         {
-            var tree = new ErrorTree();
-            tree.Child("requests").AddRaw(failed.Index.ToString(CultureInfo.InvariantCulture), w =>
-            {
-                w.WriteStartObject();
-                w.WriteString("code", "batch_request_failed");
-                w.WriteString("message", "Batch request failed.");
-                w.WritePropertyName("response");
-                ErrorWriter.WriteBody(w, failed.Error);
-                w.WriteEndObject();
-            });
-            throw new ApiException(400, "Batch transaction failed.", tree: tree);
+            // an API error of a hook that ran when the transaction ended is the answer, before the item's own error
+            throw RecordsApi.SaveError(Failed, ex);
         }
     }
 
@@ -389,20 +391,20 @@ internal static partial class BatchApi
             {
                 case "POST": await RecordsApi.Create(e, s, collection, payload, writeAfterTx: false); break;
                 case "PATCH": await RecordsApi.Update(e, s, collection, id, payload, writeAfterTx: false); break;
-                default: await RecordsApi.Delete(e, s, collection, id, writeAfterTx: false); break;
+                default: await RecordsApi.Delete(e, s, collection, id, payload, writeAfterTx: false); break;
             }
             return (sub.Response.StatusCode, ((MemoryStream)sub.Response.Body).ToArray());
         }
         catch (ApiException ex)
         {
-            throw new ItemFailed(index, ex);
+            throw ItemFailed(index, ex);
         }
-        catch (Exception ex) when (ex is not (ItemFailed or OperationCanceledException))
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             if (ex is not UnknownAction) Console.Error.WriteLine($"[error] batch item {index}: {ex}");
             // A plain error becomes a generic 400 for the first item. For later items, PocketBase passes the error
             // back through the earlier items' handlers, and the first of them wraps it as a 500.
-            throw new ItemFailed(index, new ApiException(index == 0 ? 400 : 500, ApiException.Generic));
+            throw ItemFailed(index, new ApiException(index == 0 ? 400 : 500, ApiException.Generic));
         }
     }
 

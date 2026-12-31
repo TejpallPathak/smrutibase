@@ -47,7 +47,7 @@ internal static class EventBinds
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
         .Text("token", e => e.Token, (e, v) => e.Token = v)
-        .Value("meta", e => Plain(e.Meta), (e, v) => e.Meta = Node(v))
+        .Property("meta", (vm, e) => LiveViews.ToJs(vm, e.MetaJson.Plain), (vm, e, v) => e.MetaJson.Plain = JsConvert.Export(vm, v))
         .Text("authMethod", e => e.AuthMethod, (e, v) => e.AuthMethod = v);
 
     internal static readonly JsClass<RecordAuthWithPasswordRequestEvent> AuthWithPasswordClass = new JsClass<RecordAuthWithPasswordRequestEvent>("RecordAuthWithPasswordRequestEvent", Base)
@@ -62,7 +62,7 @@ internal static class EventBinds
         .Text("providerName", e => e.ProviderName, (e, v) => e.ProviderName = v)
         .Value("oAuth2User", e => e.OAuth2User)
         .Value("record", e => e.Record, (e, v) => e.Record = ArgOrNull<Rec>(v))
-        .Value("createData", e => Plain(e.CreateData), (e, v) => e.CreateData = Node(v) as JsonObject)
+        .Property("createData", (vm, e) => LiveViews.ToJs(vm, e.CreateDataJson.Plain), (vm, e, v) => RequestInfoView.Check(vm, RequestInfoView.AnyMap(vm, v, map => e.CreateDataJson.Plain = map)))
         .Flag("isNewRecord", e => e.IsNewRecord, (e, v) => e.IsNewRecord = v)
         .Value("providerClient", e => e.ProviderClient, (e, v) => e.ProviderClient = v as OAuth2.Provider);
 
@@ -132,7 +132,7 @@ internal static class EventBinds
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v));
 
     internal static readonly JsClass<CollectionsImportRequestEvent> CollectionsImportClass = new JsClass<CollectionsImportRequestEvent>("CollectionsImportRequestEvent", Base)
-        .Value("collectionsData", e => e.CollectionsData, (e, v) => e.CollectionsData = Maps(v))
+        .List("collectionsData", MapList, e => e.CollectionsData, (e, v) => e.CollectionsData = Maps(v))
         .Flag("deleteMissing", e => e.DeleteMissing, (e, v) => e.DeleteMissing = v);
 
     internal static readonly JsClass<SettingsListRequestEvent> SettingsListClass = new JsClass<SettingsListRequestEvent>("SettingsListRequestEvent", Base)
@@ -155,8 +155,8 @@ internal static class EventBinds
         .Value("thumbError", e => e.ThumbError);
 
     internal static readonly JsClass<RealtimeConnectRequestEvent> RealtimeConnectClass = new JsClass<RealtimeConnectRequestEvent>("RealtimeConnectRequestEvent", Base)
-        .Value("maxTimeout", e => (double)e.MaxTimeout.Ticks * 100, (e, v) => e.MaxTimeout = TimeSpan.FromTicks(GoCast.ToInt64(v) / 100))
-        .Value("idleTimeout", e => (double)e.IdleTimeout.Ticks * 100, (e, v) => e.IdleTimeout = TimeSpan.FromTicks(GoCast.ToInt64(v) / 100))
+        .Value("maxTimeout", e => new GoDurationValue(e.MaxTimeout.Ticks * 100), (e, v) => e.MaxTimeout = TimeSpan.FromTicks(GoCast.ToInt64(v) / 100))
+        .Value("idleTimeout", e => new GoDurationValue(e.IdleTimeout.Ticks * 100), (e, v) => e.IdleTimeout = TimeSpan.FromTicks(GoCast.ToInt64(v) / 100))
         .Value("client", e => e.Client, (e, v) => e.Client = Arg<RealtimeClient>(v));
 
     internal static readonly JsClass<RealtimeMessageEvent> RealtimeMessageClass = new JsClass<RealtimeMessageEvent>("RealtimeMessageEvent", Base)
@@ -183,14 +183,14 @@ internal static class EventBinds
         .Value("client", e => e.Client, (e, v) => e.Client = Arg<RealtimeClient>(v));
 
     internal static readonly JsClass<BatchRequestEvent> BatchRequestClass = new JsClass<BatchRequestEvent>("BatchRequestEvent", Base)
-        .Value("batch", e => e.Batch);
+        .Parts("batch", "*core.InternalRequest", e => e.Batch, (e, v) => e.Batch = v);
 
     internal static readonly JsClass<InternalRequest> InternalRequestClass = new JsClass<InternalRequest>("InternalRequest")
         .Text("method", r => r.Method, (r, v) => r.Method = v)
         .Text("url", r => r.Url, (r, v) => r.Url = v)
-        .Value("headers", r => r.Headers, (r, v) => r.Headers = v is Dictionary<string, object?> map
-            ? map.ToDictionary(p => p.Key, p => GoCast.ToString(p.Value), StringComparer.Ordinal) : new(StringComparer.Ordinal))
-        .Value("body", r => Plain(r.Body), (r, v) => r.Body = Node(v) as JsonObject)
+        .Property("headers", (vm, r) => MailBinds.NewMapView(JsRuntime.Of(vm), r.Headers ??= new(StringComparer.Ordinal)),
+            (vm, r, v) => RequestInfoView.Check(vm, GoParts.TextMap(vm, v, map => r.Headers = map ?? new(StringComparer.Ordinal))))
+        .Property("body", (vm, r) => LiveViews.ToJs(vm, r.BodyJson.Plain), (vm, r, v) => RequestInfoView.Check(vm, RequestInfoView.AnyMap(vm, v, map => r.BodyJson.Plain = map)))
         .Method("validate", 0, (_, r) =>
         {
             var errors = new ErrorTree();
@@ -204,9 +204,12 @@ internal static class EventBinds
         .Value("model", e => e.Model)
         .Text("type", e => e.Type, (e, v) => e.Type = v);
 
+    // a hook that throws a Go error (new ValidationError(...)) gives that error, as PocketBase's normalizeException does
+    static object Shown(Exception e) => e is QuickJs.JsException { Thrown: FieldError thrown } ? thrown : e;
+
     internal static readonly JsClass<ModelErrorEvent> ModelErrorEventClass = new JsClass<ModelErrorEvent>("ModelErrorEvent", ModelEventClass)
         .Embedded("modelEvent", () => ModelEventClass)
-        .Value("error", e => e.Error);
+        .Value("error", e => Shown(e.Error));
 
     internal static readonly JsClass<RecordEvent> RecordEventClass = new JsClass<RecordEvent>("RecordEvent", CoreBinds.EventClass)
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
@@ -214,7 +217,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<RecordErrorEvent> RecordErrorEventClass = new JsClass<RecordErrorEvent>("RecordErrorEvent", RecordEventClass)
         .Embedded("recordEvent", () => RecordEventClass)
-        .Value("error", e => e.Error);
+        .Value("error", e => Shown(e.Error));
 
     internal static readonly JsClass<CollectionEvent> CollectionEventClass = new JsClass<CollectionEvent>("CollectionEvent", CoreBinds.EventClass)
         .Value("collection", e => e.Collection, (e, v) => e.Collection = Arg<Collection>(v))
@@ -222,7 +225,7 @@ internal static class EventBinds
 
     internal static readonly JsClass<CollectionErrorEvent> CollectionErrorEventClass = new JsClass<CollectionErrorEvent>("CollectionErrorEvent", CollectionEventClass)
         .Embedded("collectionEvent", () => CollectionEventClass)
-        .Value("error", e => e.Error);
+        .Value("error", e => Shown(e.Error));
 
     // An enrich event's request info: one view per event, so a handler's changes show on the next read.
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<RecordEnrichEvent, RequestInfoView> s_enrichInfos = [];
@@ -253,7 +256,7 @@ internal static class EventBinds
     internal static readonly JsClass<MailerRecordEvent> MailerRecordClass = new JsClass<MailerRecordEvent>("MailerRecordEvent", MailerClass)
         .Embedded("mailerEvent", () => MailerClass)
         .Value("record", e => e.Record, (e, v) => e.Record = Arg<Rec>(v))
-        .Value("meta", e => e.Meta, (e, v) => e.Meta = v as Dictionary<string, object?> ?? []);
+        .Property("meta", (vm, e) => MailBinds.NewMapView(JsRuntime.Of(vm), e.Meta), (vm, e, v) => RequestInfoView.Check(vm, RequestInfoView.AnyMap(vm, v, map => e.Meta = map ?? [])));
 
     /// <summary>Makes sure the classes above are registered.</summary>
     public static void Init()
@@ -294,6 +297,10 @@ internal static class EventBinds
     static SliceKind CollectionList => s_collectionList ??= SliceKind.Of("*core.Collection", v => v as Collection);
     static SliceKind? s_recordList, s_collectionList;
 
+    // []map[string]any: each of its maps can be changed in place too
+    static SliceKind MapList => s_mapList ??= SliceKind.Of("map[string]interface {}", v => v as Dictionary<string, object?>) with { ToJs = LiveViews.ToJs };
+    static SliceKind? s_mapList;
+
     static List<Rec> Records(object? v) => v is System.Collections.IEnumerable items and not string
         ? items.Cast<object?>().Select(Arg<Rec>).ToList()
         : [];
@@ -307,12 +314,4 @@ internal static class EventBinds
         ? items.Cast<object?>().Select(x => x as Dictionary<string, object?> ?? throw new JsErrorException(JsErrorKind.TypeError, "expects an array of objects")).ToList()
         : [];
 
-    static object? Plain(JsonNode? node)
-    {
-        if (node is null) return null;
-        using var doc = Json.Parse(Json.Write(node));
-        return GoCast.Plain(doc.RootElement.Clone());
-    }
-
-    static JsonNode? Node(object? v) => v is null ? null : GoJsonWriter.TryMarshal(v) is { } json ? JsonNode.Parse(json, documentOptions: Json.DeepOptions) : null;
 }

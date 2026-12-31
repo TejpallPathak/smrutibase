@@ -16,8 +16,6 @@ namespace SmrutiBase;
 public sealed class RecordAuthRequestEvent : RequestEvent, IHookTagger
 {
     private readonly byte[]? _metaRaw;
-    private JsonNode? _meta;
-    private bool _metaRead;
 
     internal RecordAuthRequestEvent(RequestEvent request, Collection collection, Rec record, string token, byte[]? meta, string authMethod) : base(request)
     {
@@ -25,6 +23,7 @@ public sealed class RecordAuthRequestEvent : RequestEvent, IHookTagger
         Record = record;
         Token = token;
         _metaRaw = meta;
+        MetaJson = new(meta is null ? default : global::SmrutiBase.Json.Parse(meta).RootElement.Clone());
         AuthMethod = authMethod;
     }
 
@@ -36,15 +35,9 @@ public sealed class RecordAuthRequestEvent : RequestEvent, IHookTagger
     public string Token { get; set; }
 
     /// <summary>The "meta" of the answer (the OAuth2 user and isNew for an OAuth2 sign-in; null otherwise).</summary>
-    public JsonNode? Meta
-    {
-        get
-        {
-            if (!_metaRead) (_meta, _metaRead) = (_metaRaw is null ? null : JsonNode.Parse(_metaRaw, documentOptions: global::SmrutiBase.Json.DeepOptions), true);
-            return _meta;
-        }
-        set => (_meta, _metaRead) = (value, true);
-    }
+    public JsonNode? Meta { get => MetaJson.Node; set => MetaJson.Node = value; }
+
+    internal EventJson MetaJson { get; }
 
     /// <summary>"password", "otp" or "oauth2" for a sign-in (MFA and the new-device alert use it); empty for auth refresh and impersonate.</summary>
     public string AuthMethod { get; set; }
@@ -53,7 +46,7 @@ public sealed class RecordAuthRequestEvent : RequestEvent, IHookTagger
 
     // The meta as the default action writes it: the bytes it was built with, unless a handler read or set it.
     internal Action<Utf8JsonWriter>? MetaWriter =>
-        _metaRead ? (_meta is not { } node ? null : w => node.WriteTo(w)) : _metaRaw is null ? null : w => w.WriteRawValue(_metaRaw, skipInputValidation: true);
+        !MetaJson.Untouched ? (MetaJson.Node is not { } node ? null : w => node.WriteTo(w)) : _metaRaw is null ? null : w => w.WriteRawValue(_metaRaw, skipInputValidation: true);
 }
 
 /// <summary>
@@ -94,9 +87,6 @@ public sealed class RecordAuthWithPasswordRequestEvent : RequestEvent, IHookTagg
 /// </summary>
 public sealed class RecordAuthWithOAuth2RequestEvent : RequestEvent, IHookTagger
 {
-    private readonly JsonElement _createDataRaw;
-    private JsonObject? _createData;
-    private bool _createDataRead;
 
     internal RecordAuthWithOAuth2RequestEvent(RequestEvent request, Collection collection, string providerName, OAuth2User user, Rec? record, JsonElement createData, Provider provider)
         : base(request)
@@ -107,7 +97,7 @@ public sealed class RecordAuthWithOAuth2RequestEvent : RequestEvent, IHookTagger
         OAuth2User = user;
         Record = record;
         IsNewRecord = record is null;
-        _createDataRaw = createData;
+        CreateDataJson = new(createData.ValueKind == JsonValueKind.Object ? createData : default);
     }
 
     public Collection Collection { get; set; }
@@ -123,24 +113,14 @@ public sealed class RecordAuthWithOAuth2RequestEvent : RequestEvent, IHookTagger
     public Rec? Record { get; set; }
 
     /// <summary>The <c>createData</c> of the request: the values of a new record (null when none were sent).</summary>
-    public JsonObject? CreateData
-    {
-        get
-        {
-            if (!_createDataRead)
-                (_createData, _createDataRead) = (_createDataRaw.ValueKind == JsonValueKind.Object ? JsonNode.Parse(_createDataRaw.GetRawText(), documentOptions: global::SmrutiBase.Json.DeepOptions)!.AsObject() : null, true);
-            return _createData;
-        }
-        set => (_createData, _createDataRead) = (value, true);
-    }
+    public JsonObject? CreateData { get => CreateDataJson.Node as JsonObject; set => CreateDataJson.Node = value; }
+
+    /// <summary>The same for the default action and for scripts.</summary>
+    internal EventJson CreateDataJson { get; }
 
     public bool IsNewRecord { get; set; }
 
     public IReadOnlyList<string> Tags => Collection.HookTags;
-
-    // The createData as the default action reads it: the request's own value, unless a handler read or set it.
-    internal JsonElement CreateDataElement =>
-        !_createDataRead ? _createDataRaw : _createData is null ? default : global::SmrutiBase.Json.Parse(global::SmrutiBase.Json.Write(_createData)).RootElement.Clone();
 }
 
 /// <summary>The user an OAuth2 provider returned (PocketBase's <c>auth.AuthUser</c>).</summary>

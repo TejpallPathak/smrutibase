@@ -31,6 +31,7 @@ public sealed partial class SmrutiApp
     /// </summary>
     public async Task ReloadSettingsAsync()
     {
+        var asked = State.Settings.Ask();
         var stored = State.Settings.ReadStored();
         if (stored is null)
         {
@@ -41,7 +42,7 @@ public sealed partial class SmrutiApp
         }
         await _onSettingsReload.Trigger(new SettingsReloadEvent { App = this }, e =>
         {
-            e.App.State.Settings.Use(stored);
+            e.App.State.Settings.Use(asked, stored);
             return Task.CompletedTask;
         });
     }

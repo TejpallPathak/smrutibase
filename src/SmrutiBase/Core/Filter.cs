@@ -54,10 +54,16 @@ public sealed record RequestInfo
     public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
     public bool Superuser => Auth?.IsSuperuser == true;
 
+    /// <summary>
+    /// The values of <see cref="Body"/> that Go doesn't see as their JSON says: once a create or an update has put them into
+    /// a record, a JSON field is its text, a geo point the text it is stored as, and a number can be infinite.
+    /// </summary>
+    internal IReadOnlyDictionary<string, object>? BodyValues { get; init; }
+
     /// <summary>A copy with another @request.context (expand, realtime, ...).</summary>
     internal RequestInfo WithContext(string context) => this with { Context = context };
 
-    internal static RequestInfo From(HttpContext ctx, IReadOnlyDictionary<string, JsonElement>? body = null)
+    internal static RequestInfo From(HttpContext ctx, IReadOnlyDictionary<string, JsonElement>? body = null, IReadOnlyDictionary<string, object>? bodyValues = null)
     {
         var query = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (k, v) in ctx.Request.Query) query[k] = v.Count > 0 ? v[0] ?? "" : "";
@@ -71,7 +77,7 @@ public sealed record RequestInfo
         }
         return new RequestInfo
         {
-            Auth = Req.Auth(ctx), Body = body, Method = ctx.Request.Method, Context = Req.Context(ctx), Query = query, Headers = headers,
+            Auth = Req.Auth(ctx), Body = body, BodyValues = bodyValues, Method = ctx.Request.Method, Context = Req.Context(ctx), Query = query, Headers = headers,
         };
     }
 }
@@ -545,7 +551,8 @@ internal static class FilterBuilder
     {
         if (!string.IsNullOrEmpty(filter))
         {
-            if (filter.Length > MaxFilterLength) throw new FilterException("max filter length limit reached");
+            // Go counts bytes: a filter in another script reaches the limit with fewer letters
+            if (Encoding.UTF8.GetByteCount(filter) > MaxFilterLength) throw new FilterException("max filter length limit reached");
             q.Wheres.Add(BuildExpr(filter, r));
         }
         if (string.IsNullOrEmpty(sort)) return;
@@ -553,7 +560,7 @@ internal static class FilterBuilder
         if (fields.Count > DefaultSortExprLimit) throw new FilterException("max sort expressions limit reached");
         foreach (var (name, dir) in fields)
         {
-            if (name.Length > MaxSortFieldLength) throw new FilterException("max sort field length limit reached");
+            if (Encoding.UTF8.GetByteCount(name) > MaxSortFieldLength) throw new FilterException("max sort field length limit reached");
             var expr = SortExpr(name, dir, r);
             if (name == "@rowid") expr = Sql.Q(rowidTable) + "." + expr;
             q.Orders.Add(expr);

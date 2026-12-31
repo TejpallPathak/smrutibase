@@ -256,7 +256,8 @@ internal sealed partial class FileStorage(string root, SettingsStore settings)
             {
                 await fsys.DeleteAsync(baseKey + "/" + filename);
             }
-            catch (GoNetError ex) when (!GoErrors.IsNotFound(ex))
+            catch (GoNetError ex) when (GoErrors.IsNotFound(ex)) { /* gone already */ }
+            catch (GoNetError ex)
             {
                 failures.Add(new GoWrapError("file " + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + GoStr.Quote(GoStr.FromText(filename)) + "): ", ex));
                 continue;

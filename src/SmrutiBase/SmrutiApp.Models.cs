@@ -124,7 +124,7 @@ public sealed partial class SmrutiApp
                 if (withValidations) await ValidateModelAsync(e.Model);
                 await _onModelCreateExecute.Trigger(e, async x =>
                 {
-                    await InsertAsync(x.Model, aux);
+                    await Worded(InsertAsync(x.Model, aux));
                     x.Model.MarkAsNotNew();
                 });
             });
@@ -166,7 +166,7 @@ public sealed partial class SmrutiApp
             await _onModelUpdate.Trigger(ev, async e =>
             {
                 if (withValidations) await ValidateModelAsync(e.Model);
-                await _onModelUpdateExecute.Trigger(e, x => UpdateAsync(x.Model, withValidations, aux));
+                await _onModelUpdateExecute.Trigger(e, x => Worded(UpdateAsync(x.Model, withValidations, aux)));
             });
         }
         catch (Exception saveError)
@@ -191,7 +191,7 @@ public sealed partial class SmrutiApp
                 // the id it was read or saved with: a hook may have set another one
                 if ((e.Model is Rec r ? r.LastSavedPK : e.Model.IsNew ? "" : e.Model.PK).Length == 0)
                     throw new InvalidOperationException("the model can be deleted only if it is existing and has a non-empty primary key");
-                return _onModelDeleteExecute.Trigger(e, x => DeleteRowAsync(x.Model, aux));
+                return _onModelDeleteExecute.Trigger(e, x => Worded(DeleteRowAsync(x.Model, aux)));
             });
         }
         catch (Exception deleteError)
@@ -213,10 +213,17 @@ public sealed partial class SmrutiApp
         var errorEvent = ErrorEvent(ev, error);
         errorEvent.App = this; // the initial app, in case a hook changed it
         try { await hook.Trigger(errorEvent); }
-        catch (Exception hookError) { throw new AggregateException(error, hookError); }
+        catch (Exception hookError) { throw new JoinedException(error, hookError); }
     }
 
     // ---- The database writes at the end of the execute hooks ----
+
+    // What a hook, a program and the request log see of SQLite's error (an index, a trigger): the text of PocketBase's driver.
+    private static async Task Worded(Task write)
+    {
+        try { await write; }
+        catch (Microsoft.Data.Sqlite.SqliteException ex) { throw new DbQueryException(ex); }
+    }
 
     private Task InsertAsync(IModel model, bool aux) => aux != (model is LogEntry) ? throw NoTable(model) : model switch
     {

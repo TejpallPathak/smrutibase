@@ -88,6 +88,14 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
   if (!existsSync(exe)) throw new Error(`${label(kind)} not found at ${exe}`);
   port ??= await freePort();
   const dataDir = mkdtempSync(join(tmpdir(), `${kind}-test-`));
+  const remove = async () => {
+    for (let i = 0; i < 20; i++) {
+      try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; }
+      catch { await new Promise((r) => setTimeout(r, 100)); }
+    }
+  };
+  /** A server that didn't start leaves no folder behind: some tests start one that must fail. */
+  const failed = async (message) => { await remove(); return new Error(message); };
   if (from) cpSync(from.dataDir, dataDir, { recursive: true }); // a copy of another server's folder, with its superuser
   const email = 'admin@example.test';
   // A letter first: a base64url password can start with "-", which PocketBase's CLI (cobra) reads as a flag.
@@ -100,7 +108,7 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
     : [`--hooksDir=${join(dataDir, 'sb_hooks')}`, `--migrationsDir=${join(dataDir, 'sb_migrations')}`];
   // The superuser is created without the test's own hooks (they would run for the command too).
   const su = from ? { status: 0 } : await run(exe, ['superuser', 'create', email, password, `--dir=${dataDir}`, ...dirs]);
-  if (su.status !== 0) throw new Error(`${label(kind)} superuser create failed (${su.status}): ${su.stderr || su.stdout}`);
+  if (su.status !== 0) throw await failed(`${label(kind)} superuser create failed (${su.status}): ${su.stderr || su.stdout}`);
 
   const args = ['serve', `--http=127.0.0.1:${port}`, `--dir=${dataDir}`, '--dev=false', '--automigrate=false'];
   if (publicDir) args.push(`--publicDir=${publicDir}`);
@@ -113,14 +121,14 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
   const url = `http://127.0.0.1:${port}`;
   const started = performance.now();
   for (;;) {
-    if (proc.exitCode !== null) throw new Error(`${label(kind)} exited (${proc.exitCode}) during startup:\n${output}`);
+    if (proc.exitCode !== null) throw await failed(`${label(kind)} exited (${proc.exitCode}) during startup:\n${output}`);
     try {
       const res = await fetch(url + '/api/health');
       if (res.ok) break;
     } catch { /* not listening yet */ }
     if (performance.now() - started > 90_000) { // many servers that start at once on a slow computer take their time
       proc.kill();
-      throw new Error(`${label(kind)} did not become healthy in 90 s:\n${output}`);
+      throw await failed(`${label(kind)} did not become healthy in 90 s:\n${output}`);
     }
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -141,10 +149,7 @@ export async function startServer(kind, { publicDir, port, extraArgs = [], env =
     },
     async stop() {
       await this.end();
-      for (let i = 0; i < 20; i++) {
-        try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); break; }
-        catch { await new Promise((r) => setTimeout(r, 100)); }
-      }
+      await remove();
     },
   };
 }

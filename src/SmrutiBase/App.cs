@@ -82,6 +82,30 @@ internal sealed record ServeOptions(string Http, string DataDir, string PublicDi
 internal static class AppHost
 {
     /// <summary>
+    /// The limits of Go's server with PocketBase's settings, instead of Kestrel's own, which are far lower: a filter with 900
+    /// letters of a script such as Devanagari takes more than 8 KB, and a phone that loses its network for some seconds goes on with its upload.
+    /// </summary>
+    internal static void LikeGo(Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions k)
+    {
+        k.AddServerHeader = false;
+        const int most = (1 << 20) + 4096; // http.DefaultMaxHeaderBytes and what Go's reader allows on top, for the address and the headers
+        k.Limits.MaxRequestBufferSize = most;
+        k.Limits.MaxRequestLineSize = most;
+        k.Limits.MaxRequestHeadersTotalSize = most;
+        k.Limits.MaxRequestHeaderCount = 500; // Go's own limit
+        k.Limits.RequestHeadersTimeout = TimeSpan.FromMinutes(1); // PocketBase's ReadHeaderTimeout
+        k.Limits.KeepAliveTimeout = TimeSpan.FromMinutes(5); // its ReadTimeout, which Go takes for idle connections too
+        // A body has 5 minutes, as PocketBase's ReadTimeout gives it. PocketBase then ends the request; here one that still
+        // brings Kestrel's 240 bytes a second goes on.
+        k.Limits.MinRequestBodyDataRate = new(240, TimeSpan.FromMinutes(5));
+        // Go takes any bytes in a header (a browser sends "é" as one byte, which isn't UTF-8) and the host of a whole address.
+        k.RequestHeaderEncodingSelector = static _ => s_anyBytes;
+        k.AllowHostHeaderOverride = true;
+    }
+
+    private static readonly System.Text.UTF8Encoding s_anyBytes = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
+    /// <summary>
     /// PocketBase's apis.Serve: builds the router with the default middlewares and the API routes, fires
     /// <see cref="SmrutiApp.OnServe"/>, and in its last step maps the routes and starts listening.
     /// </summary>
@@ -99,7 +123,7 @@ internal static class AppHost
         if (https is not null) builder.WebHost.UseKestrelHttpsConfiguration();
         builder.WebHost.ConfigureKestrel(k =>
         {
-            k.AddServerHeader = false;
+            LikeGo(k);
             // Go sends a header's letters as UTF-8, a redirect to /é for example; .NET refuses them. Not for the headers that
             // every answer has: their values never have any, and this way they stay as fast.
             k.ResponseHeaderEncodingSelector = static name => name is "Content-Type" or "Content-Length" or "Date" or "Vary" or "X-Content-Type-Options" or "X-Frame-Options" or "X-XSS-Protection" or "Cross-Origin-Opener-Policy" ? null : System.Text.Encoding.UTF8;

@@ -44,7 +44,7 @@ internal static class Respond
         ctx.Response.StatusCode = status;
         ctx.Response.ContentType = "application/json";
         ctx.Response.ContentLength = buffer.WrittenCount;
-        return ctx.Response.Body.WriteAsync(buffer.WrittenMemory).AsTask();
+        return HeldAnswer.WriteAsync(ctx.Response, buffer.WrittenMemory);
     }
 
     /// <summary>An answer that picks its own fields; when a modifier fails on a value, it is written again whole, as PocketBase sends it.</summary>
@@ -132,13 +132,13 @@ internal static partial class RecordsApi
         var ctx = e.HttpContext;
         var c = s.Collections.GetForRecords(name);
         RateLimits.CheckCollection(e, c, "list");
+        var info = await InfoAsync(e);
         var auth = Req.Auth(ctx);
         var superuser = auth?.IsSuperuser == true;
         if (c.ListRule is null && !superuser) throw ApiException.Forbidden();
         var q = ctx.Request.Query;
         CheckSuperuserOnlyFields(ctx, superuser);
         Paging paging;
-        var info = RequestInfo.From(ctx);
         var query = new SqlQuery();
         List<Rec> items;
         long total;
@@ -216,15 +216,15 @@ internal static partial class RecordsApi
         }
     }
 
-    private static Task View(RequestEvent e, AppState s, string name, string id)
+    private static async Task View(RequestEvent e, AppState s, string name, string id)
     {
         var ctx = e.HttpContext;
         var c = s.Collections.GetForRecords(name);
         RateLimits.CheckCollection(e, c, "view");
-        var rec = FindWithRule(ctx, s, c, id, c.ViewRule, null);
-        return s.App.RecordViewRequestHook.Trigger(new RecordRequestEvent(e, c, rec), async ve =>
+        var rec = FindWithRule(ctx, s, c, id, c.ViewRule, await InfoAsync(e));
+        await s.App.RecordViewRequestHook.Trigger(new RecordRequestEvent(e, c, rec), async ve =>
         {
-            await EnrichAsync(ve, s, RequestInfo.From(ve.HttpContext), [ve.Record]);
+            await EnrichAsync(ve, s, await InfoAfterWriteAsync(ve), [ve.Record]);
             await WriteAfterSuccessTx(true, s, () => Respond.Record(ctx, ve.Record));
         });
     }
@@ -239,10 +239,22 @@ internal static partial class RecordsApi
     {
         if (!hooks && !(c.IsAuth && !superuser) && !e.Request.Query.ContainsKey("expand")) return;
         var keepAlive = new List<JsonDocument>();
-        var body = RuleBody(rec, payload, superuser, keepAlive);
+        var (body, values) = RuleBody(rec, payload, superuser, keepAlive);
         foreach (var d in keepAlive) e.Response.RegisterForDispose(d);
         e.State.Payload ??= payload;
-        e.State.Info = RequestInfo.From(e.HttpContext, body);
+        e.State.Info = RequestInfo.From(e.HttpContext, body, values);
+    }
+
+    /// <summary>
+    /// The request as the rules of a list, a view and a delete see it. PocketBase reads its body first, also that of a GET:
+    /// one that it can't read is a 400, and the rules have its values in <c>@request.body</c>.
+    /// </summary>
+    private static async ValueTask<RequestInfo> InfoAsync(RequestEvent e, Payload? given = null)
+    {
+        if (given is null && e.State.Info is null && e.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody != true)
+            return RequestInfo.From(e.HttpContext);
+        await ReadRecordBodyAsync(e, given);
+        return await e.RequestInfoAsync();
     }
 
     /// <summary>The request as the rules see it that are asked after a create or an update: with its body, when one of them can read it.</summary>
@@ -337,7 +349,7 @@ internal static partial class RecordsApi
     }
 
     /// <summary>Loads a record only if the rule allows it: null rule = superusers only (403), failed rule = 404.</summary>
-    private static Rec FindWithRule(HttpContext ctx, AppState s, Collection c, string id, string? rule, IReadOnlyDictionary<string, JsonElement>? body)
+    private static Rec FindWithRule(HttpContext ctx, AppState s, Collection c, string id, string? rule, RequestInfo info)
     {
         var superuser = Req.Auth(ctx)?.IsSuperuser == true;
         if (rule is null && !superuser) throw ApiException.Forbidden();
@@ -348,7 +360,7 @@ internal static partial class RecordsApi
         {
             if (!superuser && rule!.Length > 0)
             {
-                var resolver = new RecordResolver(s.Collections, c, RequestInfo.From(ctx, body), allowHidden: true, q.P);
+                var resolver = new RecordResolver(s.Collections, c, info, allowHidden: true, q.P);
                 q.Wheres.Add(FilterBuilder.BuildExpr(rule, resolver));
                 resolver.UpdateQuery(q);
             }
@@ -364,32 +376,52 @@ internal static partial class RecordsApi
     /// <summary>
     /// The body a create or update rule sees as @request.body: like PocketBase's recordDataFromRequest, every field key
     /// (including field+, +field and field- modifiers) is replaced by the field's resulting value under its plain name,
-    /// and hidden fields are dropped for non-superusers (except an auth collection's password).
+    /// and hidden fields are dropped for non-superusers (except an auth collection's password). The second result is
+    /// <see cref="RequestInfo.BodyValues"/>.
     /// </summary>
-    private static Dictionary<string, JsonElement> RuleBody(Rec result, Payload payload, bool superuser, List<JsonDocument> keepAlive)
+    private static (Dictionary<string, JsonElement> Body, Dictionary<string, object>? Values) RuleBody(Rec result, Payload payload, bool superuser, List<JsonDocument> keepAlive)
     {
         var c = result.Collection;
         var body = new Dictionary<string, JsonElement>(payload.BindMap(), StringComparer.Ordinal);
+        Dictionary<string, object>? values = null;
         var fieldKeys = payload.Fields.Keys.Concat(payload.Files.Keys).Distinct().ToList();
         foreach (var key in fieldKeys)
         {
             var f = c.GetField(key) ?? c.GetField(key.TrimEnd('+', '-')) ?? c.GetField(key.TrimStart('+'));
             if (f is null) continue;
             body.Remove(key);
-            var doc = global::SmrutiBase.Json.Parse(Json.Write(w => WriteRuleValue(w, f, f.Type == "password" ? result.Get(f.Name) : result.RawGet(f.Name))));
+            var value = f.Type == "password" ? result.Get(f.Name) : result.RawGet(f.Name);
+            var doc = global::SmrutiBase.Json.Parse(Json.Write(w => WriteRuleValue(w, f, value)));
             keepAlive.Add(doc);
             body[f.Name] = doc.RootElement;
+            if (GoValue(f, value) is { } own) (values ??= new(StringComparer.Ordinal))[f.Name] = own;
         }
         if (!superuser)
-            foreach (var f in c.Columns.Where(f => f.Hidden && !(c.IsAuth && f.Name == "password"))) body.Remove(f.Name);
-        return body;
+            foreach (var f in c.Columns.Where(f => f.Hidden && !(c.IsAuth && f.Name == "password")))
+            {
+                body.Remove(f.Name);
+                values?.Remove(f.Name);
+            }
+        return (body, values);
     }
+
+    // What a rule compares where that isn't what the value's JSON says (RequestInfo.BodyValues), or null.
+    private static object? GoValue(Field f, object? v) => f.Type switch
+    {
+        "json" => v is string { Length: > 0 } js ? js : "null",
+        "geoPoint" => v is string { Length: > 0 } gp ? gp : GeoPoint.ZeroText,
+        "number" when ToDouble(v) is var d && !double.IsFinite(d) => d,
+        _ => null,
+    };
 
     private static void WriteRuleValue(Utf8JsonWriter w, Field f, object? v)
     {
         switch (f.Type)
         {
-            case "number": w.WriteNumberValue(ToDouble(v)); return;
+            case "number":
+                if (ToDouble(v) is var d && double.IsFinite(d)) w.WriteNumberValue(d);
+                else w.WriteNullValue();
+                return;
             case "bool": w.WriteBooleanValue(v is long b ? b != 0 : v is true); return;
             case "json":
                 if (v is string js && js.Length > 0) w.WriteRawValue(js, skipInputValidation: true);
@@ -444,7 +476,8 @@ internal static partial class RecordsApi
             var keepAlive = new List<JsonDocument>();
             try
             {
-                var info = RequestInfo.From(ctx, RuleBody(rec, payload, superuser, keepAlive));
+                var (body, values) = RuleBody(rec, payload, superuser, keepAlive);
+                var info = RequestInfo.From(ctx, body, values);
                 if (c.CreateRule.Length > 0)
                 {
                     bool ok;
@@ -520,9 +553,10 @@ internal static partial class RecordsApi
             var keepAlive = new List<JsonDocument>();
             try
             {
-                var body = RuleBody(rec, payload, superuser, keepAlive);
-                if (c.UpdateRule.Length > 0) FindWithRule(ctx, s, c, id, c.UpdateRule, body);
-                manage = AuthAccess.HasManageAccess(s, existing, RequestInfo.From(ctx, body));
+                var (body, values) = RuleBody(rec, payload, superuser, keepAlive);
+                var info = RequestInfo.From(ctx, body, values);
+                if (c.UpdateRule.Length > 0) FindWithRule(ctx, s, c, id, c.UpdateRule, info);
+                manage = AuthAccess.HasManageAccess(s, existing, info);
             }
             finally { foreach (var d in keepAlive) d.Dispose(); }
         }
@@ -540,14 +574,12 @@ internal static partial class RecordsApi
         });
     }
 
-    internal static async Task Delete(RequestEvent e, AppState s, string name, string id, bool writeAfterTx = true)
+    internal static async Task Delete(RequestEvent e, AppState s, string name, string id, Payload? given = null, bool writeAfterTx = true)
     {
         var ctx = e.HttpContext;
         var c = Writable(s, name);
         RateLimits.CheckCollection(e, c, "delete");
-        // as PocketBase, which reads the request's data first: a body it can't read is a 400
-        if (writeAfterTx && ctx.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpRequestBodyDetectionFeature>()?.CanHaveBody == true) await ReadRecordBodyAsync(e, null);
-        var rec = FindWithRule(ctx, s, c, id, c.DeleteRule, null);
+        var rec = FindWithRule(ctx, s, c, id, c.DeleteRule, await InfoAsync(e, given));
         await s.App.RecordDeleteRequestHook.Trigger(new RecordRequestEvent(e, c, rec), async de =>
         {
             try { await s.App.DeleteAsync(de.Record); }
@@ -565,7 +597,7 @@ internal static partial class RecordsApi
     {
         if (ApiException.From(ex, message) is { } api) return api;
         if (!ScriptException.CameFromScript(ex)) Console.Error.WriteLine($"[error] {message} {ex.Message}");
-        return ApiException.BadRequest(message);
+        return new ApiException(400, message) { Details = GoErrorText.Of(ex) };
     }
 
     /// <summary>
@@ -1011,6 +1043,7 @@ internal static partial class RecordsApi
                 }
             }
             var answerToken = ae.Token;
+            if (!ae.MetaJson.Untouched) r.IgnoreEmailVisibility(true); // a hook may have put the record into it
             var answerMeta = ae.MetaWriter;
             await WriteAfterSuccessTx(true, s, () => Respond.AuthResponse(ctx, r, answerToken, answerMeta));
         });

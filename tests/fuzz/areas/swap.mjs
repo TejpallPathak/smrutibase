@@ -19,7 +19,7 @@ export async function step(p, r, i) {
 export async function finish(p) { await swap(p); }
 
 /** Everything a server knows, one line for each answer. */
-async function state(p, s) {
+export async function state(p, s) {
   const out = [], json = async (path) => { const x = await p.ask(s, { path, as: 'su' }); try { return JSON.parse(x.text); } catch { return {}; } };
   const say = (what, x, normal = (t) => t) => out.push([what, `${x.status} ${normal(x.text.replaceAll(s.url, '<url>'))}`]);
   say('settings', await p.ask(s, { path: '/api/settings', as: 'su' }));

@@ -415,7 +415,7 @@ To see that a new test catches the change, run it once against a build without i
   - The NuGet package holds the 5 static SQLite libraries, and the sample published from it in AlmaLinux 8 passes its 12 checks (`tests/sample/sample.mjs --no-build`).
   - Linux and Windows archives must be one file (`tools/release/pack-archive.mjs` refuses a shared library beside the program).
 - **Run:** a dry run at Actions > Release > Run workflow (no release is made), or a tag `vX.Y.Z` on `main` (`docs/RELEASING.md`). About 15 minutes either way.
-- **Last result:** a complete build of version 0.2.3 ([dry run of 2026-12-29](https://github.com/TejpallPathak/smrutibase/actions/runs/52403397809)): all 6 platforms, the package, the sample and the checksums passed.
+- **Last result:** a complete build of version 0.2.4 ([dry run of 2026-12-30](https://github.com/TejpallPathak/smrutibase/actions/runs/52626840950)): all 6 platforms, the package, the sample and the checksums passed.
 - **Locally (Windows):**
   - `node tools/release/smoke-binary.mjs --exe=artifacts/smrutibase-win-x64/smrutibase.exe --expect-version=<v>`;
   - `node tools/release/pack-archive.mjs --rid=win-x64 --version=<v> --from=artifacts/smrutibase-win-x64 --out=<folder>`.
@@ -425,12 +425,12 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9. Feature probes: `tests/probe/`
 
-- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 112 probes, about 114,500 lines compared.
+- **Proves:** every feature matches PocketBase in more cases than the compat suite holds, including errors and edge cases. This is the largest suite: 119 probes, about 115,200 lines compared.
 - **Run them all:** `node tests/probe/run.mjs` (about 4 minutes; `--only=dbx,views` for some, `--list` to see them). It is part of `check.mjs --pr` and of every pull request's CI.
 - **How it judges:** most probes print one line for each case. The runner starts each one on PocketBase and on SmrutiBase, and every line must be the same. The others check SmrutiBase alone (memory, speed under load, updates at the same time) and fail by themselves. A new `*-probe.mjs` file is picked up by its name.
 - **Known differences** are exact lines in `tests/probe/known/`, with the reason in `tests/probe/expected.mjs`. A known difference that changes, or that is gone, fails too. `--accept` writes these files from a run: read their diff, and keep it only when the difference is meant.
-- **Pass:** the last line starts with `Probes: all 112 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
-- **Last result:** all 112 on Windows x64 (2026-12-29). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
+- **Pass:** the last line starts with `Probes: all 119 passed`. When a probe fails, both outputs are in `artifacts/probes/`.
+- **Last result:** all 119 on Windows x64 (2026-12-31). It fails on release 0.1.0, as it should: its memory leak and its missing members show up in 4 probes.
 - **JS recursion depth:** `node tests/probe/js-depth-probe.mjs [pb] [sb]` loads a hooks file that finds the deepest JS recursion at load (main thread) and in a route (3 requests, thread pool), and prints one table row per server. Windows x64, 2026-12-11: PocketBase more than 131,072 levels (goja's stack is on the heap); SmrutiBase 3,682 at load and 3,679–3,680 in the route with 16 MB thread stacks (286 with .NET's default 1.5 MB, 1,807 with 8 MB).
 - **One probe by hand:** it starts one throwaway server and prints one line per case. Ids, dates and random names are normalised.
 
@@ -551,13 +551,13 @@ To see that a new test catches the change, run it once against a build without i
 
 ### 9a. Random requests, a storm and a monkey: `tests/fuzz/`
 
-- **Proves:** what nobody thought of. `fuzz.mjs` makes requests up from a seed (21 areas: records, filters, rules, files, collections, settings, system records, realtime, odd methods, paths and headers; expressions in hooks, raw requests to hooks, `$http.send`, emails, OAuth2, the request log, S3, command lines, automigrate, a data folder that changes hands), sends each one to PocketBase and to SmrutiBase, and compares every answer. `storm.mjs` runs on SmrutiBase alone: 24 clients at once, while a superuser changes fields and settings and makes backups. Then every record, stored file and counted number must be there, and nothing else.
-- **Run:** `node tests/fuzz/fuzz.mjs` (a minute; its line `Seconds:` says how long each area took) and `node tests/fuzz/storm.mjs` (25 seconds). Both are part of `check.mjs --pr`, of every pull request's CI and of the matrix, always with seed 1.
+- **Proves:** what nobody thought of. `fuzz.mjs` makes requests up from a seed (26 areas: records, filters, rules, files, collections, settings, system records, realtime, odd methods, paths and headers; expressions in hooks, raw requests to hooks, `$http.send`, emails, OAuth2, the request log, S3, command lines, automigrate, a data folder that changes hands; whole programs in hooks, the hooks around sign-ins, emails, collections, settings, files, realtime and batches, connections with large and split requests, rate limits, a backup restored in the running server), sends each one to PocketBase and to SmrutiBase, and compares every answer. `storm.mjs` runs on SmrutiBase alone: 24 clients at once, while a superuser changes fields and settings and makes backups. Hooks move money between accounts in transactions, some of which fail halfway. Then every record, stored file and counted number must be there, and nothing else.
+- **Run:** `node tests/fuzz/fuzz.mjs` (one to two minutes; its line `Seconds:` says how long each area took) and `node tests/fuzz/storm.mjs` (25 seconds). Both are part of `check.mjs --pr`, of every pull request's CI and of the matrix, always with seed 1.
 - **Look for mistakes:** `node tests/fuzz/fuzz.mjs --seed=7 --count=1000`, one area with `--areas=filters`, the JavaScript engine's own functions with `--areas=engine` (its known differences are in RESULTS §8), a longer storm with `--seed=2 --seconds=60 --clients=48`. The same seed sends the same requests again, so a difference comes back.
 - **Read a difference:** the step, the request, and both answers from where they part. The first one of an area may cause the others. When it is a mistake of SmrutiBase, put the shortest request that shows it into the probe of its feature, then correct the program. When both servers only made up something else (an id, a time), hide that in `lib.mjs`.
 - **The admin UI:** `node tests/fuzz/monkey.mjs --seed=3` clicks and types in four windows and fails on a script error, a 5xx answer or an empty page. By hand, before a release: what it does depends on how fast the pages are.
 - **Pass:** `Fuzz: 0 kinds of differences in ... requests`, `Storm: all held` and `Monkey: ... nothing wrong`.
-- **Last result:** all three on Windows x64 (2026-12-29). Release 0.2.2 fails the first, and the second in three of four runs.
+- **Last result:** the first two on Windows x64 (2026-12-30), the monkey on 2026-12-30 with 0.2.4. Releases 0.2.2 to 0.2.4 fail the first, and 0.2.2 fails the second in three of four runs.
 
 ### 9b. Code that no test reaches: `tools/coverage.mjs`
 

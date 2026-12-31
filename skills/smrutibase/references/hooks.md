@@ -12,6 +12,7 @@ It is ECMAScript on a small engine (QuickJS-ng), not Node.js: no npm packages th
 
 - **Call `e.next()` to go on.** Without it the record isn't saved and the request gets an empty answer. In a route, return the answer.
 - **Each handler runs alone.** It can't see variables or functions of its file, only what it loads itself with `require`.
+- **The client waits for the whole hook**, also for what comes after `e.next()`. Keep slow work short, or give `$http.send` a `timeout`. Other requests go on meanwhile.
 - **Throw to refuse:** `BadRequestError`, `UnauthorizedError`, `ForbiddenError`, `NotFoundError`. Any other error answers 400 with a general text, and the log keeps the real one.
 - **Rules are checked before request hooks**, so a hook can't open what a rule refuses. Your own routes have no rules: check `e.auth` and the owner yourself.
 - `onRecord...Request` hooks run for API calls only. `onRecordCreate`, `onRecordUpdate` and `onRecordDelete` run for every save, also from hooks and the admin UI. `onRecordAfterCreateSuccess` and its relatives run once the data is stored: use them for emails and other calls.

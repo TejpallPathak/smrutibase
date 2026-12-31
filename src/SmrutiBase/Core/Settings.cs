@@ -619,9 +619,9 @@ internal sealed class SettingsStore
 
     private readonly Db _db;
     private readonly SemaphoreSlim _lock = new(1, 1);
-    private volatile AppSettings _current;
+    private readonly Newest<AppSettings> _current;
 
-    public AppSettings Current => _current;
+    public AppSettings Current => _current.Value;
 
     // The name of the environment variable that holds the key (--encryptionEnv), or "".
     private readonly string _encryptionEnv;
@@ -631,7 +631,7 @@ internal sealed class SettingsStore
         _db = db;
         _encryptionEnv = encryptionEnv;
         SystemTables.EnsureParams(db);
-        _current = ReadStored() ?? AppSettings.Defaults();
+        _current = new(ReadStored() ?? AppSettings.Defaults());
     }
 
     private const string SelectStored = "SELECT value FROM `_params` WHERE id = 'settings'";
@@ -705,8 +705,11 @@ internal sealed class SettingsStore
     internal static string? EncryptionKey(string name) =>
         name.Length > 0 && Environment.GetEnvironmentVariable(name) is { Length: > 0 } key ? key : null;
 
-    /// <summary>Makes <paramref name="settings"/> the current settings (the end of PocketBase's ReloadSettings).</summary>
-    internal void Use(AppSettings settings) => _current = settings;
+    /// <summary>Call it before <see cref="ReadStored"/> when what it reads is to become the current settings.</summary>
+    internal long Ask() => _current.Ask();
+
+    /// <summary>Makes <paramref name="settings"/> the current settings (the end of PocketBase's ReloadSettings), unless newer ones are there.</summary>
+    internal void Use(long asked, AppSettings settings) => _current.Use(asked, settings);
 
     /// <summary>
     /// The model layer's final write (PocketBase's DBExport): the JSON with its secrets, encrypted when there is a key,
@@ -736,14 +739,14 @@ internal sealed class SettingsStore
         await _lock.WaitAsync();
         try
         {
-            var next = _current.Clone();
+            var next = Current.Clone();
             if (patch is { } body) SettingsJson.Merge(next, body);
             try { await save(next); }
             catch (Exception ex) when (ex is not (OperationCanceledException or SettingsJson.LoadException))
             {
                 throw ApiException.From(ex, SaveError) ?? new ApiException(400, SaveError);
             }
-            return _current;
+            return Current;
         }
         finally
         {
@@ -757,7 +760,7 @@ internal sealed class SettingsStore
     /// </summary>
     public string RealIp(HttpContext ctx, string? remoteIp = null)
     {
-        var proxy = _current.TrustedProxy;
+        var proxy = Current.TrustedProxy;
         foreach (var header in proxy.Headers)
         {
             var values = ctx.Request.Headers[header];
@@ -784,7 +787,7 @@ internal sealed class SettingsStore
     /// <summary>True when settings.superuserIPs is empty or holds the request's real IP (protected files drop a superuser file token otherwise).</summary>
     public bool SuperuserIpAllowed(HttpContext ctx)
     {
-        var allowed = _current.SuperuserIPs;
+        var allowed = Current.SuperuserIPs;
         if (allowed.Count == 0) return true;
         var real = RealIp(ctx);
         var zoneAt = real.IndexOf('%');

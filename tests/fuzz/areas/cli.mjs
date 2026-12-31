@@ -1,7 +1,8 @@
 // The command line: random commands, arguments and flags one after the other on one data folder of each program's own
 // (superusers, migrations up, down and created), then the exit code, the output and the folder. Help and usage texts
 // differ by design, so only where they appear is compared. "serve" never gets as far as listening: its --http is wrong,
-// and nothing beside it can be taken for a domain.
+// and nothing beside it can be taken for a domain, which would open port 443 to the network, whatever --http says
+// (tests/tools/fuzz-cli.test.mjs).
 import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -45,9 +46,9 @@ function flags(r, joined) {
     const [name, values] = r.pick(known), v = r.pick(values);
     out.push(...r.of([5, () => [`--${name}=${v}`]], [joined ? 0 : 2, () => [`--${name}`, v]], [1, () => [`--${name}`.slice(0, 3 + r.int(6)) + (joined ? '=1' : '')]], [0.5, () => [r.pick(['--nope', '--nope=1', '-x', '-xh', '-x=1', '---dir', '--=1', '--=', '-'])]], [0.4, () => [r.pick(['-h', '--help', '--help=false', '-v', '--version', '-hv', '--version=x'])]]));
   }
-  return out;
+  return joined ? out.filter((f) => f !== '-') : out; // alone, it is an argument
 }
-function commandLine(r) {
+export function commandLine(r) {
   const base = ['--dir=D', '--migrationsDir=M'], stdin = r.pick(['', 'y\n', 'n\n', 'Y\n', 'yes\n', '\n', 'x\n']);
   const kind = r.of([5, 'superuser'], [4, 'migrate'], [1, 'serve'], [1, 'odd']);
   if (kind === 'serve') return [[...base, ...flags(r, true), 'serve', `--http=${r.pick(['127.0.0.1:99999', 'localhost', 'a:b:c', '127.0.0.1:nope', '[::1', '127.0.0.1:-1', '127.0.0.1:65536'])}`, ...flags(r, true)], ''];

@@ -5,6 +5,8 @@
 // Usage: node tests/probe/files-probe.mjs [pb|sb]
 // Expected differences in the diff (last checked 2026-12-22):
 //  - content-length of PNG and JPEG thumbs: the encoders compress differently (pixels: tests/probe/png-thumbs-probe.mjs).
+import { readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import PocketBase from '../node_modules/pocketbase/dist/pocketbase.es.mjs';
 import { makePng, pngSize, startServer } from '../lib/servers.mjs';
 
@@ -348,6 +350,19 @@ try {
   const nul = await su.collection('fnull').create(fd3);
   await show('null view rule: user token', () => get(`/api/files/fnull/${nul.id}/${nul.sec}?token=${t.u1}`));
   await show('null view rule: superuser token', () => get(`/api/files/fnull/${nul.id}/${nul.sec}?token=${t.su}`));
+
+  // files that are gone from the disk (a data folder that came without its storage, for example): the field can still be
+  // emptied, replaced and deleted with its record
+  await su.collections.create({ id: 'fixedlost000000', name: 'flost', type: 'base', viewRule: '', fields: [{ name: 'f', type: 'file', maxSelect: 5 }] });
+  const lose = (id) => { for (const f of readdirSync(join(srv.dataDir, 'storage', 'fixedlost000000', id))) rmSync(join(srv.dataDir, 'storage', 'fixedlost000000', id, f), { recursive: true }); };
+  const onDisk = (id) => { try { return readdirSync(join(srv.dataDir, 'storage', 'fixedlost000000', id)).filter((f) => !f.endsWith('.attrs')).length; } catch { return 0; } };
+  const withFiles = async (s) => { const form = new FormData(); form.append('id', fid(s)); for (const n of ['first', 'second', 'third']) form.append('f', new Blob([n]), `${n}.txt`); return su.collection('flost').create(form); };
+  for (const [what, change] of [['one file removed', (r) => ({ 'f-': r.f[1] })], ['all files removed', () => ({ f: [] })], ['the files replaced', () => { const form = new FormData(); form.append('f', new Blob(['new']), 'newer.txt'); return form; }]]) {
+    const r = await withFiles(`lost${what.length}`); lose(r.id);
+    await show(`lost files, ${what}`, async () => (await su.collection('flost').update(r.id, change(r))).f);
+    await show(`lost files, ${what}: the record and the disk`, async () => [(await su.collection('flost').getOne(r.id)).f, onDisk(r.id)]);
+    await show(`lost files, ${what}: the record deleted`, () => su.collection('flost').delete(r.id));
+  }
 } finally {
   await srv.stop();
 }

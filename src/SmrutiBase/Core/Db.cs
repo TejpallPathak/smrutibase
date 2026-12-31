@@ -110,6 +110,8 @@ internal sealed class Db : IDisposable
         public List<Func<Exception?, Task>> OnComplete { get; init; } = [];
         /// <summary>The transaction's apps, each with the app it was made from (SmrutiApp.InTransaction).</summary>
         public List<(SmrutiApp Source, SmrutiApp View)> Apps { get; init; } = [];
+        /// <summary>What <see cref="AfterCommitOnce"/> has queued.</summary>
+        public HashSet<string> Once { get; init; } = [];
         /// <summary>The transaction committed or rolled back.</summary>
         public bool Ended { get; set; }
     }
@@ -152,7 +154,8 @@ internal sealed class Db : IDisposable
     /// Runs <paramref name="work"/> in one write transaction that every read and write on this database inside it joins
     /// (PocketBase's RunInTransaction). Commits when it returns, rolls back when it throws. Inside another transaction
     /// it simply runs as part of it, as PocketBase's nested RunInTransaction does. The <see cref="OnComplete"/>
-    /// callbacks run once it ends, in the order they were added.
+    /// callbacks run once it ends, in the order they were added. When they throw after a rollback, the error is a
+    /// <see cref="JoinedException"/> with the transaction's own error first: look for an error in it, not only at it.
     /// </summary>
     public async Task<T> TransactionAsync<T>(Func<Task<T>> work)
     {
@@ -179,8 +182,8 @@ internal sealed class Db : IDisposable
             try { scope.Tx.Rollback(); } catch (SqliteException) { /* already rolled back by SQLite */ }
             scope.Tx.Dispose();
             _writeLock.Exit();
-            // The transaction's own error stays the result (the batch API reads it); the callbacks' errors are logged.
-            if (await RunAllAsync(scope.OnComplete, txError) is { } afterError) Console.Error.WriteLine($"[error] after rollback: {afterError}");
+            // What the callbacks throw is part of the result, after the transaction's own error (PocketBase's errors.Join).
+            if (await RunAllAsync(scope.OnComplete, txError) is { } afterError && txError is not GoPanicException) throw new JoinedException(txError, afterError);
             throw;
         }
         scope.Tx.Dispose();
@@ -206,6 +209,12 @@ internal sealed class Db : IDisposable
     public void AfterCommit(Action action)
     {
         if (!OnComplete(error => { if (error is null) action(); return Task.CompletedTask; })) action();
+    }
+
+    /// <summary>Inside <see cref="TransactionAsync"/>: runs <paramref name="action"/> after the commit, once for each <paramref name="key"/>. Outside: does nothing.</summary>
+    public void AfterCommitOnce(string key, Action action)
+    {
+        if (Ambient is { } a && a.Once.Add(key)) AfterCommit(action);
     }
 
     /// <summary>
@@ -245,7 +254,7 @@ internal sealed class Db : IDisposable
     // The scopes without this database's.
     private TxScope? Without(TxScope? scope) => scope is null ? null
         : scope.Owner == this ? scope.Outer
-        : new TxScope(scope.Owner, scope.Tx, Without(scope.Outer)) { OnComplete = scope.OnComplete, Apps = scope.Apps };
+        : new TxScope(scope.Owner, scope.Tx, Without(scope.Outer)) { OnComplete = scope.OnComplete, Apps = scope.Apps, Once = scope.Once };
 
     internal readonly struct DetachedScope(object? saved) : IDisposable
     {
@@ -505,6 +514,12 @@ internal sealed class Db : IDisposable
         _readers.Dispose();
         _writer.Dispose();
     }
+}
+
+/// <summary>Several errors as one, as Go's errors.Join gives them: each one's text on a line of its own.</summary>
+internal sealed class JoinedException(params Exception[] errors) : AggregateException(errors)
+{
+    public override string Message => string.Join("\n", InnerExceptions.Select(GoErrorText.Of));
 }
 
 /// <summary>What the handlers that waited for a transaction's end threw: the transaction's result, although its commit stands.</summary>

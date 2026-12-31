@@ -16,6 +16,21 @@ writeFileSync(join(hooks, 'main.pb.js'), String.raw`
 onRecordEnrich((e) => { e.record.withCustomData(true); e.record.set("seen", 1); return e.next() }, "items")
 onRecordAfterCreateSuccess((e) => { e.next(); $app.runInTransaction((tx) => { const c = tx.findRecordById("totals", "total0000000000"); c.set("made+", 1); tx.save(c) }) }, "items")
 routerAdd("GET", "/sum", (e) => { const r = new DynamicModel({ n: 0, c: 0 }); $app.db().newQuery("SELECT coalesce(sum(n), 0) as n, count(*) as c FROM items").one(r); return e.json(200, r) })
+// from one account to another, in a transaction inside a transaction; some fail after the first half. An error that is caught
+// inside takes nothing back (as in PocketBase, the inner transaction is part of the outer one): 1000 more for each transfer
+routerAdd("POST", "/transfer", (e) => {
+  const b = e.requestInfo().body
+  e.app.runInTransaction((tx) => {
+    const from = tx.findRecordById("accounts", b.from); from.set("n-", b.n); tx.save(from)
+    if (b.fail === 1) throw new BadRequestError("stopped halfway")
+    try { tx.runInTransaction((inner) => { const x = inner.findRecordById("accounts", b.to); x.set("n+", 1000); inner.save(x); throw new Error("inside") }) } catch (_) {}
+    tx.runInTransaction((inner) => { const to = inner.findRecordById("accounts", b.to); to.set("n+", b.n); inner.save(to) })
+    const log = new Record(tx.findCollectionByNameOrId("transfers")); log.set("n", b.n); log.set("id", b.id); tx.save(log)
+    if (b.fail === 2) throw new BadRequestError("stopped at the end")
+  })
+  return e.json(200, { ok: true })
+})
+
 cronAdd("often", "* * * * *", () => { $app.countRecords("items") })
 `);
 const server = await startServer(kind, { extraArgs: [`--hooksDir=${hooks}`, '--hooksWatch=false'] });
@@ -40,9 +55,11 @@ try {
   await ask('POST', '/api/collections', { id: 'stormitems00001', name: 'items', type: 'base', ...open, fields: [{ name: 't', type: 'text' }, { name: 'n', type: 'number' }, { name: 'f', type: 'file', maxSelect: 5 }] }, su);
   await ask('PATCH', '/api/collections/items', { fields: [...(await ask('GET', '/api/collections/items', undefined, su)).data.fields, { name: 'parent', type: 'relation', collectionId: 'stormitems00001', maxSelect: 1, cascadeDelete: false }] }, su);
   await ask('PATCH', '/api/settings', { batch: { enabled: true, maxRequests: 50 } }, su);
+  await ask('POST', '/api/collections', { name: 'accounts', type: 'base', ...open, fields: [{ name: 'n', type: 'number' }] }, su); await ask('POST', '/api/collections', { name: 'transfers', type: 'base', ...open, fields: [{ name: 'n', type: 'number' }] }, su);
+  const accounts = Array.from({ length: 8 }, (_, i) => `account${String(i).padStart(8, '0')}`); for (const id of accounts) await ask('POST', '/api/collections/accounts/records', { id, n: 1000 }, su);
   const users = [];
   for (let i = 0; i < 4; i++) { const email = `u${i}@example.test`; await ask('POST', '/api/collections/users/records', { email, password: 'long-enough-1', passwordConfirm: 'long-enough-1' }, su); users.push((await ask('POST', '/api/collections/users/auth-with-password', { identity: email, password: 'long-enough-1' })).data.token); }
-  let made = 0, added = 0; const live = [], sent = new Map();
+  let made = 0, added = 0, moved = 0; const live = [], sent = new Map();
   const create = async (r) => {
     const id = r.id(), files = r.chance(0.3) ? 1 + r.int(3) : 0; let body = { id, t: 'x'.repeat(r.int(50)), n: 0, parent: live.length && r.chance(0.3) ? r.pick(live) : '' };
     if (files) { const form = new FormData(); for (const [k, v] of Object.entries(body)) form.append(k, String(v)); for (let i = 0; i < files; i++) form.append('f', new File([Buffer.alloc(r.int(3000), 65 + i)], `f${i}.txt`)); body = form; }
@@ -55,6 +72,7 @@ try {
       [3, () => live.length && ask('GET', `/api/collections/items/records/${r.pick(live)}`)], [1, () => ask('POST', '/api/collections/users/auth-with-password', { identity: `u${r.int(4)}@example.test`, password: r.chance(0.7) ? 'long-enough-1' : 'wrong' })],
       [1, async () => { const ids = Array.from({ length: 5 }, () => r.id()), bad = r.chance(0.3); const x = await ask('POST', '/api/batch', { requests: [...ids.map((id) => ({ method: 'POST', url: '/api/collections/items/records', body: { id, n: 0, t: 'batch' } })), ...(bad ? [{ method: 'PATCH', url: '/api/collections/items/records/nope', body: {} }] : [])] }, r.pick(users)); if (x.status === 200) { made += 5; live.push(...ids); } }],
       [1, async () => { const c = new AbortController(); try { const res = await fetch(server.url + '/api/realtime', { signal: c.signal }), first = new TextDecoder().decode((await res.body.getReader().read()).value), clientId = first.match(/"clientId":"([^"]+)"/)[1]; await ask('POST', '/api/realtime', { clientId, subscriptions: ['items/*', 'totals/*'] }); await new Promise((d) => setTimeout(d, r.int(400))); } catch { /* the server may be stopping */ } c.abort(); }],
+      [2, async () => { const [from, to] = r.some(accounts, 2).concat(accounts).slice(0, 2); if (from !== to && (await ask('POST', '/transfer', { from, to, n: 1 + r.int(9), id: r.id(), fail: r.pick([0, 0, 0, 1, 2]) })).status === 200) moved++; }],
       [1, () => ask('GET', '/sum')], [0.5, () => ask('GET', '/api/collections/items/records', undefined, 'not.a.token')]);
   };
   const admin = async () => {
@@ -73,6 +91,7 @@ try {
   const sum = (await ask('GET', '/sum')).data, total = (await ask('GET', '/api/collections/totals/records/total0000000000')).data.made;
   const check = (what, is, should) => { if (JSON.stringify(is) !== JSON.stringify(should)) wrong.push(`${what}: ${JSON.stringify(is)}, not ${JSON.stringify(should)}`); };
   check('records', sum.c, made); check('n+ applied', sum.n, added); check('counted by the hook', total, made);
+  const money = await sql('SELECT sum(n) FROM accounts'); check('the money of all accounts', Number(money?.[0]?.[0]), 8000 + 1000 * moved); check('transfers that were stored', Number((await sql('SELECT count(*) FROM transfers'))?.[0]?.[0]), moved);
   check('the database', await sql('PRAGMA integrity_check'), [['ok']]);
   const named = (await sql("SELECT group_concat(items.id || '/' || je.value) FROM items, json_each(items.f) je"))?.[0]?.[0]?.split(',') ?? [], folder = join(server.dataDir, 'storage', 'stormitems00001');
   const rows = (await sql('SELECT count(*) FROM items, json_each(items.f) je'))?.[0]?.[0];
@@ -82,11 +101,11 @@ try {
   if (process.env.STORM_WHY) for (const f of stored.filter((x) => !named.includes(x))) console.log('orphan', f, JSON.stringify(await sql(`SELECT id, f FROM items WHERE id = '${f.split('/')[0]}'`)), JSON.stringify(sent.get(f.split('/')[0])));
   const temporary = readdirSync(server.dataDir).filter((f) => /tmp|temp/i.test(f) && !/^\.[ps]b_temp/.test(f)); if (temporary.length) wrong.push(`left in the data folder: ${temporary.join(' ')}`);
   failed = wrong.length > 0;
-  console.log(`${kind}, seed ${seed}: ${requests} requests in ${seconds} s by ${clients} clients, answers ${JSON.stringify(answers)}, ${made} records, ${rows} files`);
+  console.log(`${kind}, seed ${seed}: ${requests} requests in ${seconds} s by ${clients} clients, answers ${JSON.stringify(answers)}, ${made} records, ${rows} files, ${moved} transfers`);
 } finally {
   const said = server.stderr().split('\n').filter((l) => /rror|xception|anic/.test(l));
   await server.stop(); rmSync(hooks, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  for (const [title, list] of [['wrong', wrong], ['slow', slow], ['said by the server', said]]) if (list.length) console.log(`${title} (${list.length}):\n  ${[...new Set(list.map((l) => l.replace(/\d{6,}|[a-z0-9]{15}/g, '#')))].slice(0, 12).join('\n  ')}`);
+  for (const [title, list] of [['wrong', wrong], ['slow', slow], ['said by the server', said]]) if (list.length) console.log(`${title} (${list.length}):\n  ${[...new Set(list.map((l) => l.replace(/\d{7,}|[a-z0-9]{15}/g, '#')))].slice(0, 12).join('\n  ')}`);
 }
 console.log(failed ? 'Storm: FAILED' : 'Storm: all held');
 process.exit(failed ? 1 : 0);

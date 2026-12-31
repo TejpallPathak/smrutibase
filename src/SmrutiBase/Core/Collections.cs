@@ -586,12 +586,12 @@ internal sealed class CollectionStore(Db db)
         }
     }
 
-    private volatile Cache _cache = new([]);
+    private readonly Newest<Cache> _cache = new(new([]));
 
     /// <summary>Every collection in its table's row order, as a query without ORDER BY gives them.</summary>
-    public IReadOnlyList<Collection> InTableOrder => _cache.Ordered;
+    public IReadOnlyList<Collection> InTableOrder => _cache.Value.Ordered;
 
-    public IEnumerable<Collection> All => _cache.Ordered.OrderBy(c => c.Created, StringComparer.Ordinal).ThenBy(c => c.Name, StringComparer.Ordinal);
+    public IEnumerable<Collection> All => _cache.Value.Ordered.OrderBy(c => c.Created, StringComparer.Ordinal).ThenBy(c => c.Name, StringComparer.Ordinal);
 
     /// <summary>
     /// PocketBase's FindCachedCollectionByNameOrId: the first collection, in row order, whose id is
@@ -599,7 +599,7 @@ internal sealed class CollectionStore(Db db)
     /// </summary>
     public Collection? Find(string idOrName)
     {
-        var cache = _cache;
+        var cache = _cache.Value;
         var byId = cache.ById.TryGetValue(idOrName, out var i) ? i : int.MaxValue;
         var byName = cache.ByName.TryGetValue(idOrName, out var n) ? n : int.MaxValue;
         var first = Math.Min(byId, byName);
@@ -687,7 +687,11 @@ internal sealed class CollectionStore(Db db)
     /// Re-reads every collection and swaps the cache in one step (PocketBase's ReloadCachedCollections): after every
     /// collection save or delete, and after a restore. Inside a transaction it reads the transaction's own state.
     /// </summary>
-    public void Reload() => _cache = new Cache(ReadAll());
+    public void Reload()
+    {
+        var asked = _cache.Ask();
+        _cache.Use(asked, new Cache(ReadAll()));
+    }
 
     private void Load() => Reload();
 

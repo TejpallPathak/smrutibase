@@ -86,6 +86,7 @@ internal static class Jwt
         {
             using var doc = Json.Parse(Base64Url.DecodeFromChars(parts[1]));
             var e = doc.RootElement;
+            if (e.ValueKind != JsonValueKind.Object) return null;
             return new Claims(
                 Field.Str(e, "id"), Field.Str(e, "collectionId"), Field.Str(e, "type"),
                 e.TryGetProperty("exp", out var exp) && exp.ValueKind == JsonValueKind.Number ? exp.GetInt64() : 0,

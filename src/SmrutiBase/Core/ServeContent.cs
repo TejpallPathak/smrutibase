@@ -172,7 +172,7 @@ internal static partial class ServeContent
         h.XContentTypeOptions = "nosniff";
         RequestEvent.WriteStatus(res.HttpContext, code);
         res.ContentLength = body.Length;
-        return res.Body.WriteAsync(body).AsTask();
+        return HeldAnswer.WriteAsync(res, body);
     }
 
     private static void WriteNotModified(HttpResponse res)

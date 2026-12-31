@@ -211,10 +211,6 @@ public sealed class BatchRequestEvent : RequestEvent
 /// <summary>One batch item (PocketBase's <c>core.InternalRequest</c>).</summary>
 public sealed class InternalRequest
 {
-    private JsonElement _bodyRaw;
-    private JsonObject? _body;
-    private bool _bodyRead;
-
     public InternalRequest() { }
 
     internal InternalRequest(string method, string url, Dictionary<string, string> headers, JsonElement body, Dictionary<string, List<IFormFile>>? files)
@@ -222,7 +218,7 @@ public sealed class InternalRequest
         Method = method;
         Url = url;
         Headers = headers;
-        _bodyRaw = body;
+        BodyJson = new(body.ValueKind == JsonValueKind.Object ? body : default);
         Files = files;
     }
 
@@ -233,20 +229,11 @@ public sealed class InternalRequest
     public Dictionary<string, string> Headers { get; set; } = new(StringComparer.Ordinal);
 
     /// <summary>The item's body (null when none was sent). Uploaded files aren't in it; they come from the multipart body.</summary>
-    public JsonObject? Body
-    {
-        get
-        {
-            if (!_bodyRead) (_body, _bodyRead) = (_bodyRaw.ValueKind == JsonValueKind.Object ? JsonNode.Parse(_bodyRaw.GetRawText(), documentOptions: Json.DeepOptions)!.AsObject() : null, true);
-            return _body;
-        }
-        set => (_body, _bodyRead) = (value, true);
-    }
+    public JsonObject? Body { get => BodyJson.Node as JsonObject; set => BodyJson.Node = value; }
+
+    /// <summary>The same for the default action and for scripts.</summary>
+    internal EventJson BodyJson { get; } = new(default);
 
     /// <summary>The item's uploads ("requests.N.field" in a multipart body), by field name.</summary>
     internal Dictionary<string, List<IFormFile>>? Files { get; }
-
-    // The body as the default action reads it: the request's own value, unless a handler read or set it.
-    internal JsonElement BodyElement =>
-        !_bodyRead ? _bodyRaw : _body is null ? default : Json.Parse(Json.Write(_body)).RootElement.Clone();
 }

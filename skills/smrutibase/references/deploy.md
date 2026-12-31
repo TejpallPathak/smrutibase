@@ -67,6 +67,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/notes.example.com/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/notes.example.com/privkey.pem;
     client_max_body_size 50M;
+    large_client_header_buffers 4 64k;   # long filters: nginx refuses addresses over 8 KB otherwise
 
     location / {
         proxy_pass http://127.0.0.1:8090;
