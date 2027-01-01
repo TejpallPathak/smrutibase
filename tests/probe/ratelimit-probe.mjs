@@ -39,7 +39,7 @@ async function api(method, path, body, token, headers = {}) {
   return { status: res.status, json };
 }
 // Sends the same request n times and prints the statuses, then the first refused answer.
-async function seq(label, n, method, path, body, token, headers) {
+async function ask(n, method, path, body, token, headers) {
   const statuses = [];
   let refused;
   for (let i = 0; i < n; i++) {
@@ -47,8 +47,17 @@ async function seq(label, n, method, path, body, token, headers) {
     statuses.push(r.status);
     if (r.status === 429 && !refused) refused = r.json;
   }
-  line(label, statuses.join(' ') + (refused ? ' ' + JSON.stringify(refused) : ''));
-  return statuses;
+  return statuses.join(' ') + (refused ? ' ' + JSON.stringify(refused) : '');
+}
+const seq = async (label, ...request) => line(label, await ask(...request));
+// A window is counted in whole clock seconds, so one of a second ends when the clock's second does, however quick the requests
+// are: they are sent again, in a window of their own, until all of them fell into one second.
+async function inOneSecond(label, ...request) {
+  for (let i = 0; ; i++) {
+    const second = Math.floor(Date.now() / 1000), answers = await ask(...request);
+    if (Math.floor(Date.now() / 1000) === second || i === 30) return line(label, answers);
+    await sleep(1100);
+  }
 }
 
 try {
@@ -197,9 +206,9 @@ try {
   await seq('disabled: GET /api/health x3', 3, 'GET', '/api/health');
   await crons('crons while disabled');
   await rules([{ label: '/api/health', maxRequests: 1, duration: 1 }]);
-  await seq('window 1 s: GET /api/health x2', 2, 'GET', '/api/health');
+  await inOneSecond('window 1 s: GET /api/health x2', 2, 'GET', '/api/health');
   await sleep(1100);
-  await seq('window 1 s: after 1.1 s x2', 2, 'GET', '/api/health');
+  await inOneSecond('window 1 s: after 1.1 s x2', 2, 'GET', '/api/health');
 
   // --- 9. batch items ------------------------------------------------------------------------------------------------
   await settings({ batch: { enabled: true, maxRequests: 50, timeout: 30, maxBodySize: 0 } });
