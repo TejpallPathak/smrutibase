@@ -260,7 +260,7 @@ public sealed partial class JsvmPlugin
     /// <summary>
     /// goja's RunScript of a whole file: compile, then run. On failure, the error and its text as goja gives it: its
     /// Runtime.compile throws the compiler's error as a SyntaxError whose message is the compiler's whole text, so the
-    /// name is written twice ("SyntaxError: SyntaxError: file: Line 3:1 message").
+    /// name is written twice ("SyntaxError: SyntaxError: message at file:3:1").
     /// </summary>
     static (Exception Error, string Text)? RunScript(JsRuntime rt, byte[] content)
     {

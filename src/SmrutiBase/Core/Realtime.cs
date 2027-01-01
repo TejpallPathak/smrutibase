@@ -268,7 +268,8 @@ internal sealed class Realtime
                         while (reader.TryRead(out var msg)) Write(body, client, msg.Event, msg.Data);
                         await body.FlushAsync(token);
                     }
-                    Arm(cts, idleMs, deadline);
+                    // a client that only waits for an OAuth2 sign-in doesn't stay longer for a message
+                    if (!client.HasSubscription(OAuth2Api.Topic)) Arm(cts, idleMs, deadline);
                 }
             }
             catch (OperationCanceledException)
@@ -354,6 +355,14 @@ internal sealed class Realtime
             se.Client.Auth = Req.Auth(se.HttpContext);
             se.Client.Unsubscribe();
             se.Client.Subscribe([.. se.Subscriptions]);
+            // a page of another site that waits for an OAuth2 sign-in: the person has to confirm it (browsers tell where a
+            // request comes from)
+            if (se.Client.HasSubscription(OAuth2Api.Topic))
+            {
+                var site = ctx.Request.Headers["sec-fetch-site"] is { Count: > 0 } sent ? sent[0] : "";
+                if (site is null or "" or "same-origin" or "same-site") se.Client.Unset(OAuth2Api.ConfirmKey);
+                else se.Client.Set(OAuth2Api.ConfirmKey, true);
+            }
             return RecordsApi.WriteAfterSuccessTx(true, _app, () =>
             {
                 RequestEvent.WriteStatus(ctx, 204);
@@ -424,7 +433,7 @@ internal sealed class Realtime
                     if (doc.RootElement.TryGetProperty("query", out var qo) && qo.ValueKind == JsonValueKind.Object)
                         foreach (var p in qo.EnumerateObject()) query[p.Name] = CastString(p.Value);
                     if (doc.RootElement.TryGetProperty("headers", out var ho) && ho.ValueKind == JsonValueKind.Object)
-                        foreach (var p in ho.EnumerateObject()) headers[Snakecase(p.Name)] = CastString(p.Value);
+                        foreach (var p in ho.EnumerateObject()) headers[Inflector.Snakecase(p.Name)] = CastString(p.Value);
                 }
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException) // the latter: half of a surrogate pair
@@ -450,23 +459,6 @@ internal sealed class Realtime
         JsonValueKind.False => "false",
         _ => "",
     };
-
-    /// <summary>PocketBase's inflector.Snakecase: split on non-word characters and underscores, then at lower-to-upper changes.</summary>
-    internal static string Snakecase(string str)
-    {
-        var sb = new StringBuilder(str.Length + 4);
-        foreach (var word in System.Text.RegularExpressions.Regex.Split(str, @"[\W_]+", System.Text.RegularExpressions.RegexOptions.ECMAScript))
-        {
-            if (word.Length == 0) continue;
-            if (sb.Length > 0) sb.Append('_');
-            for (var i = 0; i < word.Length; i++)
-            {
-                if (char.IsUpper(word[i]) && i > 0 && !char.IsUpper(word[i - 1])) sb.Append('_');
-                sb.Append(word[i]);
-            }
-        }
-        return sb.ToString().ToLowerInvariant();
-    }
 
     // PocketBase's isSameAuth: the same record id in the same collection (by id: a saved collection is a new object here).
     private static bool SameAuth(AuthInfo? a, AuthInfo? b) =>

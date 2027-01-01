@@ -116,11 +116,11 @@ internal abstract class JsClass(string name, Type type, JsClass? parent)
 
     /// <summary>
     /// How goja compares the Go values behind two objects (objectGoReflect.equal): pointers by address, which is the .NET
-    /// object here; <see cref="Same"/> says otherwise. A map or a []any is never equal to another object for it.
+    /// object here, and a map by its contents' address; <see cref="Same"/> says otherwise. A []any is never equal to another object for it.
     /// </summary>
     public static bool SameValue(object a, object b)
     {
-        if (a.GetType() != b.GetType() || a is System.Collections.IDictionary) return false;
+        if (a.GetType() != b.GetType()) return false;
         if (a is IGoPart part) return ReferenceEquals(part.Whole, ((IGoPart)b).Whole);
         return Find(a.GetType())?.Same is { } same ? same(a, b) : ReferenceEquals(a, b);
     }
@@ -413,16 +413,18 @@ internal static class JsConvert
     }
 
     /// <summary>
-    /// A Go uint16, int32 or uint32: JavaScript's ToUint32, which counts past 64 bits on every CPU. An int8, int16 or uint8
-    /// is the end of <see cref="Int"/> instead, and that depends on the CPU for a number past 64 bits.
+    /// A Go number of 32 bits or fewer: JavaScript's ToUint32 (<see cref="GoCast.UInt32"/>), of which an int8, a uint8 or an
+    /// int16 is the end.
     /// </summary>
     public static uint UInt32(JsVm vm, JSValue v)
     {
         if (v.IsNullish) return 0;
         if (v.Kind == JSValue.TagInt) return unchecked((uint)v.AsInt32);
-        var d = vm.ToNumber(v);
-        return double.IsFinite(d) ? unchecked((uint)(long)(Math.Truncate(d) % 4294967296d)) : 0;
+        return GoCast.UInt32(vm.ToNumber(v));
     }
+
+    /// <summary>A Go uint8 from an exported value, as an element of a []byte.</summary>
+    public static byte Byte(object? exported) => unchecked((byte)(exported is double d ? GoCast.UInt32(d) : GoCast.ToInt64(exported)));
 
     /// <summary>
     /// goja's <c>Export</c>: undefined and null as null, numbers (long for whole int32 values, else double), strings,

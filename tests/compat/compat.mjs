@@ -14,6 +14,7 @@ import { logsStored, sortEntries } from '../lib/logs.mjs';
 import { makePng, pngSize, root, setupSchema, startServer, label } from '../lib/servers.mjs';
 import { startOAuth2 } from '../lib/oauth2.mjs';
 import { startS3 } from '../lib/s3.mjs';
+import { sdkRefresh } from '../lib/sdk-refresh.mjs';
 import { mailParts, mailToken, startSmtp } from '../lib/smtp.mjs';
 
 globalThis.EventSource = EventSource;
@@ -1660,6 +1661,25 @@ async function scenario(kind) {
       for (let i = 0; i < 100; i++) { try { if ((await fetch(base + '/api/health')).ok) break; } catch { /* restarting */ } await sleep(100); }
       return { status: 204, body: true };
     });
+
+    // the SDK's own care for a sign-in (since 0.30): it refreshes one before its token ends, and forgets one whose token no longer works
+    await step(r, 'session: create collection', async () => (await su.collections.create({ name: 'sessions', type: 'auth', updateRule: 'id = @request.auth.id', viewRule: 'id = @request.auth.id', authToken: { duration: 10 } })).authToken);
+    const visitor = client(base), visit = { email: 'visitor@example.test', password: 'Password-123', passwordConfirm: 'Password-123' };
+    const visitorId = (await su.collection('sessions').create(visit)).id;
+    await step(r, 'session: the SDK refreshes it before its token ends', async () => {
+      sdkRefresh(true);
+      try {
+        const first = (await visitor.collection('sessions').authWithPassword(visit.email, visit.password)).token;
+        await new Promise((done) => { const stop = visitor.authStore.onChange(() => { stop(); done(); }); });
+        return { another: visitor.authStore.token !== first, valid: visitor.authStore.isValid, same: visitor.authStore.record.id === visitorId };
+      } finally { sdkRefresh(false); }
+    });
+    await step(r, 'session: another field keeps it', async () => ({ changed: (await visitor.collection('sessions').update(visitorId, { emailVisibility: true })).tokenKeyChanged, valid: visitor.authStore.isValid }));
+    await step(r, 'session: the SDK forgets it after a new password', async () => {
+      const record = await visitor.collection('sessions').update(visitorId, { oldPassword: visit.password, password: 'Password-456', passwordConfirm: 'Password-456' });
+      return { changed: record.tokenKeyChanged, valid: visitor.authStore.isValid, token: visitor.authStore.token };
+    });
+    await step(r, 'session: the new password signs in', async () => (await visitor.collection('sessions').authWithPassword(visit.email, 'Password-456')).record.emailVisibility);
 
     // the log emptied (B36): entries that wait to be stored may still come after it
     await step(r, 'logs truncate', async () => {

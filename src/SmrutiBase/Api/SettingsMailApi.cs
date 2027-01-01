@@ -29,7 +29,7 @@ internal static partial class SettingsApi
         }
         catch (Exception ex) when (ex is MailException or IOException or FormSubmitException)
         {
-            throw ApiException.BadRequest(Go.Sentenize("Failed to send the test email. Raw error: \n" + ex.Message));
+            throw ApiException.BadRequest(Inflector.Sentenize("Failed to send the test email. Raw error: \n" + ex.Message));
         }
         RequestEvent.WriteStatus(ctx, 204);
     }

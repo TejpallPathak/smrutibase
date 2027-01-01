@@ -1,4 +1,4 @@
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { Component, computed, effect, inject, OnInit, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { errorText, Pb } from './pb';
 
@@ -77,6 +77,13 @@ export class Shell implements OnInit {
   readonly loadError = signal('');
   readonly systemCount = computed(() => this.pb.collections().filter((c) => c.system).length);
   readonly email = (this.pb.client.authStore.record?.['email'] as string | undefined) ?? '';
+
+  constructor() {
+    // The SDK forgets a sign-in whose token stopped working: the superuser's own new password or email, or their record is gone.
+    effect(() => {
+      if (!this.pb.signedIn() && !this.pb.left) void this.router.navigateByUrl('/login', { state: { notice: 'Your sign-in ended, as with a new password or email. Sign in again.' } });
+    });
+  }
 
   async ngOnInit(): Promise<void> {
     try {

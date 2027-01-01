@@ -133,6 +133,12 @@ const cases = {
     t("typeof", () => [typeof Buffer, Buffer.poolSize, typeof require("buffer").Buffer, require("buffer").Buffer === Buffer])
     t("from a string", () => Buffer.from("héllo"))
     t("instanceof", () => { const b = Buffer.from("a"); return [b instanceof Buffer, b instanceof Uint8Array, Array.isArray(b), b.length, b.byteLength, b[0]] })
+    t("only a property's attributes defined", () => {
+      const c = $app.findCollectionByNameOrId("users"), body = e.requestInfo().body, define = (o, k, d) => { try { return Object.defineProperty(o, k, d) === o } catch (err) { return err instanceof TypeError } }
+      body.list = ["a", "b"]; body.text = "text"
+      return [define(c, "name", { enumerable: true }), c.name, define(c, "name", { value: "members" }), c.name, define(body, "text", { writable: true }), body.text, define(body.list, 1, { enumerable: true }), body.list, define(c.indexes, 0, { enumerable: true }), typeof c.indexes[0], define(body, "text", { get: () => 1 }), body.text]
+    })
+    t("isBuffer", () => [Buffer.from("a"), Buffer.alloc(0), Object.create(Buffer.prototype), new Proxy(Buffer.from("a"), {}), Buffer.prototype, new Uint8Array(2), new ArrayBuffer(2), {}, [], "a", 1, null, undefined].map((v) => Buffer.isBuffer(v)).concat(Buffer.isBuffer(), typeof Buffer.isBuffer))
     t("toString", () => ["utf8", "utf-8", "hex", "base64", "base64Url", undefined].map((c) => Buffer.from("hé?>~").toString(c)))
     t("toString of a part", () => [Buffer.from("hello").toString("utf8", 1, 3), Buffer.from("hello").toString("utf8", 3), Buffer.from("hello").toString("utf8", -2), Buffer.from("hello").toString("utf8", 1, 99), Buffer.from("hello").toString("utf8", 4, 1)])
     t("toString unknown", () => Buffer.from("a").toString("nope"))

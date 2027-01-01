@@ -1487,6 +1487,33 @@ try {
       await guest.close();
     }
   });
+  await step('superuser: their own new password leads to the sign-in, which takes it', async () => {
+    const email = 'second@example.com', [first, second] = [1, 2].map(() => `Pw-${Math.random().toString(36).slice(2)}-second`);
+    const made = await (await s.api('/api/collections/_superusers/records', { method: 'POST', body: JSON.stringify({ email, password: first, passwordConfirm: first }) })).json();
+    const other = await browser.newContext();
+    try {
+      const p = await other.newPage(), signIn = async (password) => {
+        await p.fill('input[name=email]', email);
+        await p.fill('input[name=password]', password);
+        await p.click('button[type=submit]');
+        await p.locator('nav[aria-label=Collections] a', { hasText: 'notes' }).waitFor({ timeout: 10_000 });
+      };
+      p.on('pageerror', (e) => consoleErrors.push(e.message));
+      await p.goto(`${s.url}/_/#/login`);
+      await signIn(first);
+      await p.goto(`${s.url}/_/#/collections/_superusers`);
+      await p.locator('tbody tr', { hasText: email }).click();
+      await p.fill('dialog[open] input[name=password]', second);
+      await p.fill('dialog[open] input[name=passwordConfirm]', second);
+      await p.click('dialog[open] button[type=submit]');
+      await p.locator('[role=status]', { hasText: 'Your sign-in ended, as with a new password or email.' }).waitFor({ timeout: 10_000 });
+      await signIn(second);
+      return 'the sign-in page said why, and took the new password';
+    } finally {
+      await other.close();
+      await s.api(`/api/collections/_superusers/records/${made.id}`, { method: 'DELETE' });
+    }
+  });
   await step('backups: one made by PocketBase is restored, and leads to the sign-in with its own superuser', async () => {
     // the last step: the server has PocketBase's data from here on
     const p = servers.pb;

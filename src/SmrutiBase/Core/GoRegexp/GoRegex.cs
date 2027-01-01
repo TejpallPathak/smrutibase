@@ -78,9 +78,20 @@ internal sealed class GoRegex
     /// <summary>Regexp.MatchString.</summary>
     public bool IsMatch(string s) => _regex?.IsMatch(s) ?? _nfa!.IsMatch(s);
 
+    /// <summary>
+    /// The pattern for <see cref="Regex.Replace(string, string)"/> with its groups ("${1}"), for the few that this program
+    /// has itself. <see cref="Compile"/> leaves the groups out, which a match doesn't need.
+    /// </summary>
+    public static Regex ForReplace(string pattern)
+    {
+        var emitter = new Emitter(groups: true);
+        emitter.Emit(GoRegexpParser.Parse(pattern, ParseFlags.Perl));
+        return new Regex(emitter.ToString(), RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    }
+
     // ---- the .NET pattern ----
 
-    private sealed class Emitter
+    private sealed class Emitter(bool groups = false)
     {
         private readonly StringBuilder _b = new();
 
@@ -130,7 +141,7 @@ internal sealed class GoRegex
                     _b.Append(@"\z");
                     break;
                 case Op.Capture:
-                    _b.Append("(?:");
+                    _b.Append(groups ? "(" : "(?:");
                     Emit(re.Sub[0]);
                     _b.Append(')');
                     break;

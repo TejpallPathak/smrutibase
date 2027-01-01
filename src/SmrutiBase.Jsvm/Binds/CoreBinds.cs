@@ -73,9 +73,15 @@ internal static class CoreBinds
     /// <summary>PocketBase's router.ApiError: <c>status</c>, <c>message</c>, <c>data</c> (the answer's data), <c>rawData()</c>, and its JSON.</summary>
     internal static readonly JsClass<ApiException> ApiErrorClass = new JsClass<ApiException>("ApiError")
         .Method("error", 0, (c, e) => c.Vm.NewString(e.Message))
-        .Value("status", e => e.Status)
-        .Value("message", e => e.Message)
-        .Property("data", (vm, e) => vm.ParseJson(ErrorData(e)))
+        .Whole("status", e => e.Status, (e, v) => e.Status = unchecked((int)v))
+        .Text("message", e => e.Message, (e, v) => e.SetMessage(v))
+        .Property("data", ErrorData, (vm, e, v) =>
+        {
+            // a map[string]any
+            if (v.IsNullish) e.SetLiveData(null);
+            else if (v.IsObject) e.SetLiveData(vm.ProxyGoValue(v) as Dictionary<string, object?> ?? CollectionBinds.AnyMap(vm, v));
+            else FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]interface {}");
+        })
         .Stringer(e => e.Message)
         .Method("is", 1, (c, e) => JSValue.Bool(ReferenceEquals(c.Vm.GetHost(c[0]), e)))
         .Method("rawData", 0, (c, e) => c.Return(e.Data.Contains(RawDataKey) ? e.Data[RawDataKey] : null))
@@ -84,7 +90,7 @@ internal static class CoreBinds
         {
             var vm = c.Vm;
             var o = vm.NewObject();
-            vm.Set(o, "data", vm.ParseJson(ErrorData(e)));
+            vm.Set(o, "data", ErrorData(vm, e));
             vm.Set(o, "message", vm.NewString(e.Message));
             vm.Set(o, "status", JSValue.Int32(e.Status));
             return o;
@@ -239,6 +245,7 @@ internal static class CoreBinds
         BindModels(rt);
         DbxBinds.Bind(rt);
         SecurityBinds.Bind(rt);
+        InflectorBinds.Bind(rt);
         OsBinds.Bind(rt);
         MailBinds.Bind(rt);
         HttpClientBinds.Bind(rt);
@@ -415,7 +422,7 @@ internal static class CoreBinds
     internal static ApiException NewApiError(int status, string message, object? data)
     {
         if (message.Length == 0) message = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status);
-        message = Go.Sentenize(message).Trim();
+        message = Inflector.Sentenize(message).Trim();
         ApiException error;
         switch (data)
         {
@@ -502,19 +509,20 @@ internal static class CoreBinds
 
     const int MaxErrorDepth = 512;
 
-    static string ErrorData(ApiException e)
+    // The answer's data as Go's map, which a script can change in place
+    static JSValue ErrorData(JsVm vm, ApiException e)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(128);
-        using (var w = new System.Text.Json.Utf8JsonWriter(buffer, GoJsonEncoder.Options))
+        if (!e.HasLiveData)
         {
-            w.WriteStartObject();
-            if (e.Tree is { } tree) tree.WriteContent(w);
-            else if (e.Fields is { } fields)
-                foreach (var (name, error) in fields.OrderBy(f => f.Key, StringComparer.Ordinal))
-                    ErrorWriter.WriteField(w, name, error);
-            w.WriteEndObject();
+            var json = global::SmrutiBase.Json.Write(w =>
+            {
+                w.WriteStartObject();
+                ErrorWriter.WriteData(w, e);
+                w.WriteEndObject();
+            });
+            e.SetLiveData(GoCast.Plain(global::SmrutiBase.Json.Parse(json).RootElement) as Dictionary<string, object?>);
         }
-        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+        return LiveViews.ToJs(vm, e.LiveData);
     }
 
     /// <summary>
@@ -543,7 +551,7 @@ internal static class CoreBinds
     static ReadOnlyMemory<byte> Bytes(object? data) => data switch
     {
         byte[] bytes => bytes,
-        List<object?> list => list.Select(x => unchecked((byte)GoCast.ToInt64(x))).ToArray(),
+        List<object?> list => list.Select(JsConvert.Byte).ToArray(),
         string s => System.Text.Encoding.UTF8.GetBytes(s),
         _ => Array.Empty<byte>(),
     };

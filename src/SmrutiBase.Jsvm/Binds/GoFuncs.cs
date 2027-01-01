@@ -16,7 +16,7 @@ internal static class GoFuncs
 {
     public const string Core = "ganigeorgiev.com/pocketbase/pocketbase/plugins/jsvm.BindCore.";
     const string Security = "ganigeorgiev.com/pocketbase/pocketbase/tools/security.", BindSecurity = "ganigeorgiev.com/pocketbase/pocketbase/plugins/jsvm.BindSecurity.";
-    const string Filepath = "path/filepath.";
+    const string Filepath = "path/filepath.", Inflector = InflectorBinds.Inflector;
 
     static readonly GoTType Text = GoTType.String, Int = GoTType.Int, Bool = GoTType.Bool, Error = GoTType.Error, Any = GoTType.EmptyInterface, Bytes = GoTType.Bytes;
     static readonly GoTType Texts = GoTType.SliceOf(GoTType.String), Mode = new("fs.FileMode", GoKind.Uint32);
@@ -47,6 +47,13 @@ internal static class GoFuncs
         (BindSecurity + "func2", F([Text, Text], [GoTType.MapStringAny, Error])), // parseJWT
         (BindSecurity + "func3", F([GoTType.MapStringAny, Text, Int], [Text, Error])), // createJWT
         (BindSecurity + "func4", F([Text, Text], [Text, Error])), // decrypt
+
+        (Inflector + "UcFirst", F([Text], [Text])),
+        (Inflector + "Sentenize", F([Text], [Text])),
+        (Inflector + "Snakecase", F([Text], [Text])),
+        (Inflector + "Camelize", F([Text], [Text])),
+        (Inflector + "Slugify", F([Text, Text], [Text])),
+        (Inflector + "Singularize", F([Text], [Text])),
 
         (Filepath + "Base", F([Text], [Text])),
         (Filepath + "Clean", F([Text], [Text])),

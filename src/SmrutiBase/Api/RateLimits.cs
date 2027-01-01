@@ -17,6 +17,9 @@ internal static class RateLimits
     /// <summary>The extra limit on OTP checks (record_auth_with_otp.go): 5 attempts per 180 s, per record and client IP.</summary>
     internal static readonly RateLimitRule OtpRule = new() { MaxRequests = 5, Duration = 180 };
 
+    /// <summary>How often one OAuth2 sign-in can be confirmed, whatever the settings say.</summary>
+    internal static readonly RateLimitRule OAuth2ConfirmRule = new() { MaxRequests = 3, Duration = 180 };
+
     /// <summary>The failed-search limit behind the list timing throttle (record_crud.go's listTimingRateLimitRule).</summary>
     internal static readonly RateLimitRule ListTimingRule = new() { MaxRequests = 3, Duration = 3 };
 

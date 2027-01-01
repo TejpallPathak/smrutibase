@@ -519,7 +519,7 @@ internal static partial class SettingsValidator
         if (x.Cron.Length > 0)
         {
             try { CronSchedule.Parse(x.Cron); }
-            catch (FormatException ex) { e.Add("cron", ("validation_invalid_cron", Validators.Sentenize(ex.Message))); }
+            catch (FormatException ex) { e.Add("cron", ("validation_invalid_cron", Inflector.Sentenize(ex.Message))); }
         }
         if (x.Cron.Length > 0 && x.CronMaxKeep == 0) e.Add("cronMaxKeep", Required);
         else if (x.CronMaxKeep != 0 && x.CronMaxKeep < 1) e.Add("cronMaxKeep", Min(1));

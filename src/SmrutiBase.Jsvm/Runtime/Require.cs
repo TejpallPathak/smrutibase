@@ -330,7 +330,7 @@ internal sealed class RequireModule(RequireRegistry registry, JsRuntime runtime)
         catch (JsException ex) when (ex.CompileError)
         {
             // goja_nodejs compiles with goja.Compile, whose *CompilerSyntaxError isn't a JavaScript exception, so
-            // require throws it as a GoError: "GoError: SyntaxError: file: Line 3:2 message" in JavaScript, and the
+            // require throws it as a GoError: "GoError: SyntaxError: message at file:3:2" in JavaScript, and the
             // compiler's text where it ends a handler.
             throw new RequireException(ex.GojaText);
         }

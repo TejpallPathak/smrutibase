@@ -27,9 +27,14 @@ export class Pb {
     // An expired or revoked token makes every request fail with 401, even sign-in: clear it first.
     this.client.authStore.clear();
     await this.client.collection('_superusers').authWithPassword(email, password);
+    this.left = false;
   }
 
+  /** Whether the sign-in ended because somebody asked for it. Otherwise the server ended it, as after a new password. */
+  left = false;
+
   signOut(): void {
+    this.left = true;
     this.client.authStore.clear();
     this.collections.set([]);
   }

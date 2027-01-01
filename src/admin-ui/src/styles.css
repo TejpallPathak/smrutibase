@@ -86,6 +86,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); overflow: hidden; overscroll-beh
 .btn { display: inline-block; font-weight: 600; }
 .btn.lg { padding: .65rem 1rem; }
 .btn.block { width: 100%; }
-.btn:not(.transparent), .btn:not(.transparent):hover { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.transparent { background: transparent; border-color: transparent; }
+.btn:not(.outline), .btn:not(.outline):hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.outline { background: transparent; border-color: currentColor; }
 .btn.danger { color: var(--danger); }
+.wrapper .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .75rem; }

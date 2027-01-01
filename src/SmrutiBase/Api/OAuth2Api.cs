@@ -302,15 +302,18 @@ internal static partial class RecordsApi
 }
 
 /// <summary>
-/// The OAuth2 redirect, as PocketBase 0.43 does it: the provider sends the browser to /api/oauth2-redirect, which
+/// The OAuth2 redirect, as PocketBase does it: the provider sends the browser to /api/oauth2-redirect, which
 /// passes the code to the SDK's realtime client (topic "@oauth2", the state is the client id) and answers with a
-/// small HTML page. When the browser's IP differs from the IP that opened the realtime connection, the page asks
-/// for a confirmation first (POST /api/oauth2-redirect/confirm with a one-time key). Also: the providers listed by
+/// small HTML page. When the browser's IP differs from the IP that opened the realtime connection, or that connection
+/// came from a page of another site, the page asks for a confirmation first (POST /api/oauth2-redirect/confirm with a one-time key). Also: the providers listed by
 /// GET /auth-methods, the Apple name hand-over and the avatar download.
 /// </summary>
 internal static class OAuth2Api
 {
-    private const string Topic = "@oauth2";
+    internal const string Topic = "@oauth2";
+
+    /// <summary>The realtime client's store key that says a sign-in has to be confirmed (see Realtime's subscribe).</summary>
+    internal const string ConfirmKey = "@oauth2RequireConfirmation";
 
     private sealed record RedirectData(string State, string Code, string Error, string AppleUser);
 
@@ -319,7 +322,7 @@ internal static class OAuth2Api
         // The success log is skipped: the URL can hold sensitive data.
         api.Get("/oauth2-redirect", e => Redirect(e.HttpContext, s)).Bind(Apis.SkipSuccessActivityLog());
         api.Post("/oauth2-redirect", e => Redirect(e.HttpContext, s)).Bind(Apis.SkipSuccessActivityLog());
-        api.Post("/oauth2-redirect/confirm", e => Confirm(e.HttpContext, s));
+        api.Post("/oauth2-redirect/confirm", e => Confirm(e, s));
     }
 
     // ---- GET /auth-methods ----
@@ -453,7 +456,7 @@ internal static class OAuth2Api
             return;
         }
         var redirectIp = s.Settings.RealIp(ctx);
-        if (client.Ip.Length > 0 && client.Ip != redirectIp)
+        if (client.Get(ConfirmKey) is true || client.Ip.Length > 0 && client.Ip != redirectIp)
         {
             var key = Ids.NewSecret(50);
             lock (client.PendingOAuth2)
@@ -475,8 +478,9 @@ internal static class OAuth2Api
         client.Unsubscribe(Topic);
     }
 
-    private static async Task Confirm(HttpContext ctx, AppState s)
+    private static async Task Confirm(RequestEvent e, AppState s)
     {
+        var ctx = e.HttpContext;
         if (await BindAsync(ctx, "state", "key") is not { } v || v["state"].Length == 0
             || s.Realtime.FindClient(v["state"]) is not { } client || !client.HasSubscription(Topic))
         {
@@ -484,6 +488,13 @@ internal static class OAuth2Api
             return;
         }
         var (state, key) = (v["state"], v["key"]);
+        if (!RateLimits.Allowed(e, "@pb_oauth2_confirm_" + state, RateLimits.OAuth2ConfirmRule))
+        {
+            client.Send(Topic, Message(state, "", "Too many attempts, please try again later."));
+            client.Unsubscribe(Topic);
+            await Page(ctx, s, Failure());
+            return;
+        }
         RedirectData? data = null;
         if (key.Length > 0)
             lock (client.PendingOAuth2)
@@ -537,26 +548,42 @@ internal static class OAuth2Api
 """);
 
     // PocketBase's template closes the form with </nav>; kept as it is.
-    private static HtmlPage ConfirmPage(string connectionIp, string redirectIp, string state, string key) => new(200, "Confirm authentication", $"""
+    private static HtmlPage ConfirmPage(string connectionIp, string redirectIp, string state, string key)
+    {
+        var why = connectionIp.Length == 0 || connectionIp == redirectIp ? """
+            <p>The host that initiated the authentication differs from the redirect.</p>
+            <p><strong>If you don't trust the origin of the request, please cancel the authentication.</strong></p>
+""" : $"""
+            <p>We need an extra confirmation to ensure that it was you who initiated the request.</p>
+            <p>The client IP (<strong>{Escape(connectionIp)}</strong>) that started the authentication is different from the one that was just authorized (<strong>{Escape(redirectIp)}</strong>).</p>
+            <p><strong>If you don't recognize the above IP addresses, please cancel the authentication.</strong></p>
+""";
+        return new(200, "Confirm authentication", $"""
 
 <div class="wrapper p-base txt-center">
     <h3>Confirm authentication</h3>
 
     <main class="m-t-base txt-lg">
-        <p>We need an extra confirmation to ensure that it was you who initiated the request.</p>
-        <p>The client IP (<strong>{Escape(connectionIp)}</strong>) that started the authentication is different from the one that was just authorized (<strong>{Escape(redirectIp)}</strong>).</p>
-        <p><strong>If you don't recognize the above IP addresses, please cancel the authentication.</strong></p>
+        
+{why}
+        
     </main>
 
     <form action="/api/oauth2-redirect/confirm" method="POST" class="wrapper sm m-t-base">
         <input type="hidden" name="state" value="{Escape(state)}">
-        <div><button type="submit" name="key" value="{Escape(key)}" class="btn lg block">Confirm authentication</button></div>
-        <br>
-        <div><button type="submit" class="btn lg block transparent danger">Cancel authentication</button></div>
+        <div class="grid">
+            <div class="col-sm-6">
+                <button type="submit" class="btn lg block outline danger">Cancel authentication</button>
+            </div>
+            <div class="col-sm-6">
+                <button type="submit" name="key" value="{Escape(key)}" class="btn lg block">Confirm authentication</button>
+            </div>
+        </div>
     </nav>
 </div>
 
 """);
+    }
 
     /// <summary>Go html/template's escaping of text and quoted attribute values.</summary>
     private static string Escape(string s)

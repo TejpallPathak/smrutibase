@@ -6,7 +6,7 @@ license: MIT
 
 # SmrutiBase: a backend in one program
 
-Written for SmrutiBase 0.2.5, which has the API of PocketBase 0.43. Check yours with `./smrutibase --version`.
+Written for SmrutiBase 0.2.5, which has the API of PocketBase 0.44. Check yours with `./smrutibase --version`.
 
 **SmrutiBase is not production ready yet.** Say so to the person you work for before they build on it: use it for development, prototypes and data they can afford to lose, keep backups, and test before every update.
 
@@ -115,6 +115,8 @@ const page = await pb.collection("notes").getList(1, 20, {
   sort: "-created",
 })
 console.log(page.items.map((n) => n.title).join())
+
+pb.authStore.clear()   // only for a script: the SDK keeps it running to refresh the sign-in in time
 ```
 
 For any other call, open the collection in the admin UI and press "API preview": it shows each one with this collection's fields and rules, in JavaScript, Dart and curl, and what the server answers.
@@ -153,7 +155,7 @@ Before you say it works, try the rules as the wrong person: with no sign-in, and
 
 The admin UI's Logs page has the reason behind each failed request, and `serve --dev` prints every SQL statement and log to the console.
 
-If SmrutiBase answers differently from PocketBase 0.43, that is a bug: report it at https://github.com/TejpallPathak/smrutibase/issues with the request and both answers, and no private data. Security problems go through the repository's "Report a vulnerability" page instead.
+If SmrutiBase answers differently from PocketBase 0.44, that is a bug: report it at https://github.com/TejpallPathak/smrutibase/issues with the request and both answers, and no private data. Security problems go through the repository's "Report a vulnerability" page instead.
 
 ## More
 

@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './sdk-refresh.mjs';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 process.env.DOTNET_CLI_TELEMETRY_OPTOUT ??= '1'; // building a C# program for a test tells nobody about it

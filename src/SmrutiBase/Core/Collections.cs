@@ -326,8 +326,8 @@ public sealed class Collection : IModel
                     foreach (var f in Fields)
                         if (f.Name is "created" or "updated" && f.Type == "autodate") f.System = true;
                 Auth.UnsetMissingMappedFields(this);
-                // Databases from before B6 created these indexes without listing them.
-                EnsureAuthIndexes();
+                // Databases from before B6 created these indexes without listing them. Any other list is as it is stored.
+                if (legacy) EnsureAuthIndexes();
             }
             else Auth = AuthOptions.Zero.Clone();
             ViewQuery = Field.Str(opt.RootElement, "viewQuery");

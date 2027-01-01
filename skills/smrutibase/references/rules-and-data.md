@@ -148,11 +148,14 @@ console.log(await file.text())
 await pb.collection("tasks").update(task.id, { "priority+": 2, "files-": full.files[0] })
 const after = await pb.collection("tasks").getFirstListItem(pb.filter("title ~ {:word}", { word: "plants" }))
 console.log(after.priority, after.files.length)
+
+pb.authStore.clear()   // only for a script: the SDK keeps it running to refresh the sign-in in time
 ```
 
 - `getFullList()` loads everything: use `getList(page, perPage)` for data that grows.
 - The SDK cancels an older call of the same kind when a new one starts (`ClientResponseError` with status 0). Pass `requestKey: null` to calls that run side by side.
 - Leave out what a page doesn't need: `fields: "id,title"`.
+- Realtime tells only what happens while it is connected. The SDK connects again after a lost connection and, since 0.30, after every sign-in and refresh: load the list again in `pb.realtime.subscribe("PB_CONNECT", reload)`, which runs each time it is connected.
 
 ## Sign-in
 
@@ -160,3 +163,6 @@ console.log(after.priority, after.files.length)
 - OAuth2 providers, confirmation emails and password resets need settings first: the provider's client id and secret, and SMTP (admin UI, Settings).
 - Users can sign up because `users.createRule` is `""`. Set it to `null` when only you add accounts.
 - `pb.authStore.onChange(...)` tells the app about sign-in and sign-out. `await pb.collection("users").authRefresh()` at start checks a stored token.
+- A new password or email ends every sign-in of that user. The answer to the update then has `tokenKeyChanged: true`, and the SDK (0.30 or newer) clears `pb.authStore`: sign in again with the new password.
+- The SDK (0.30 or newer) refreshes a sign-in by itself shortly before its token ends; `pb.autoAuthRefresh(false)` turns that off.
+- When the page that starts `authWithOAuth2` is on another site than the server (`localhost` and `127.0.0.1` are two sites), the provider's window asks the user to confirm the sign-in at the end.

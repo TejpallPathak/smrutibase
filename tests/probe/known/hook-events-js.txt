@@ -1,2 +1,4 @@
+- a field is required now and empty -> 200 verified true, tokenKeyChanged true; the token then: 401; stored: verified false
 - its records -> 200 {"id":"note00000000000"}
++ a field is required now and empty -> 200 verified false, tokenKeyChanged undefined; the token then: 200; stored: verified false
 + its records -> 200 {"id":"note00000000000","t":"more"}

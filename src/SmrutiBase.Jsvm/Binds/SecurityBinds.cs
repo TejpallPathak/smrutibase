@@ -36,7 +36,7 @@ internal static class SecurityBinds
         }
         """;
 
-    delegate JSValue Body(JsVm vm, ReadOnlySpan<JSValue> args);
+    internal delegate JSValue Body(JsVm vm, ReadOnlySpan<JSValue> args);
 
     public static void Bind(JsRuntime rt)
     {
@@ -70,7 +70,7 @@ internal static class SecurityBinds
                 if (a.Length > 1)
                 {
                     flags = ParseFlags.None;
-                    for (var i = 1; i < a.Length; i++) flags |= (ParseFlags)unchecked((ushort)GoInt64(v, a[i]));
+                    for (var i = 1; i < a.Length; i++) flags |= (ParseFlags)unchecked((ushort)JsConvert.UInt32(v, a[i]));
                 }
                 return v.NewString(GoRandom.StringByRegex(pattern, flags));
             });
@@ -137,7 +137,7 @@ internal static class SecurityBinds
 
     // A Go function bound as goja binds it: a panic in it is thrown uncatchable (pbPanicRecover answers it), any other
     // error as a Go error.
-    static void Set(JsVm vm, JSValue obj, string key, string goName, int length, Body body) =>
+    internal static void Set(JsVm vm, JSValue obj, string key, string goName, int length, Body body) =>
         vm.Set(obj, key, vm.NewFunction(goName, length, (v, _, args) =>
         {
             try
@@ -171,7 +171,7 @@ internal static class SecurityBinds
         new(JsErrorKind.TypeError, "could not convert function call parameter " + index + ": " + message);
 
     // a string parameter: nullish (or missing) is "", anything else String(v)
-    static string Str(JsVm vm, ReadOnlySpan<JSValue> args, int index)
+    internal static string Str(JsVm vm, ReadOnlySpan<JSValue> args, int index)
     {
         var v = JsVm.Arg(args, index);
         return v.IsNullish ? "" : GoString(vm, v);
@@ -256,7 +256,7 @@ internal static class SecurityBinds
         return JSValue.Number(ReadInto(vm, args, b => read(b, offset)));
     }
 
-    // each element as goja's toUint8: the number truncated to int64, then its low 8 bits
+    // each element as goja's toUint8
     static byte[] Elements(JsVm vm, JSValue array)
     {
         var n = vm.Length(array);
@@ -266,7 +266,7 @@ internal static class SecurityBinds
             var item = vm.GetIndex(array, i);
             try
             {
-                bytes[i] = unchecked((byte)GoInt64(vm, item));
+                bytes[i] = unchecked((byte)JsConvert.UInt32(vm, item));
             }
             finally
             {

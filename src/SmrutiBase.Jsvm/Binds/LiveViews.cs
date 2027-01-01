@@ -162,6 +162,7 @@ internal static class LiveViews
     {
         var (index, name) = MailBinds.Key(vm, JsVm.Arg(args, 1));
         var descriptor = JsVm.Arg(args, 2);
+        if (index >= 0 && MailBinds.OnlyAttributes(vm, descriptor) && index < ListOf(kind, vm, args).Count) return JSValue.Bool(true); // the value stays
         if (name is null || (name != "length" && index < 0) || !descriptor.IsObject || !vm.Has(descriptor, "value"))
             return MailBinds.Reflect(vm, "defineProperty", args);
         var value = vm.Get(descriptor, "value");

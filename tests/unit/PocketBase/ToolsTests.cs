@@ -50,13 +50,25 @@ public class ToolsTests
     // ---- tools/inflector, tools/list ----
 
     [Fact]
+    public void UcFirst() => GoTable.Run("tools/inflector/inflector_test.go:TestUcFirst", row => GoTable.Equal(row.Text("expected"), Inflector.UcFirst(row.Text("val"))));
+
+    [Fact]
     public void Columnify() => GoTable.Run("tools/inflector/inflector_test.go:TestColumnify", row => GoTable.Equal(row.Text("expected"), Go.Columnify(row.Text("val"))));
 
     [Fact]
-    public void Sentenize() => GoTable.Run("tools/inflector/inflector_test.go:TestSentenize", row => GoTable.Equal(row.Text("expected"), Go.Sentenize(row.Text("val"))));
+    public void Sentenize() => GoTable.Run("tools/inflector/inflector_test.go:TestSentenize", row => GoTable.Equal(row.Text("expected"), Inflector.Sentenize(row.Text("val"))));
 
     [Fact]
-    public void Snakecase() => GoTable.Run("tools/inflector/inflector_test.go:TestSnakecase", row => GoTable.Equal(row.Text("expected"), FileStorage.Snakecase(row.Text("val"))));
+    public void Snakecase() => GoTable.Run("tools/inflector/inflector_test.go:TestSnakecase", row => GoTable.Equal(row.Text("expected"), Inflector.Snakecase(row.Text("val"))));
+
+    [Fact]
+    public void Camelize() => GoTable.Run("tools/inflector/inflector_test.go:TestCamelize", row => GoTable.Equal(row.Text("expected"), Inflector.Camelize(row.Text("val"))));
+
+    [Fact]
+    public void Slugify() => GoTable.Run("tools/inflector/inflector_test.go:TestSlugify", row => GoTable.Equal(row.Text("expected"), Inflector.Slugify(row.Text("value"), row.Text("delimiter"))));
+
+    [Fact]
+    public void Singularize() => GoTable.Run("tools/inflector/singularize_test.go:TestSingularize", row => GoTable.Equal(row.Text("expected"), Inflector.Singularize(row.Text("word"))));
 
     [Fact]
     public void ExistInSliceWithRegex() =>

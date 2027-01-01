@@ -820,7 +820,7 @@ internal static class DbxBinds
 
     // ---- DynamicModel -----------------------------------------------------------------------------------------------
 
-    // PocketBase's newDynamicModel: a struct of the shape's keys in sorted order, each field named UcFirst(key) with
+    // PocketBase's newDynamicModel: a struct of the shape's keys in sorted order, each field named Inflector.UcFirst(key) with
     // the key as its db, json and form tag, and the shape's value as its default (a map or slice through JSON as
     // types.JSONMap or types.JSONArray, a pointer nil). reflect.StructOf panics for a name Go can't export.
     static DbxStruct NewDynamicModel(JsVm vm, JSValue shapeValue)
@@ -835,7 +835,7 @@ internal static class DbxBinds
         {
             var key = keys[i];
             var value = shape[key] ?? throw new GoPanicException("reflect: call of reflect.Value.Type on zero Value");
-            var goName = UcFirst(key);
+            var goName = Inflector.UcFirst(key);
             if (!IsExportedName(goName))
                 throw new GoPanicException("reflect.StructOf: field \"" + goName + "\" is unexported but missing PkgPath");
             if (!goNames.Add(goName)) throw new GoPanicException("reflect.StructOf: duplicate field " + goName);
@@ -862,14 +862,6 @@ internal static class DbxBinds
         object? target = null;
         GoJsonText.Unmarshal(Encoding.UTF8.GetBytes(json), isMap, isMap ? DbxType.JsonMap.Name : DbxType.JsonArray.Name, ref target);
         return target;
-    }
-
-    // PocketBase's inflector.UcFirst.
-    static string UcFirst(string s)
-    {
-        if (s.Length == 0) return s;
-        var first = Rune.GetRuneAt(s, 0);
-        return Rune.ToUpperInvariant(first) + s[first.Utf16SequenceLength..];
     }
 
     // reflect.StructOf's checks: a valid Go identifier whose first letter is upper case (exported).

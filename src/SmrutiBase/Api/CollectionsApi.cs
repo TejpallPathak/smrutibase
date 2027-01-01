@@ -286,7 +286,7 @@ internal static class CollectionsApi
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // an API error that a hook threw is a reason like any other here, not the answer
-            throw FindValidation(ex) is { } invalid ? ApiException.From(invalid, message)! : ApiException.BadRequest(Go.Sentenize(message + " Raw error: \n" + SmrutiApp.ImportErrorText(ex)));
+            throw FindValidation(ex) is { } invalid ? ApiException.From(invalid, message)! : ApiException.BadRequest(Inflector.Sentenize(message + " Raw error: \n" + SmrutiApp.ImportErrorText(ex)));
         }
     }
 
@@ -339,7 +339,7 @@ internal static class CollectionsApi
                 if (FindValidation(ex) is { } invalid) throw ApiException.From(invalid, ImportFailed)!;
                 var text = "Failed to import the collections configuration. Raw error:\n" + SmrutiApp.ImportErrorText(ex);
                 var tree = new ErrorTree();
-                tree.Add("collections", new FieldError("validation_collections_import_failure", Validators.Sentenize(text)) { GoText = text });
+                tree.Add("collections", new FieldError("validation_collections_import_failure", Inflector.Sentenize(text)) { GoText = text });
                 throw new ApiException(400, ImportFailed, tree: tree);
             }
             await RecordsApi.WriteAfterSuccessTx(true, s, () => ie.NoContent(204));

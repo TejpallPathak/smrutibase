@@ -1331,7 +1331,7 @@ internal sealed unsafe class JsVm : IDisposable
 
     public bool IsMap(JSValue value) => value.IsObject && Native.JS_IsMap(value) != 0;
 
-    // A byte slice's array as a byte[]: its elements now, each as uint8(int64(x)).
+    // A byte slice's array as a byte[]: its elements now.
     byte[] ByteSliceOf(JSValue v)
     {
         long n;
@@ -1345,7 +1345,7 @@ internal sealed unsafe class JsVm : IDisposable
             {
                 double d;
                 if (Native.JS_ToFloat64(_ctx, &d, e) < 0) ThrowPending();
-                r[i] = double.IsFinite(d) ? unchecked((byte)GoCast.Truncate(d)) : (byte)0;
+                r[i] = unchecked((byte)GoCast.UInt32(d));
             }
             finally
             {

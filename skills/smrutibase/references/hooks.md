@@ -94,6 +94,8 @@ cronAdd("deleteFinishedNotes", "0 3 * * *", () => {
 | `$http.send({ url, method, headers, body, timeout })` | An HTTP call: the answer has `statusCode`, `json`, `headers` |
 | `$os.getenv("API_KEY")` | A secret from the environment. Never write one into a hooks file |
 | `$security.randomString(32)`, `$security.hs256(text, key)`, `$security.equal(a, b)` | Tokens and signatures |
+| `catch (err) { err.message = "..."; err.data.title = { code: "taken", message: "..." }; throw err }` | Another answer for an API error, such as one from `e.next()` in a request hook: `status`, `message` and `data` can be changed |
+| `$inflector.slugify("Hello, World!", "-")` | `hello-world`, for addresses and names. Also `ucFirst`, `sentenize`, `snakecase`, `camelize` and `singularize` |
 | `$template.loadFiles(...)`, `.render({ ... })` | HTML with safe escaping |
 | `$template.addFuncs({ sha256: $security.sha256 })` | A function of the `$` objects or a method of `$app` for templates: `{{sha256 .email}}`. A function of your own can't be called there: compute the value in the hook |
 | `$app.store().set(key, value)`, `$app.store().get(key)` | Shared values in memory, lost at a restart. Data only, no functions |

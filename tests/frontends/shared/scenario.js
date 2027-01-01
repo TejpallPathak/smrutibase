@@ -97,10 +97,12 @@ export async function runScenario(PocketBase, apiUrl, onProgress = () => {}) {
     img.src = pb.files.getURL(note, note.attachment, { thumb: '100x100' });
   }));
   await step('auth refresh', async () => {
-    const before = pb.authStore.token;
+    const before = pb.authStore.token, again = new Promise((ok) => { pb.realtime.subscribe('PB_CONNECT', ok); });
     await sleep(1100); // tokens carry a seconds-based exp: wait so the new token differs
     await pb.collection('users').authRefresh();
     assert(pb.authStore.isValid && pb.authStore.token !== before, 'token not refreshed');
+    await again; // since 0.30 the SDK connects realtime again with the new token; a change before that isn't heard
+    await pb.realtime.unsubscribe('PB_CONNECT');
   });
   await step('delete record', () => pb.collection('notes').delete(note.id));
   await step('realtime delete event', () => waitFor(() => events.some((e) => e.action === 'delete' && e.record.id === note?.id), 5000, 'delete event'));

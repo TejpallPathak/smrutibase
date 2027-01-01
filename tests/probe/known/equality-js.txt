@@ -12,10 +12,10 @@
 - core.TableInfoRow: again false, itself true =defaultValue
 - subscriptions.Message: again false, itself true =data
 - dbx.QueryBuilder: again true, itself true =baseQueryBuilder two objects =baseQueryBuilder
-- dbx.QueryInfo: again false, itself true =builder context from groupBy join orderBy selects union /params two objects =builder context
-- blob.Attributes: again false, itself true =createTime md5 modTime /metadata
+- dbx.QueryInfo: again false, itself true =builder context from groupBy join orderBy params selects union two objects =builder context
+- blob.Attributes: again false, itself true =createTime md5 metadata modTime
 - blob.ListObject: again false, itself true =md5 modTime
-- cobra.Command: again true, itself true =aliases argAliases completionOptions fParseErrWhitelist suggestFor validArgs /annotations two objects =completionOptions fParseErrWhitelist
+- cobra.Command: again true, itself true =aliases annotations argAliases completionOptions fParseErrWhitelist suggestFor validArgs two objects =annotations completionOptions fParseErrWhitelist
 - dbx.DB: again true, itself true =builder two objects =builder
 - hook.Hook: again true, itself true
 - hook.TaggedHook: again false, itself true =hook two objects =hook
@@ -57,9 +57,9 @@
 + subscriptions.Message: again false, itself true /data
 + dbx.QueryBuilder: again false, itself true =baseQueryBuilder
 + dbx.QueryInfo: again false, itself true =builder context from groupBy join orderBy params selects union two objects =context
-+ blob.Attributes: again false, itself true /createTime md5 metadata modTime
++ blob.Attributes: again false, itself true =metadata /createTime md5 modTime
 + blob.ListObject: again false, itself true /md5 modTime
-+ cobra.Command: again true, itself true =aliases argAliases completionOptions fParseErrWhitelist suggestFor validArgs /annotations two objects =aliases argAliases completionOptions fParseErrWhitelist suggestFor validArgs
++ cobra.Command: again true, itself true =aliases annotations argAliases completionOptions fParseErrWhitelist suggestFor validArgs two objects =aliases annotations argAliases completionOptions fParseErrWhitelist suggestFor validArgs
 + dbx.DB: again false, itself true =builder
 + hook.Hook: again false, itself true
 + hook.TaggedHook: again false, itself true =hook

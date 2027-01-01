@@ -154,7 +154,7 @@ internal static partial class FieldValidation
     {
         if (pattern.Length == 0) return null;
         return GoRegexp.GoRegex.CompileError(pattern) is { } error
-            ? new FieldError("validation_invalid_regex", Go.Sentenize(error)) { GoText = error }
+            ? new FieldError("validation_invalid_regex", Inflector.Sentenize(error)) { GoText = error }
             : null;
     }
 
@@ -172,7 +172,7 @@ internal static partial class FieldValidation
             }
             catch (Exception ex) when (ex is GoRegexp.GoRegexpException or InvalidOperationException)
             {
-                return new FieldError("validation_invalid_autogenerate_pattern", Go.Sentenize(ex.Message)) { GoText = ex.Message };
+                return new FieldError("validation_invalid_autogenerate_pattern", Inflector.Sentenize(ex.Message)) { GoText = ex.Message };
             }
             if (RecordValidation.PlainTextError(f, generated) is not null)
                 return new FieldError("validation_invalid_autogenerate_pattern_value",

@@ -264,7 +264,7 @@ internal static class FilesystemBinds
         new("contentEncoding", (vm, s) => vm.NewString(((GoAttributesView)s).ContentEncoding), (vm, s, v) => ((GoAttributesView)s).ContentEncoding = Str(vm, v)),
         new("contentLanguage", (vm, s) => vm.NewString(((GoAttributesView)s).ContentLanguage), (vm, s, v) => ((GoAttributesView)s).ContentLanguage = Str(vm, v)),
         new("contentType", (vm, s) => vm.NewString(((GoAttributesView)s).ContentType), (vm, s, v) => ((GoAttributesView)s).ContentType = Str(vm, v)),
-        new("metadata", (vm, s) => vm.ToJs(((GoAttributesView)s).Metadata ?? new Dictionary<string, string>()), (vm, s, v) =>
+        new("metadata", (vm, s) => MailBinds.NewMapView(JsRuntime.Of(vm), ((GoAttributesView)s).Metadata ??= new(StringComparer.Ordinal)), (vm, s, v) =>
         {
             if (GoParts.TextMap(vm, v, map => ((GoAttributesView)s).Metadata = map) is { } error) Fail(vm, error);
         }),

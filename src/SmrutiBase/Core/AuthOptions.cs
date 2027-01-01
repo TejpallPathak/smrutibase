@@ -26,8 +26,28 @@ public sealed class OAuth2Provider
     public bool? Pkce;
     public string Name = "", ClientId = "", ClientSecret = "", AuthUrl = "", TokenUrl = "", UserInfoUrl = "", DisplayName = "";
     /// <summary>The "extra" object as raw JSON; null when not set (written as {}).</summary>
-    public string? Extra;
-    public OAuth2Provider Clone() => (OAuth2Provider)MemberwiseClone();
+    public string? Extra
+    {
+        get => _extraMap is null ? _extra : GoJsonWriter.TryMarshal(_extraMap);
+        set => (_extra, _extraMap) = (value, null);
+    }
+
+    private string? _extra;
+    private Dictionary<string, object?>? _extraMap;
+
+    /// <summary>"extra" as a script reads it, and then the value itself: what a script changes in it counts.</summary>
+    internal Dictionary<string, object?>? ExtraMap
+    {
+        get => _extraMap ??= _extra is null ? null : GoCast.Plain(Json.Parse(_extra).RootElement) as Dictionary<string, object?>;
+        set => (_extra, _extraMap) = (null, value);
+    }
+
+    public OAuth2Provider Clone()
+    {
+        var copy = (OAuth2Provider)MemberwiseClone();
+        copy.Extra = Extra; // a map of its own
+        return copy;
+    }
 }
 
 /// <summary>The submitted JSON doesn't fit the options' types (Go's unmarshal error).</summary>

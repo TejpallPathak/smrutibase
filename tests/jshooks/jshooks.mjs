@@ -29,11 +29,8 @@ process.chdir(root);
 function normText(text, dirs = {}) {
   let t = text.replace(/\x1b\[[0-9;]*m/g, '').replace(/^\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d /gm, '')
     .replace(/(\.js:\d+):\d+(\(\d+\))?/g, '$1')
-    // The engines word these errors differently: the message is masked, the position kept. A compile error holds its
-    // position inside the message ("file: Line 3:2 ..."); any other error ends with " at " and its first frame.
+    // The engines word these errors differently: the message is masked, the place after " at " kept.
     .replace(/((?:TypeError|SyntaxError): )([^\n]*?)(?=\\?"|$| \[recovered)/gm, (_, name, rest) => {
-      const compile = /^(.+?: Line \d+:\d+ )/.exec(rest);
-      if (compile) return name + compile[1] + '<message>';
       const frame = /^.*?( at (?:[\w$.<>]+ \()?(?:\S+:\d+|native)\)?)$/.exec(rest);
       return name + '<message>' + (frame ? frame[1] : '');
     })

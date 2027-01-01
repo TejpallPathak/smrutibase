@@ -200,7 +200,26 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
 
     internal const string Generic = "Something went wrong while processing your request.";
 
-    public int Status { get; } = status;
+    public int Status { get; internal set; } = status;
+
+    // A hook may change an error before it throws it on: its status, its message and the answer's data, a field of each.
+    private string? _message;
+
+    public override string Message => _message ?? base.Message;
+
+    internal void SetMessage(string text) => _message = text;
+
+    /// <summary>
+    /// The answer's data as a script reads and changes it in place; it is then what the answer says, and
+    /// <see cref="Fields"/> and <see cref="Tree"/> no longer. Null until a script reads it.
+    /// </summary>
+    internal Dictionary<string, object?>? LiveData { get; private set; }
+
+    /// <summary>True once <see cref="LiveData"/> counts, also when a script took all data away.</summary>
+    internal bool HasLiveData { get; private set; }
+
+    internal void SetLiveData(Dictionary<string, object?>? data) => (LiveData, HasLiveData) = (data, true);
+
     public IReadOnlyDictionary<string, FieldError>? Fields { get; } = fields;
     public ErrorTree? Tree { get; } = tree;
 
@@ -236,7 +255,7 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
                 429 => "Too Many Requests.",
                 _ => Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status),
             };
-        return new ApiException(status, Go.Sentenize(message).Trim(), fields);
+        return new ApiException(status, Inflector.Sentenize(message).Trim(), fields);
     }
 
     /// <summary>The underlying error's text, written to the request log as "details" (PocketBase's RawData).</summary>
@@ -311,18 +330,16 @@ public sealed class ApiException(int status, string message, IReadOnlyDictionary
 
 internal static class ErrorWriter
 {
-    public static Task WriteAsync(HttpContext ctx, ApiException ex) => WriteAsync(ctx, ex.Status, ex.Message, ex.Fields, ex.Tree);
-
-    public static Task WriteAsync(HttpContext ctx, int status, string message, IReadOnlyDictionary<string, FieldError>? fields = null, ErrorTree? tree = null)
+    public static Task WriteAsync(HttpContext ctx, ApiException ex)
     {
         if (ctx.Response.HasStarted) return Task.CompletedTask;
-        ctx.Response.StatusCode = status;
+        ctx.Response.StatusCode = ex.Status;
         ctx.Response.ContentType = "application/json";
         var buffer = new ArrayBufferWriter<byte>(256);
         try
         {
             using var w = new Utf8JsonWriter(buffer, GoJsonEncoder.Options);
-            WriteBody(w, status, message, fields, tree);
+            WriteBody(w, ex);
         }
         catch (ParamException)
         {
@@ -333,28 +350,41 @@ internal static class ErrorWriter
     }
 
     /// <summary>The error object itself: {"data":{...},"message":"...","status":N}.</summary>
-    public static void WriteBody(Utf8JsonWriter w, int status, string message, IReadOnlyDictionary<string, FieldError>? fields = null, ErrorTree? tree = null)
+    public static void WriteBody(Utf8JsonWriter w, ApiException ex)
     {
         w.WriteStartObject();
-        w.WriteStartObject("data");
-        if (tree != null) tree.WriteContent(w);
-        else if (fields != null)
-            foreach (var (name, error) in fields.OrderBy(f => f.Key, StringComparer.Ordinal))
-                WriteField(w, name, error);
-        w.WriteEndObject();
-        w.WriteString("message", message);
-        w.WriteNumber("status", status);
+        if (ex.HasLiveData)
+        {
+            var json = GoJsonWriter.TryMarshal(ex.LiveData ?? [], null, null, out var problem) ?? throw new ParamException(problem);
+            w.WritePropertyName("data");
+            w.WriteRawValue(json, skipInputValidation: true);
+        }
+        else
+        {
+            w.WriteStartObject("data");
+            WriteData(w, ex);
+            w.WriteEndObject();
+        }
+        w.WriteString("message", ex.Message);
+        w.WriteNumber("status", ex.Status);
         w.WriteEndObject();
     }
 
-    public static void WriteBody(Utf8JsonWriter w, ApiException ex) => WriteBody(w, ex.Status, ex.Message, ex.Fields, ex.Tree);
+    /// <summary>The members of the error's data, as the checks gave them.</summary>
+    public static void WriteData(Utf8JsonWriter w, ApiException ex)
+    {
+        if (ex.Tree != null) ex.Tree.WriteContent(w);
+        else if (ex.Fields != null)
+            foreach (var (name, error) in ex.Fields.OrderBy(f => f.Key, StringComparer.Ordinal))
+                WriteField(w, name, error);
+    }
 
     /// <summary>PocketBase's resolveSafeErrorItem: the code, the message made a sentence, and the params if any.</summary>
     public static void WriteField(Utf8JsonWriter w, string name, FieldError error)
     {
         w.WriteStartObject(name);
         w.WriteString("code", error.Code);
-        w.WriteString("message", Go.Sentenize(error.Text));
+        w.WriteString("message", Inflector.Sentenize(error.Text));
         if (error.Params is { Count: > 0 })
         {
             w.WriteStartObject("params");
@@ -383,6 +413,6 @@ internal static class ErrorWriter
         w.WriteEndObject();
     }
 
-    // A param that has no JSON, such as a function
+    // A param or a value of the data that has no JSON, such as a function
     private sealed class ParamException(string? message) : Exception(message);
 }
