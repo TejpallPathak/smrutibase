@@ -1,5 +1,1 @@
 #nullable enable
-*REMOVED*SmrutiBase.OAuth2Provider.Extra -> string?
-SmrutiBase.OAuth2Provider.Extra.get -> string?
-SmrutiBase.OAuth2Provider.Extra.set -> void
-override SmrutiBase.ApiException.Message.get -> string!

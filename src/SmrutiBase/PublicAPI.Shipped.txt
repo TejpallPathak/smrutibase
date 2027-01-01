@@ -494,7 +494,8 @@ SmrutiBase.OAuth2Provider.ClientId -> string!
 SmrutiBase.OAuth2Provider.ClientSecret -> string!
 SmrutiBase.OAuth2Provider.Clone() -> SmrutiBase.OAuth2Provider!
 SmrutiBase.OAuth2Provider.DisplayName -> string!
-SmrutiBase.OAuth2Provider.Extra -> string?
+SmrutiBase.OAuth2Provider.Extra.get -> string?
+SmrutiBase.OAuth2Provider.Extra.set -> void
 SmrutiBase.OAuth2Provider.Name -> string!
 SmrutiBase.OAuth2Provider.OAuth2Provider() -> void
 SmrutiBase.OAuth2Provider.Pkce -> bool?
@@ -1059,6 +1060,7 @@ SmrutiBase.ValidationException.Errors.get -> System.Collections.Generic.IReadOnl
 SmrutiBase.ValidationException.Tree.get -> SmrutiBase.ErrorTree?
 SmrutiBase.ValidationException.ValidationException(SmrutiBase.ErrorTree! tree) -> void
 SmrutiBase.ValidationException.ValidationException(System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>! errors) -> void
+override SmrutiBase.ApiException.Message.get -> string!
 static SmrutiBase.ApiException.BadRequest(string! message = "Something went wrong while processing your request.", System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>? fields = null) -> SmrutiBase.ApiException!
 static SmrutiBase.ApiException.Create(int status, string? message, System.Collections.Generic.IReadOnlyDictionary<string!, SmrutiBase.FieldError!>? fields = null) -> SmrutiBase.ApiException!
 static SmrutiBase.ApiException.Forbidden(string! message = "Only superusers can perform this action.") -> SmrutiBase.ApiException!
