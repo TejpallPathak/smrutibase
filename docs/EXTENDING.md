@@ -45,7 +45,7 @@ Contents:
 my-server/
   my-server.csproj
   nuget.config
-  packages/SmrutiBase.0.2.5.nupkg
+  packages/SmrutiBase.0.3.0.nupkg
   Program.cs
   migrations/
 ```
@@ -64,7 +64,7 @@ my-server/
     <AssemblyName>my-server</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="SmrutiBase" Version="0.2.5" />
+    <PackageReference Include="SmrutiBase" Version="0.3.0" />
     <!-- The Web SDK copies *.config files beside the binary; nuget.config is only for restoring. -->
     <Content Remove="nuget.config" />
   </ItemGroup>
@@ -535,7 +535,7 @@ docker run --rm -v "$PWD:/src" -w /src mcr.microsoft.com/dotnet/sdk:11.0-alpine-
 | `e.Extra`, `record.IgnoreUnchangedFields(true)` | The same |
 | `app.Save(record)` writes every column, so updates at the same time overwrite each other | A save writes the fields that were set, and applies modifiers (`likes+`) to the stored value (section 6) |
 | JavaScript hooks (`pb_hooks`) and JS migrations | In the prebuilt `smrutibase` program, not in a program on this package: `pb_hooks` folders (`--hooksDir`) and `pb_migrations`-style files (`--migrationsDir`) with PocketBase's JS API: `$app` (with its cron scheduler and realtime clients), records, collections, settings, the request and its answers, `$security`, `$app.db()` and `$dbx`, `$mails`, `$http`, `$filesystem`, `$os` (with `$os.cmd`), `$filepath`, `$template`, the forms, `Buffer` and console commands (`$app.rootCmd.addCommand(new Command({...}))`). A few rare methods throw "... is not supported by SmrutiBase yet" ([RESULTS §8](RESULTS.md#8-what-pocketbase-has-that-smrutibase-doesnt-yet) lists them) |
-| Built-in HTTPS (`serve yourdomain.com`) | None: put nginx or Caddy in front for TLS |
+| Built-in HTTPS (`serve yourdomain.com`) | The same (section 9); nginx or Caddy in front works too |
 
 ## 13. Versions
 

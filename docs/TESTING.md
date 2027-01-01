@@ -117,7 +117,7 @@ To see that a new test catches the change, run it once against a build without i
   ```
 
 - **Pass:** SmrutiBase passes 16/16 in every one of the 10 runs. The command exits non-zero only if a SmrutiBase run fails.
-- **Last result:** SmrutiBase 10/10 on every OS tested; again 10/10 on Windows x64 on 2026-12-24 (Angular 22.3.4, Vue 3.5.48, Svelte 5.63.0, Vite 8.4.4, Playwright 1.66.1, on Node.js 26.15.1 with Chrome 159).
+- **Last result:** SmrutiBase 10/10 on every OS tested; again 10/10 on Windows x64 on 2027-01-02 (Angular 22.3.4, React 19.3.1, Vue 3.5.49, Svelte 5.64.0, Vite 8.4.6, Playwright 1.66.1, on Node.js 26.15.1 with Chrome 159).
   - PocketBase also passes 10/10 on Linux and macOS.
   - On Windows, PocketBase fails the plain-HTML same-origin run. Go reads MIME types from the Windows registry, which maps `.mjs` to `text/plain`, so the browser refuses the module. That is a PocketBase-on-Windows issue.
 

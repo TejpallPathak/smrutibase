@@ -10,7 +10,7 @@ SmrutiBase is a complete backend for your app in one program: a database (SQLite
 - **Free:** MIT licensed.
 
 > [!WARNING]
-> **SmrutiBase is not production ready yet.** It is version 0.2.5, a young project, and no real app has run on it in production so far. Use it to try things out, for development, for prototypes, and for projects whose data you can afford to lose.
+> **SmrutiBase is not production ready yet.** It is version 0.3.0, a young project, and no real app has run on it in production so far. Use it to try things out, for development, for prototypes, and for projects whose data you can afford to lose.
 >
 > Before you use it for anything more:
 > - **Test it with your own app.** Every API route of PocketBase 0.44 is there and compared with the real PocketBase, but a few other things are missing (see [What is missing](#what-is-missing)), and there will be bugs nobody has found yet.
