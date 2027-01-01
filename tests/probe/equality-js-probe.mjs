@@ -3,7 +3,7 @@
 // for the event of every hook that requests fire.
 // goja makes a new object each time a Go value reaches a script and compares what they hold: two are equal when they are
 // for the same pointer or for equal values of a named number or string type (`info.mode() === info.mode()`); structs
-// passed by value, maps and slices are only equal to themselves. A Map finds a key by the object itself. One line per
+// passed by value and slices are only equal to themselves, and a map to every object for the same one. A Map finds a key by the object itself. One line per
 // value; run it with pb and sb and diff the two outputs:
 //
 //   node tests/probe/equality-js-probe.mjs pb|sb

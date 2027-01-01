@@ -214,6 +214,7 @@ internal static class BufferModule
 
           define(Buffer, {
             from(...args) { return from(args); },
+            isBuffer(value) { return value instanceof Buffer; },
             alloc(size, fill, enc) {
               if (typeof size !== "number" || int(size) < 0) wrongType("size", "number");
               const b = make(int(size));

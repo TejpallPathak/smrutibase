@@ -684,6 +684,33 @@ try {
   await redirect('no trusted proxy, redirect from "another" IP', c, 'GET', q(c, '&code=x'), undefined, A);
   c.close();
 
+  // A browser says with Sec-Fetch-Site where a request comes from: a page of another site needs a confirmation too.
+  const from = (site) => ({ 'sec-fetch-site': site }), again = async (label, page) => confirm(label, c, new URLSearchParams({ state: c.clientId, key: page.key }));
+  for (const site of ['cross-site', 'none', 'same-origin', 'same-site', 'Same-Origin', '']) {
+    c = await sseClient(from('cross-site')); // the connection's own header doesn't count
+    line(`subscribe, Sec-Fetch-Site "${site}"`, await subscribe(c, ['@oauth2'], from(site)));
+    const page = await redirect('its redirect', c, 'GET', q(c, '&code=abc'));
+    if (page.key) await again('its confirmation', page);
+    c.close();
+  }
+  c = await sseClient();
+  await subscribe(c, ['@oauth2'], from('cross-site'));
+  await subscribe(c, ['@oauth2', 'posts'], from('same-site'));
+  await redirect('subscribed again from the same site', c, 'GET', q(c, '&code=abc'));
+  await subscribe(c, ['posts'], from('cross-site'));
+  await subscribe(c, ['@oauth2']);
+  await redirect('another site, for another topic', c, 'GET', q(c, '&code=abc'));
+  await subscribe(c, ['@oauth2'], from('cross-site'));
+  await subscribe(c, ['posts'], from('same-origin'));
+  await redirect('another site, then without the topic', c, 'GET', q(c, '&code=abc'));
+  await subscribe(c, ['@oauth2'], from('cross-site'));
+  await redirect('another site, error', c, 'GET', q(c, '&error=denied'));
+  for (let i = 1; i <= 5; i++) {
+    await subscribe(c, ['@oauth2'], from('cross-site'));
+    await again(`confirmation ${i} of one client`, await redirect('another site', c, 'GET', q(c, `&code=abc${i}`)));
+  }
+  c.close();
+
   // Apple's name from the redirect reaches auth-with-oauth2 only through Apple's real keys, so it isn't probed here.
 
   // --- 8. The SDK's all-in-one flow ------------------------------------------------------------------------------

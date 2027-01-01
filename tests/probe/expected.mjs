@@ -79,7 +79,13 @@ export const expected = {
   },
   'go-texts-js': { seconds: 6, lines: 609, why: ['a number set in a date field that gives a year past 9999 shows as no date; PocketBase shows it until the record is read again'] },
   'hook-answers-js': { seconds: 10, lines: 181 },
-  'hook-events-js': { seconds: 18, lines: 114, why: ['PocketBase keeps what a hook changes in the collection of a view request, for every later request too'] },
+  'hook-events-js': {
+    seconds: 34, lines: 137,
+    why: [
+      'PocketBase keeps what a hook changes in the collection of a view request, for every later request too',
+      "after a one-time password for a record that can't be stored, PocketBase answers with changes it didn't store and with a token that is refused (RESULTS §8)",
+    ],
+  },
   'hook-requests-js': {
     seconds: 9, lines: 97,
     why: ['HTTP allows no body with a 205, and PocketBase sends one', 'a header with a NUL gets a space for it, and a Content-Type with letters that are not ASCII is refused', 'the type of an answer after writeHeader(204), and the length of a HEAD answer, are there'],
@@ -113,13 +119,12 @@ export const expected = {
   'http-answers-js': { seconds: 10, lines: 2200 },
   'smtp-answers': { seconds: 20, lines: 1400, why: ["a mail server's extensions count in any letter case, as RFC 5321 wants; Go knows only capitals and then sends without STARTTLS"] },
   oauth2: { seconds: 31, lines: 940 },
-  'buffers-js': { seconds: 4, lines: 400, why: ["toString and toBytes of a value that Go can't write as JSON (NaN) give nothing; PocketBase gives the part before it", 'toBytes(null) is an empty list, not null'] },
+  'buffers-js': { seconds: 4, lines: 400, why: ["toString and toBytes of a value that Go can't write as JSON (NaN) give nothing; PocketBase gives the part before it"] },
   'exports-js': {
     seconds: 8, lines: 1400,
     why: [
       'the engines word their own errors differently',
       "toString of a value that Go can't write as JSON (NaN, an object with a span of time) gives nothing; PocketBase gives the part before it",
-      'an empty typed array comes back from the store as an empty list, not as null',
       'a time past the year 9999 in a date field shows as no date at once (RESULTS §8)',
     ],
   },

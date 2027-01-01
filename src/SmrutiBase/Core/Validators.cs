@@ -220,15 +220,6 @@ internal static class Validators
         return sb.ToString();
     }
 
-    /// <summary>PocketBase's inflector.Sentenize: capitalise the first letter and end with a full stop.</summary>
-    public static string Sentenize(string s)
-    {
-        s = s.Trim();
-        if (s.Length == 0) return s;
-        s = char.ToUpperInvariant(s[0]) + s[1..];
-        return s[^1] is '.' or '?' or '!' ? s : s + ".";
-    }
-
     /// <summary>Length in Unicode code points, as Go's utf8.RuneCountInString (ozzo's Length rule).</summary>
     public static int RuneLength(string s) => s.EnumerateRunes().Count();
 }

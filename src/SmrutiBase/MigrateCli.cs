@@ -49,7 +49,7 @@ internal static class MigrateCli
         if (args.Count < 1) throw new MigrationException("missing migration file name");
         var js = app.MigrationsTemplateLang == "js";
         var dir = Dir(app, migrationsDir);
-        var name = $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}_{FileStorage.Snakecase(args[0])}";
+        var name = $"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}_{Inflector.Snakecase(args[0])}";
         var resultFilePath = PathJoin(dir, name + (js ? ".js" : ".cs"));
         if (!MigrationsRunner.YesNoPrompt($"Do you really want to create migration {Go.Quote(resultFilePath)}?", false))
         {

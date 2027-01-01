@@ -363,7 +363,7 @@ function updateTopic(c: CollectionModel, ctx: ApiContext): ApiTopic {
   if (number || several) {
     text.push(`A \`+\` or \`-\` after a field's name changes the value that is stored: ${[number && `\`'${number.name}+': 1\` adds 1`, several && `\`'${several.name}-': [...]\` takes these out of the list`].filter(Boolean).join(', ')}. Nothing is lost when two people do it at once.`);
   }
-  if (c.type === 'auth') text.push('A new password or email signs the record out everywhere.');
+  if (c.type === 'auth') text.push('A new password or email signs the record out everywhere. The answer then has `tokenKeyChanged: true`, and the SDK forgets its own sign-in.');
   const required = fields.find((f) => f.required && ['text', 'email', 'url', 'editor'].includes(f.type));
   return {
     id: 'update', group: 'Records', title: 'Update', off: '', text,

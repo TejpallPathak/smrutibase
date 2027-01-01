@@ -32,7 +32,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fits = (says, is) => {
   if (Array.isArray(says) && Array.isArray(is)) return !says.length || !is.length || fits(says[0], is[0]);
   if (typeof says !== 'object' || typeof is !== 'object') return says === is;
-  const old = ['authUrl', 'avatarUrl']; // names that older apps still read
+  // names that older apps still read, and what an answer says when it ended the record's older sign-ins, as the first one-time password does
+  const old = ['authUrl', 'avatarUrl', 'tokenKeyChanged'];
   const keys = (o) => Object.keys(o).filter((k) => k !== 'expand' && !old.includes(k) && !(k === 'email' && !(says.email && is.email))).sort(); // (PocketBase's order is random in some)
   return same(keys(says), keys(is)) && keys(says).every((k) => fits(says[k], is[k]));
 };

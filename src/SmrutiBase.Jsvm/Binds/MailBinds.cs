@@ -1055,10 +1055,15 @@ internal static class MailBinds
         return State(JsRuntime.Of(vm)).Reflect(vm, "getOwnPropertyDescriptor", args);
     }
 
+    /// <summary>Whether a property's descriptor says nothing of its value, only of the attributes, which a Go value's elements don't have.</summary>
+    internal static bool OnlyAttributes(JsVm vm, JSValue descriptor) =>
+        descriptor.IsObject && !vm.Has(descriptor, "value") && !vm.Has(descriptor, "get") && !vm.Has(descriptor, "set");
+
     static JSValue MapDefine(JsVm vm, ReadOnlySpan<JSValue> args)
     {
         var (_, name) = Key(vm, JsVm.Arg(args, 1));
         var descriptor = JsVm.Arg(args, 2);
+        if (name is not null && OnlyAttributes(vm, descriptor) && MapOfTarget(vm, JsVm.Arg(args, 0)).Contains(name)) return JSValue.Bool(true); // the value stays
         if (name is null || !descriptor.IsObject || !vm.Has(descriptor, "value")) return State(JsRuntime.Of(vm)).Reflect(vm, "defineProperty", args);
         var value = vm.Get(descriptor, "value");
         try

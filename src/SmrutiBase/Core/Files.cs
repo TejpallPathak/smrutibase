@@ -72,7 +72,7 @@ internal sealed partial class FileStorage(string root, SettingsStore settings)
         if (cleanExt.Length > 20) cleanExt = "." + cleanExt[^20..].Trim('.');
 
         var stem = name.EndsWith(originalExt, StringComparison.Ordinal) ? name[..^originalExt.Length] : name;
-        var cleanName = Snakecase(stem.Trim('.'));
+        var cleanName = Inflector.Snakecase(stem.Trim('.'));
         if (cleanName.Length < 3) cleanName += Crypto.RandomString(RandomAlphabet, 10);
         else if (cleanName.Length > 100) cleanName = cleanName[..100];
         return cleanName + "_" + Crypto.RandomString(RandomAlphabet, 10) + cleanExt;
@@ -92,30 +92,6 @@ internal sealed partial class FileStorage(string root, SettingsStore settings)
         if (primary < 0) return "";
         var secondary = primary > 0 ? name.LastIndexOf('.', primary - 1) : -1;
         return name[(secondary >= 0 ? secondary : primary)..];
-    }
-
-    /// <summary>PocketBase's inflector.Snakecase: split at runs of non-[A-Za-z0-9], "_" before an upper-case letter that follows a non-upper-case one, lower-cased.</summary>
-    public static string Snakecase(string s)
-    {
-        var result = new StringBuilder(s.Length + 8);
-        var start = -1;
-        for (var i = 0; i <= s.Length; i++)
-        {
-            if (i < s.Length && char.IsAsciiLetterOrDigit(s[i]))
-            {
-                if (start < 0) start = i;
-                continue;
-            }
-            if (start < 0) continue;
-            if (result.Length > 0) result.Append('_');
-            for (var j = start; j < i; j++)
-            {
-                if (char.IsAsciiLetterUpper(s[j]) && j > start && !char.IsAsciiLetterUpper(s[j - 1])) result.Append('_');
-                result.Append(s[j]);
-            }
-            start = -1;
-        }
-        return result.ToString().ToLowerInvariant();
     }
 
     /// <summary>Go's filepath.Base: on Windows both separators count and a drive letter is dropped; elsewhere only "/".</summary>

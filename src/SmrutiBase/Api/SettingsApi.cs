@@ -40,7 +40,7 @@ internal static partial class SettingsApi
         }
         catch (PemKeyException ex)
         {
-            throw ApiException.BadRequest(Go.Sentenize("Failed to generate client secret. Raw error: \n" + ex.Message));
+            throw ApiException.BadRequest(Inflector.Sentenize("Failed to generate client secret. Raw error: \n" + ex.Message));
         }
         await Respond.Json(ctx, 200, w =>
         {
@@ -89,7 +89,7 @@ internal static partial class SettingsApi
         }
         catch (FormSubmitException ex)
         {
-            throw ApiException.BadRequest(Go.Sentenize("Failed to test the S3 filesystem. Raw error: \n" + ex.Message));
+            throw ApiException.BadRequest(Inflector.Sentenize("Failed to test the S3 filesystem. Raw error: \n" + ex.Message));
         }
         RequestEvent.WriteStatus(ctx, 204);
     }

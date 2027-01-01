@@ -78,7 +78,7 @@ internal static class CollectionValidation
         if (c.IsAuth)
             foreach (var (name, type, hidden, code) in new[]
                      {
-                         ("password", "password", true, "validation_missing_password_field"), ("tokenKey", "text", true, "validation_missing_tokenKey_field"),
+                         ("tokenKey", "text", true, "validation_missing_tokenKey_field"), ("password", "password", true, "validation_missing_password_field"),
                          ("email", "email", false, "validation_missing_email_field"), ("emailVisibility", "bool", false, "validation_missing_emailVisibility_field"),
                          ("verified", "bool", false, "validation_missing_verified_field"),
                      })
@@ -113,7 +113,7 @@ internal static class CollectionValidation
         if (c.IsAuth)
         {
             for (var i = 0; i < fields.Count; i++)
-                if (fields[i].Name is "passwordConfirm" or "oldPassword")
+                if (fields[i].Name is "passwordConfirm" or "oldPassword" or Rec.TokenKeyChangedKey)
                     tree.Child(Index(i)).Add("name", ("validation_reserved_field_name", "The field name is reserved and cannot be used."));
             if (!tree.IsEmpty) return tree;
         }
@@ -311,7 +311,7 @@ internal static class CollectionValidation
     }
 
     // An error whose text holds another error's: the answer makes it a sentence, an import and the log show it as it is.
-    private static FieldError WithText(string code, string text) => new(code, Go.Sentenize(text)) { GoText = text };
+    private static FieldError WithText(string code, string text) => new(code, Inflector.Sentenize(text)) { GoText = text };
 
     /// <summary>PocketBase's checkRule: the rule must build with an empty request and hidden fields allowed.</summary>
     private static FieldError? CheckRule(AppState s, Collection c, string? rule)

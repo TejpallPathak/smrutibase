@@ -105,20 +105,23 @@ SB_ENGINE_EXPORT void sb_js_set_host_equal(JSClassFinalizer *finalizer, int (*eq
 }
 
 /*
- * What the binding keeps for the Go value an object stands for, or NULL: a host object, or a Go list, which is an array (or a
- * Proxy over one) marked with a host object under the symbol whose atom the binding set as the runtime's opaque value.
+ * What the binding keeps for the Go value an object stands for, or NULL: a host object, a Go list, which is an array (or a
+ * Proxy over one), or a Go map, a Proxy over a plain object. Lists and maps are marked with a host object under the symbol
+ * whose atom the binding set as the runtime's opaque value.
  */
 static void *sb_go_value(JSContext *ctx, JSObject *p)
 {
+    bool marked = p->class_id == JS_CLASS_ARRAY;
     if (p->class_id == JS_CLASS_PROXY) {
         JSProxyData *s = p->u.opaque;
         if (s == NULL || s->is_revoked || JS_VALUE_GET_TAG(s->target) != JS_TAG_OBJECT)
             return NULL;
         p = JS_VALUE_GET_OBJ(s->target);
-        if (p->class_id != JS_CLASS_ARRAY)
+        marked = p->class_id == JS_CLASS_ARRAY || p->class_id == JS_CLASS_OBJECT;
+        if (!marked)
             return NULL;
     }
-    if (p->class_id == JS_CLASS_ARRAY) {
+    if (marked) {
         JSAtom mark = (JSAtom)(uintptr_t)JS_GetRuntimeOpaque(ctx->rt);
         JSProperty *pr;
         JSShapeProperty *prs = mark == JS_ATOM_NULL ? NULL : find_own_property(&pr, p, mark);
@@ -370,8 +373,11 @@ static int sb_go_object_define_own_property(JSContext *ctx, JSValueConst obj, JS
         return sb_go_refuse(ctx, atom, flags, "Host object field %s cannot be made configurable");
     JSProperty *pr;
     JSShapeProperty *prs = sb_go_member(JS_VALUE_GET_OBJ(obj), &pr, atom);
-    if (prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET && pr->u.getset.setter)
+    if (prs && (prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET && pr->u.getset.setter) {
+        if (!(flags & JS_PROP_HAS_VALUE))
+            return true; /* only the attributes, which are as they are: the field keeps its value */
         return call_setter(ctx, pr->u.getset.setter, obj, js_dup(value), flags);
+    }
     return sb_go_refuse(ctx, atom, flags, "Cannot define property '%s' on a host object");
 }
 

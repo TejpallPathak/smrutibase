@@ -495,7 +495,7 @@ internal static class HttpClientBinds
             case byte[] b: return b;
             case List<object?> list:
                 var r = new byte[list.Count];
-                for (var i = 0; i < list.Count; i++) r[i] = unchecked((byte)GoCast.ToInt64(list[i]));
+                for (var i = 0; i < list.Count; i++) r[i] = JsConvert.Byte(list[i]);
                 return r;
             default: return null;
         }

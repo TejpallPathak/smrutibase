@@ -235,7 +235,7 @@ internal static class HttpBinds
             {
                 byte[] b => b,
                 string s => Encoding.UTF8.GetBytes(s),
-                List<object?> l => l.Select(x => unchecked((byte)GoCast.ToInt64(x))).ToArray(),
+                List<object?> l => l.Select(JsConvert.Byte).ToArray(),
                 _ => [],
             };
             CoreBinds.Wait(r.Event.WriteRaw(bytes));

@@ -276,6 +276,7 @@ internal static class ModelBinds
         foreach (var p in json.RootElement.EnumerateObject())
             export[p.Name] = p.Name is "collectionId" ? r.Collection.Id
                 : p.Name is "collectionName" ? r.Collection.Name
+                : p.Name is Rec.TokenKeyChangedKey && r.TokenKeyChanged ? true
                 : p.Name is not "expand" && !r.Collection.Fields.Exists(f => f.Name == p.Name) && custom.TryGetValue(p.Name, out var value) ? value
                 : r.GoGet(p.Name);
         return export;

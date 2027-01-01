@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { logsStored } from '../lib/logs.mjs';
 import { startServer } from '../lib/servers.mjs';
 
-const points = ['onRecordValidate', 'onRecordAfterCreateError', 'onRecordAfterUpdateError', 'onRecordCreate', 'onRecordViewRequest', 'onRecordsListRequest', 'onRecordUpdateRequest', 'onRecordDeleteRequest', 'onRecordAuthRequest', 'onBatchRequest', 'onCollectionsImportRequest', 'onCollectionViewRequest', 'onCollectionCreate', 'onCollectionDelete', 'onCollectionAfterCreateError', 'onSettingsReload', 'onSettingsUpdateRequest', 'onMailerRecordEmailChangeSend', 'onMailerRecordPasswordResetSend', 'onRealtimeConnectRequest'];
+const points = ['onCollectionCreateExecute', 'onCollectionUpdateExecute', 'onRecordRequestVerificationRequest', 'onRecordRequestPasswordResetRequest', 'onRecordRequestOTPRequest', 'onRecordValidate', 'onRecordAfterCreateError', 'onRecordAfterUpdateError', 'onRecordCreate', 'onRecordViewRequest', 'onRecordsListRequest', 'onRecordUpdateRequest', 'onRecordDeleteRequest', 'onRecordAuthRequest', 'onBatchRequest', 'onCollectionsImportRequest', 'onCollectionViewRequest', 'onCollectionCreate', 'onCollectionDelete', 'onCollectionAfterCreateError', 'onSettingsReload', 'onSettingsUpdateRequest', 'onMailerRecordEmailChangeSend', 'onMailerRecordPasswordResetSend', 'onRealtimeConnectRequest'];
 const kind = process.argv[2] ?? 'pb', dir = mkdtempSync(join(tmpdir(), `hook-events-${kind}-`));
 writeFileSync(join(dir, 'main.pb.js'), points.map((h) => `${h}((e) => {
   const code = $app.store().get("${h}")
@@ -139,8 +139,47 @@ try {
     console.log(`${fields.length} file fields, a file for ${sent} -> ${res.status} ${mask(JSON.stringify(sorted(await res.json())))} | ${await last(`/api/collections/${name}/records`)}`);
   }
 
+  console.log('=== the indexes of an auth collection, set by a hook just before it is stored');
+  const members = { type: 'auth', fields: [{ name: 'a', type: 'text' }] }, indexes = 'e.collection.indexes = ["CREATE INDEX idx_own_" + e.collection.name + " ON " + e.collection.name + " (a)"]; return e.next()';
+  const stored = async (name) => { const list = (await call('GET', `/api/collections/${name}`)).data.indexes, table = (await call('POST', '/api/sql', { query: `SELECT name FROM sqlite_master WHERE type = 'index' AND sql != '' AND tbl_name = '${name}' ORDER BY name` })).data.rows; console.log(`  ${name}: ${mask(JSON.stringify([list, table])).replace(/(idx_(?:tokenKey|email)_)\w+/g, '$1<id>')}`); };
+  for (const [name, code] of [['auth_own', indexes], ['auth_none', 'e.collection.indexes = []; return e.next()'], ['auth_usual', '']]) { console.log(`${name} -> ${(await call('POST', '/set', { onCollectionCreateExecute: code }), await call('POST', '/api/collections', { name, ...members })).status}`); await call('POST', '/set', { onCollectionCreateExecute: '' }); await stored(name); }
+  console.log(`changed without a hook -> ${(await call('PATCH', '/api/collections/auth_none', { listRule: '' })).status}`); await stored('auth_none');
+
+  console.log('=== a second email within two minutes');
+  for (const [what, hook, key] of [['verification', 'onRecordRequestVerificationRequest', '@limitVerificationEmail_'], ['password-reset', 'onRecordRequestPasswordResetRequest', '@limitPasswordResetEmail_']]) {
+    const ask = (name) => show(`${what}, ${name}`, { [hook]: 'say("asked"); return e.next()' }, 'POST', `/api/collections/users/request-${what}`, { email: user.email }, ''), key1 = `${key}_pb_users_auth_${user.id}`, guard = `$app.store().has("${key1}")`;
+    await call('POST', '/run', { code: `$app.store().remove("${key1}")` }); await ask('the first');
+    // the email goes out after the answer, and the guard is set after the email
+    for (const end = Date.now() + 20_000; Date.now() < end && !(await call('POST', '/run', { code: `return ${guard}` })).data;) await new Promise((go) => setTimeout(go, 20));
+    await run('  the guard in the store', `return [${guard}, JSON.stringify($app.store().get("${key1}")), Object.keys($app.store().getAll()).includes("${key1}")]`);
+    await ask('the second'); await run('  a hook takes the guard away', `$app.store().remove("${key1}"); return ${guard}`); await ask('the third');
+  }
+
+  console.log('=== a one-time password for a record that can be saved, then for one that its checks refuse');
+  // The sign-in confirms the address and sets another password. PocketBase answers with these changes and a token made from them
+  // also when they couldn't be stored, and that token is refused; SmrutiBase answers with what is stored, and its token works.
+  const codes = { name: 'codes', type: 'auth', ...open, otp: { enabled: true, duration: 300, length: 8 }, authAlert: { enabled: false }, fields: [{ name: 'city', type: 'text' }] };
+  await call('POST', '/api/collections', codes);
+  const codeFields = (await call('GET', '/api/collections/codes')).data.fields;
+  for (const [what, required] of [['it can be saved', false], ['a field is required now and empty', true]]) {
+    const email = `code${required}@example.test`, id = `code${required}`.toLowerCase().padEnd(15, '0');
+    await call('POST', '/api/collections/codes/records', { id, email, emailVisibility: true, password: 'long-enough-1', passwordConfirm: 'long-enough-1' });
+    await call('PATCH', '/api/collections/codes', { fields: codeFields.map((f) => (f.name === 'city' ? { ...f, required } : f)) });
+    await call('POST', '/set', { onRecordRequestOTPRequest: 'e.password = "12345678"; return e.next()' });
+    const { otpId } = (await call('POST', '/api/collections/codes/request-otp', { email }, '')).data;
+    await call('POST', '/set', { onRecordRequestOTPRequest: '' });
+    // the address is noted once the email is out
+    for (const end = Date.now() + 20_000; Date.now() < end && !(await call('GET', `/api/collections/_otps/records/${otpId}`)).data.sentTo;) await new Promise((go) => setTimeout(go, 20));
+    const answer = await call('POST', '/api/collections/codes/auth-with-otp', { otpId, password: '12345678' }, ''), { verified, tokenKeyChanged } = answer.data.record ?? {};
+    console.log(`${what} -> ${answer.status} verified ${verified}, tokenKeyChanged ${tokenKeyChanged}; the token then: ${(await call('POST', '/api/collections/codes/auth-refresh', undefined, answer.data.token)).status}; stored: verified ${(await call('GET', `/api/collections/codes/records/${id}`)).data.verified}`);
+  }
+
   console.log('=== what a hook changes is for its own answer');
   await show('a collection that a hook changes', { onCollectionViewRequest: 'e.collection.fields.removeByName("t"); say(e.collection.fields.length); return e.next()' }, 'GET', '/api/collections/notes?fields=name,fields.name');
   await show('its records', {}, 'GET', `${note(0)}?fields=id,t`);
-  await show('the times of a realtime connection', { onRealtimeConnectRequest: 'say(String(e.idleTimeout)); say(e.maxTimeout.minutes()); say(e.idleTimeout > 5); e.idleTimeout = 100000000; say(e.idleTimeout.string()); return e.next()' }, 'GET', '/api/nope');
+  // the connection ends by itself, at the idle time that the hook sets
+  await call('POST', '/set', { said: '', ...{ onRealtimeConnectRequest: 'say(String(e.idleTimeout)); say(e.maxTimeout.minutes()); say(e.idleTimeout > 5); e.idleTimeout = 100000000; say(e.idleTimeout.string()); return e.next()' } });
+  const live = await fetch(`${srv.url}/api/realtime`), events = (await live.text()).replace(/\b[A-Za-z0-9]{40}\b/g, '<client>');
+  console.log(`the times of a realtime connection -> ${live.status} ${JSON.stringify(events)} said ${JSON.stringify(await get('said'))}`);
+  await call('POST', '/set', { onRealtimeConnectRequest: '' });
 } finally { await srv.stop(); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }

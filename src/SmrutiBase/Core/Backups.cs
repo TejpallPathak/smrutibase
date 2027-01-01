@@ -53,27 +53,10 @@ internal sealed partial class BackupService
     /// </summary>
     public string GenerateName(string prefix)
     {
-        var appName = SnakeCase(_s.Settings.Current.Meta.AppName);
+        var appName = Inflector.Snakecase(_s.Settings.Current.Meta.AppName);
         if (appName.Length > 50) appName = appName[..50]; // ASCII only, so characters are bytes, as Go cuts them
         return $"{prefix}{appName}_{DateTime.UtcNow:yyyyMMddHHmmss}.zip";
     }
-
-    /// <summary>PocketBase's inflector.Snakecase: non-alphanumerics and camelCase boundaries become "_", lower case.</summary>
-    public static string SnakeCase(string s)
-    {
-        var sb = new StringBuilder(s.Length + 8);
-        for (var i = 0; i < s.Length; i++)
-        {
-            var c = s[i];
-            if (!char.IsAsciiLetterOrDigit(c)) { sb.Append('_'); continue; }
-            if (char.IsAsciiLetterUpper(c) && i > 0 && (char.IsAsciiLetterLower(s[i - 1]) || char.IsAsciiDigit(s[i - 1]))) sb.Append('_');
-            sb.Append(char.ToLowerInvariant(c));
-        }
-        return MultiUnderscore().Replace(sb.ToString(), "_").Trim('_');
-    }
-
-    [GeneratedRegex("_{2,}")]
-    private static partial Regex MultiUnderscore();
 
     internal sealed record Item(string Key, long Size, DateTime Modified);
 
@@ -106,7 +89,7 @@ internal sealed partial class BackupService
             fsys.Context = timeout.Token;
             List<BlobListObject> objects;
             try { objects = await fsys.ListAsync(""); }
-            catch (GoNetError ex) { throw ApiException.BadRequest(Go.Sentenize("Failed to retrieve backup items. Raw error: \n" + ex.Message)); }
+            catch (GoNetError ex) { throw ApiException.BadRequest(Inflector.Sentenize("Failed to retrieve backup items. Raw error: \n" + ex.Message)); }
             return [.. objects.Select(o => new Item(o.Key, o.Size, o.ModTime))];
         }
         finally { fsys.Close(); }
@@ -441,7 +424,7 @@ internal sealed partial class BackupService
             if (key.Length > 0 && _s.App.Store().Get(ActiveBackupKey) is string active && active == key)
                 throw ApiException.BadRequest("The backup is currently being used and cannot be deleted.");
             try { await fsys.DeleteAsync(key); }
-            catch (GoNetError ex) { throw ApiException.BadRequest(Go.Sentenize("Invalid or already deleted backup file. Raw error: \n" + ex.Message)); }
+            catch (GoNetError ex) { throw ApiException.BadRequest(Inflector.Sentenize("Invalid or already deleted backup file. Raw error: \n" + ex.Message)); }
         }
         finally { fsys.Close(); }
     }
@@ -600,7 +583,7 @@ internal sealed partial class BackupService
             // PocketBase restarts after a restore, which empties its in-memory store (the settings reload above already
             // dropped the rate limiters, when there were any).
             RateLimits.DestroyStore(_s.App);
-            RecordsApi.ClearResendKeys();
+            RecordsApi.ClearResendKeys(_s);
             // The app's migrations that are newer than the backup, as serve applies them at PocketBase's restart.
             try { _s.App.RunAllMigrationsAsync().GetAwaiter().GetResult(); }
             catch (MigrationException ex)

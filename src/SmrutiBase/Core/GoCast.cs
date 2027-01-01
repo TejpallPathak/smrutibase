@@ -212,6 +212,12 @@ internal static class GoCast
         (nearest ?? s_nearest) || d is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)d : long.MinValue;
 
     /// <summary>
+    /// goja's floatToUint32, JavaScript's ToUint32: the lowest 32 bits of the whole number, however large it is, and so the
+    /// same on every CPU. A smaller Go number (int8, uint8, int16, ...) takes its bits from these.
+    /// </summary>
+    internal static uint UInt32(double d) => double.IsFinite(d) ? unchecked((uint)(long)(Math.Truncate(d) % 4294967296d)) : 0;
+
+    /// <summary>
     /// Go's uint8(f) of a float64, which goes by way of an int32: as <see cref="Truncate"/>, a number that doesn't fit one is
     /// the smallest on x64 (so the byte is 0) and the nearest on ARM64 (255).
     /// </summary>

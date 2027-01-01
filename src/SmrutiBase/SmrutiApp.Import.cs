@@ -114,7 +114,7 @@ public sealed partial class SmrutiApp
                     if (errors.IsEmpty) continue;
                     var text = $"Data validations failed for collection {Go.Quote(c.Name)} ({c.Id}):\n{errors.ToIndentedMessages()}";
                     var tree = new ErrorTree();
-                    tree.Add("collections", new FieldError("validation_collections_import_failure", Validators.Sentenize(text)) { GoText = text });
+                    tree.Add("collections", new FieldError("validation_collections_import_failure", Inflector.Sentenize(text)) { GoText = text });
                     throw new ValidationException(tree);
                 }
             });

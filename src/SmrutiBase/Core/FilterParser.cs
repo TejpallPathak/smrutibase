@@ -385,15 +385,6 @@ internal static partial class Go
         _ => $"'{ch}'",
     };
 
-    /// <summary>PocketBase's inflector.Sentenize: capitalised, ending with a period unless it already ends with punctuation.</summary>
-    public static string Sentenize(string s)
-    {
-        s = s.Trim();
-        if (s.Length == 0) return s;
-        s = char.ToUpperInvariant(s[0]) + s[1..];
-        return s[^1] is '.' or '!' or '?' ? s : s + ".";
-    }
-
     /// <summary>inflector.Columnify: drops every character that isn't a word character or one of . * - _ @ #.</summary>
     public static string Columnify(string s)
     {

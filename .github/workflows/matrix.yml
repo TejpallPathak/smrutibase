@@ -420,6 +420,8 @@ jobs:
             run_one "$image" pocketbase
           done
           cat distros.md
+          # Only the build made on the runner itself may fail, on images whose glibc is older than the runner's.
+          if grep -E '^\| [^|]+ \| (alma8|musl|sample) \| FAIL ' distros.md; then echo "::error::a release build failed on an image"; exit 1; fi
 
       # Images with and without OpenSSL 3, which .NET's TLS needs on Linux.
       - name: Automatic HTTPS in the images
@@ -637,6 +639,8 @@ jobs:
             run_one "$image" sample
           done
           cat distros.md
+          # Only the build made on the runner itself may fail, on images whose glibc is older than the runner's.
+          if grep -E '^\| [^|]+ \| (alma8|musl|sample) \| FAIL ' distros.md; then echo "::error::a release build failed on an image"; exit 1; fi
 
       # Images with and without OpenSSL 3, which .NET's TLS needs on Linux.
       - name: Automatic HTTPS in the images

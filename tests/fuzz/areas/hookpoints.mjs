@@ -25,7 +25,20 @@ const hooks = Object.keys(points).map((h) => `${h}((e) => {
   return new Function("e", "say", "S", code)(e, say, require(__hooks + "/show.js"))
 })`).join('\n') + String.raw`
 onMailerSend((e) => { const all = JSON.parse($app.store().get("mails") || "[]"); all.push([e.message.to.map((x) => x.address), e.message.subject, e.message.html]); $app.store().set("mails", JSON.stringify(all.slice(-3))); if ($app.store().get("mailfails")) throw new Error("no mail today") })
-routerAdd("POST", "/plan", (e) => { const b = e.requestInfo().body; $app.store().set("plan", toString(b.plan)); $app.store().set("said", ""); $app.store().set("mails", "[]"); $app.store().set("mailfails", !!b.mailfails); return e.string(200, "") })
+// An email goes out beside its request's answer: what began to send one (the innermost handler, or the one-time password that
+// was stored), and how the sending ended (the outermost handler). A server sets its "try again later" guard after that.
+$app.onRecordRequestVerificationRequest().bind({ priority: 9999, func: (e) => { const sends = e.record && !e.record.verified(); e.next(); if (sends) $app.store().set("sending", "VerificationEmail") } })
+$app.onRecordRequestPasswordResetRequest().bind({ priority: 9999, func: (e) => { e.next(); $app.store().set("sending", "PasswordResetEmail") } })
+onRecordAfterCreateSuccess((e) => { $app.store().set("sending", "otp " + e.record.id); e.next() }, "_otps")
+$app.onMailerRecordPasswordResetSend().bind({ priority: -9999, func: (e) => { let how = "failed"; try { e.next(); how = "sent" } finally { $app.store().set("sent", how) } } })
+$app.onMailerRecordOTPSend().bind({ priority: -9999, func: (e) => { let how = "failed"; try { e.next(); how = "sent" } finally { $app.store().set("sent", how) } } })
+routerAdd("GET", "/sending", (e) => {
+  const [what, otp] = ($app.store().get("sending") || "").split(" "), how = $app.store().get("sent"), gone = (id) => { try { $app.findRecordById("_otps", id); return false } catch { return true } }
+  const over = !what || (what === "otp" ? how === "sent" || (how === "failed" && gone(otp)) : (what === "PasswordResetEmail" && how === "failed") || Object.keys($app.store().getAll()).some((k) => k.startsWith("@limit" + what + "_")))
+  if (over) $app.store().set("sending", "")
+  return e.string(200, over ? "over" : "sending")
+})
+routerAdd("POST", "/plan", (e) => { const b = e.requestInfo().body; $app.store().set("sending", ""); $app.store().set("sent", ""); for (const k of Object.keys($app.store().getAll())) if (k.startsWith("@limit")) $app.store().remove(k); $app.store().set("plan", toString(b.plan)); $app.store().set("said", ""); $app.store().set("mails", "[]"); $app.store().set("mailfails", !!b.mailfails); return e.string(200, "") })
 routerAdd("GET", "/said", (e) => e.json(200, { said: $app.store().get("said") || "", mails: JSON.parse($app.store().get("mails") || "[]") }))
 `;
 const show = String.raw`
@@ -54,12 +67,15 @@ export async function prepare(p, r) {
   p.names = { pb: JSON.parse(x.pb.text).f1, sb: JSON.parse(x.sb.text).f1 };
 }
 const J = JSON.stringify, errors = ['throw new BadRequestError("no", { a: new ValidationError("c", "m") })', 'throw new ForbiddenError()', 'throw new Error("plain")', 'throw new ApiError(418, "tea", null)', 'throw new ValidationError("code", "message")', 'throw "text"', 'return e.json(202, { mine: 1 })', 'return e.string(200, "own answer")', 'return null'];
-/** What code can do with the event of a hook. (After e.next() of a request for an email only a word: the email is on its way beside it.) */
+/**
+ * What code can do with the event of a hook. (After e.next() of a request for an email only a word: the email is on its way
+ * beside it. A one-time password's record that can't be stored is in tests/probe/hook-events-js-probe.mjs: a known difference.)
+ */
 function change(r, h) {
   const name = { record: ['e.record.set("name", "changed")', 'e.record.setVerified(true)', 'e.record.set("avatar", "x")', 'e.record.withCustomData(true); e.record.set("extra", { a: [1] })', 'e.record.hide("name")', 'e.record.setEmailVisibility(true)', 'say(S(e.record.email()) + e.record.verified())', 'e.record = $app.findRecordById("users", "fuzzuser0000001")'] };
   const own = {
     onRecordAuthRequest: [...name.record, 'e.meta = { x: 1, y: [null] }', 'e.meta = { x: 1 }; e.meta.x = 2; e.meta.list = [1]; e.meta.list.push(2)', 'if (e.meta) e.meta.more = true', 'e.token = "mine"', 'e.token = ""', 'e.authMethod = "x"', 'say(S(e.meta))'], onRecordAuthWithPasswordRequest: [...name.record, 'e.password = "pass-ann-123"', 'e.password = ""', 'e.identity = "bob@example.test"', 'say(e.identity + e.identityField + e.password.length)'],
-    onRecordRequestEmailChangeRequest: [...name.record, 'e.newEmail = "other@example.test"', 'e.newEmail = "x"', 'say(e.newEmail)'], onRecordConfirmEmailChangeRequest: [...name.record, 'e.newEmail = "other@example.test"', 'say(e.newEmail)'], onRecordRequestOTPRequest: [...name.record, 'e.password = "12345678"', 'say(e.password.length)'], onRecordAuthWithOTPRequest: [...name.record, 'say(S(e.otp && e.otp.sentTo()))'],
+    onRecordRequestEmailChangeRequest: [...name.record, 'e.newEmail = "other@example.test"', 'e.newEmail = "x"', 'say(e.newEmail)'], onRecordConfirmEmailChangeRequest: [...name.record, 'e.newEmail = "other@example.test"', 'say(e.newEmail)'], onRecordRequestOTPRequest: [...name.record, 'e.password = "12345678"', 'say(e.password.length)'], onRecordAuthWithOTPRequest: [...name.record.filter((x) => !/avatar/.test(x)), 'say(S(e.otp && e.otp.sentTo()))'],
     onCollectionsListRequest: ['e.collections = e.collections.slice(0, 1)', 'e.result.totalItems = 3', 'e.result.page = 7', 'say(e.collections.length > 5)', 'e.result.items = []', 'e.collections.forEach((c) => { c.name = c.name + "x" })'], onCollectionsImportRequest: ['e.deleteMissing = false', 'say(e.collectionsData.length)', 'e.collectionsData[0].name = "renamed" + e.collectionsData[0].name', 'e.collectionsData = []', 'e.collectionsData.pop()', 'e.collectionsData[0].listRule = ""', 'e.collectionsData[0].fields.push({ name: "b", type: "bool" })'],
     onSettingsListRequest: ['e.settings.meta.appName = "shown"', 'say(e.settings.meta.appName)', 'e.settings.logs.maxDays = 99'], onSettingsUpdateRequest: ['e.newSettings.meta.appName = "by hook"', 'e.newSettings.logs.maxDays = -5', 'say(e.oldSettings.meta.appName + "/" + e.newSettings.meta.appName)', 'e.newSettings.batch.maxRequests = 9', 'e.oldSettings.meta.appName = "z"'], onSettingsReload: ['say("reloaded " + $app.settings().meta.appName)'],
     onFileDownloadRequest: ['e.servedName = "other name.txt"', 'say(e.servedPath.split("/").length + e.fileField.name)', 'e.servedPath = "nope"', 'e.servedPath = e.servedPath + "x"', 'e.response.header().set("X-Own", "1")', 'e.response.header().set("Content-Disposition", "attachment")', 'say(e.record.id)'], onFileTokenRequest: ['e.token = "mine"', 'e.token = ""', 'say(S(e.record && e.record.id))'],
@@ -75,7 +91,12 @@ const plan = (r, likely) => {
   return out;
 };
 const collectionPoints = (kind) => [`onCollection${kind}Request`, 'onCollectionValidate', ...Object.keys(points).filter((h) => new RegExp(`^onCollection(${kind}|${kind}Execute|After${kind}Success|After${kind}Error)$`).test(h))];
-/** An email goes out after its request was answered: waits until both servers say the same, 2 seconds at most. */
+/** Waits until both servers are done with the email that a request asked for. One whose sending ended in a Go panic never says so. */
+async function sent(p) {
+  for (const end = Date.now() + 5000; Date.now() < end; await new Promise((d) => setTimeout(d, 10))) if ((await Promise.all([p.pb, p.sb].map(async (s) => (await p.ask(s, { path: '/sending' })).text))).every((t) => t === 'over')) return;
+  p.unsent = (p.unsent ?? 0) + 1;
+}
+/** What the hooks of a realtime client said comes beside the answers: waits until both servers say the same, 2 seconds at most. */
 async function settled(p, normal) {
   for (const end = Date.now() + 2000; Date.now() < end; await new Promise((d) => setTimeout(d, 20))) { const [a, b] = await Promise.all([p.pb, p.sb].map(async (s) => normal(p.mask(s, (await p.ask(s, { path: '/said' })).text)).replace(/<token>|<strong>\w+<\/strong>/g, '#'))); if (a === b) { if (p.calm === a) { p.calm = undefined; return; } p.calm = a; } }
 }
@@ -105,14 +126,14 @@ export async function step(p, r) {
   const code = plan(r, likely), note = `${kind} ${J(requests)} with ${J(code)}`, seen = { shownHeaders: ['x-own', 'content-disposition'], normal: places };
   await p.send({ method: 'POST', path: '/plan', body: { plan: J(code), mailfails: r.chance(0.08) } });
   for (let x of requests) {
-    if (x === 'otp') { await settled(p, sorted); const last = p.last, id = (s) => { try { return JSON.parse(last[s.kind].text).otpId ?? 'nope'; } catch { return 'nope'; } }, mails = {}; for (const s of [p.pb, p.sb]) mails[s.kind] = /<strong>(\w+)<\/strong>/.exec((await p.ask(s, { path: '/said' })).text)?.[1] ?? 'x'; x = { method: 'POST', path: '/api/collections/users/auth-with-otp', body: (s) => ({ otpId: id(s), password: mails[s.kind] }) }; }
-    else if (Array.isArray(x)) { await settled(p, sorted); const t = await tokens(p), [route, body] = x; x = { method: 'POST', path: `/api/collections/users/${route}`, body: (s) => ({ token: t[s.kind], ...body }) }; }
+    if (x === 'otp') { await sent(p); const last = p.last, id = (s) => { try { return JSON.parse(last[s.kind].text).otpId ?? 'nope'; } catch { return 'nope'; } }, mails = {}; for (const s of [p.pb, p.sb]) mails[s.kind] = /<strong>(\w+)<\/strong>/.exec((await p.ask(s, { path: '/said' })).text)?.[1] ?? 'x'; x = { method: 'POST', path: '/api/collections/users/auth-with-otp', body: (s) => ({ otpId: id(s), password: mails[s.kind] }) }; }
+    else if (Array.isArray(x)) { await sent(p); const t = await tokens(p), [route, body] = x; x = { method: 'POST', path: `/api/collections/users/${route}`, body: (s) => ({ token: t[s.kind], ...body }) }; }
     p.last = await p.send(x, { ...seen, note });
   }
   if (sse) await realtime(p, r, note);
   // (PocketBase sends to a client's topics in Go's random map order)
   const said = (t) => (sse ? sorted(t).replace(/"said":"(.*)"/, (_, x) => `"said":"${x.split('\\n').sort().join('\\n')}"`) : sorted(t)).replace(/TypeError: [^"\\]*/g, 'TypeError').replace(/(?:\\n\\tat (?:(?!\\n|").)*)+(?:\\n(?=\\n))?/g, '').replace(/onRealtimeMessageSend: caught GoError: [^\\]*\\n/g, '').replace(/ at (?:anonymous \()?(?:<input>|<eval>|[^" ]*\.js):\d+:\d+(?:\(\d+\))?\)?/g, '').replace(/(Your one-time password is: <strong>|"password":")\w+/g, '$1#');
-  if (/password|otp|reset|verify|email|realtime/.test(kind)) await settled(p, said);
+  if (/otp|reset|verify/.test(kind)) await sent(p); else if (sse) await settled(p, said);
   await p.send({ path: '/said' }, { note: `what the hooks saw: ${note}`, normal: said });
   await p.send({ method: 'POST', path: '/plan', body: { plan: '{}' } });
   // ---- what is stored now, and both servers the same again ----

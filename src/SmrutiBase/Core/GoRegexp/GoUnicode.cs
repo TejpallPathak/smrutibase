@@ -81,6 +81,14 @@ internal static partial class GoUnicode
         return l != r ? l : ConvertCase(UpperCase, r, cr);
     }
 
+    /// <summary>unicode.ToUpper: one code point for another, without a language's own rules.</summary>
+    internal static int ToUpper(int r) =>
+        r < 0x80 ? r is >= 'a' and <= 'z' ? r - 32 : r : LookupCaseRange(r) is >= 0 and var cr ? ConvertCase(UpperCase, r, cr) : r;
+
+    /// <summary>unicode.ToLower.</summary>
+    internal static int ToLower(int r) =>
+        r < 0x80 ? r is >= 'A' and <= 'Z' ? r + 32 : r : LookupCaseRange(r) is >= 0 and var cr ? ConvertCase(LowerCase, r, cr) : r;
+
     /// <summary>
     /// unicode.IsPrint: the Latin-1 table (printable ASCII and U+00A1–U+00FF but U+00AD), then categories L, M, N, P
     /// and S.

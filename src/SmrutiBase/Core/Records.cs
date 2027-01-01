@@ -218,6 +218,16 @@ public sealed partial class Rec : IModel
     internal object? OriginalValue(string name) =>
         Collection.ColumnIndex.TryGetValue(name, out var i) ? (_original ?? Values)[i] : null;
 
+    internal const string TokenKeyChangedKey = "tokenKeyChanged";
+
+    /// <summary>
+    /// Whether an auth record got a new tokenKey since it was read, as with a new password or email. Its JSON says so with
+    /// "tokenKeyChanged": true, and the SDK then forgets the sign-in, whose token no longer works.
+    /// </summary>
+    internal bool TokenKeyChanged =>
+        _original is { } before && !IsNew && Collection.IsAuth && Collection.ColumnIndex.TryGetValue("tokenKey", out var i)
+        && before[i] is string { Length: > 0 } old && !old.Equals(Values[i]);
+
     /// <summary>A field's value as last stored: after a save, what was written; before, the loaded value. PocketBase
     /// reads these back from the database where it needs them (old file names, the tokenKey check).</summary>
     internal object? StoredValue(string name) =>
@@ -684,7 +694,7 @@ internal static class RecordJson
 
     public static void Write(Utf8JsonWriter w, Rec rec, AuthInfo? viewer, Picker? picker = null)
     {
-        if (rec.Visibility is not null || rec.EmailVisibilityOverride is not null || rec.ExportCustomData)
+        if (rec.Visibility is not null || rec.EmailVisibilityOverride is not null || rec.ExportCustomData || rec.TokenKeyChanged)
         {
             Enter();
             try { WriteCustomized(w, rec, viewer, picker); }
@@ -759,9 +769,11 @@ internal static class RecordJson
         var vis = rec.Visibility;
         var keys = new List<string>(c.OutputKeys);
         if (rec.Expand is not null) keys.Add("expand");
+        var newTokenKey = rec.TokenKeyChanged;
+        if (newTokenKey && !keys.Contains(Rec.TokenKeyChangedKey)) keys.Add(Rec.TokenKeyChangedKey);
         if (rec.ExportCustomData)
             foreach (var key in rec.CustomData().Keys)
-                if (!c.ColumnIndex.ContainsKey(key) && key is not ("collectionId" or "collectionName" or "expand")) keys.Add(key);
+                if (!c.ColumnIndex.ContainsKey(key) && key is not ("collectionId" or "collectionName" or "expand") && !(newTokenKey && key == Rec.TokenKeyChangedKey)) keys.Add(key);
         keys.Sort(StringComparer.Ordinal);
 
         rec.RefuseBrokenJson();
@@ -778,6 +790,10 @@ internal static class RecordJson
                     continue;
                 case "collectionName":
                     if (custom != false) WriteString(w, key, c.Name, pick);
+                    continue;
+                case Rec.TokenKeyChangedKey when newTokenKey && custom != false:
+                    if (pick.IsWhole) w.WriteBoolean(key, true);
+                    else WritePicked(w, key, pick, x => x.WriteBoolean(key, true));
                     continue;
                 case "expand" when !c.ColumnIndex.ContainsKey(key):
                     if (custom != false) WriteExpand(w, rec, viewer, pick.Fields);

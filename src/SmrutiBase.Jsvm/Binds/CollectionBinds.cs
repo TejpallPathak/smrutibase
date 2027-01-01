@@ -424,7 +424,7 @@ internal static class CollectionBinds
         : c.Any(index) as Dictionary<string, object?> ?? AnyMap(c.Vm, c[index]);
 
     /// <summary>A map[string]any from an object: a Map's pairs, or its own names, each value as Go's any; nothing from a Go value.</summary>
-    static Dictionary<string, object?> AnyMap(JsVm vm, JSValue v)
+    internal static Dictionary<string, object?> AnyMap(JsVm vm, JSValue v)
     {
         var map = new Dictionary<string, object?>(StringComparer.Ordinal);
         if (vm.GetHost(v) is not null) return map;
@@ -598,11 +598,11 @@ internal static class CollectionBinds
         .Text("tokenURL", p => p.TokenUrl, (p, v) => p.TokenUrl = v)
         .Text("userInfoURL", p => p.UserInfoUrl, (p, v) => p.UserInfoUrl = v)
         .Text("displayName", p => p.DisplayName, (p, v) => p.DisplayName = v)
-        .Property("extra", (vm, p) => vm.ToJs(p.Extra is null ? null : GoCast.Plain(Json.Parse(p.Extra).RootElement)), (vm, p, v) =>
+        .Property("extra", (vm, p) => LiveViews.ToJs(vm, p.ExtraMap), (vm, p, v) =>
         {
             // a map[string]any
             if (v.IsNullish) p.Extra = null;
-            else if (v.IsObject) p.Extra = GoJsonWriter.TryMarshal(AnyMap(vm, v));
+            else if (v.IsObject) p.ExtraMap = vm.ProxyGoValue(v) as Dictionary<string, object?> ?? AnyMap(vm, v);
             else FilesystemBinds.Fail(vm, "could not convert " + SecurityBinds.GoString(vm, v) + " to map[string]interface {}");
         })
         .JsonFields()

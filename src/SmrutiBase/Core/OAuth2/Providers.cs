@@ -160,6 +160,9 @@ internal static class Providers
         catch (GoJsonException ex) { throw new OAuth2Exception(ex.Message); }
     }
 
+    // A provider that has no user names: one is made from the name that people see (PocketBase's toUsername).
+    private static void Named(AuthUser u, string name) => (u.Name, u.Username) = (name, Inflector.Slugify(name, ""));
+
     private static AuthUser NewUser(JsonElement raw, OAuth2Token t) => new()
     {
         RawUser = raw, AccessToken = t.AccessToken, RefreshToken = t.RefreshToken, Expiry = t.ExpiryText,
@@ -298,7 +301,7 @@ internal static class Providers
         var d = Decode(await p.FetchRawUserInfoAsync(t, ct), Struct(("id", Str), ("name", Str), ("login", Str), ("avatar_url", Str), ("status", Str)));
         if (GoJson.Str(d, "status") != "active") throw new OAuth2Exception($"Box user account is not active (status: \"{GoJson.Str(d, "status")}\")");
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "id"); u.Name = GoJson.Str(d, "name"); u.AvatarUrl = GoJson.Str(d, "avatar_url"); u.Email = GoJson.Str(d, "login");
+        u.Id = GoJson.Str(d, "id"); Named(u, GoJson.Str(d, "name")); u.AvatarUrl = GoJson.Str(d, "avatar_url"); u.Email = GoJson.Str(d, "login");
         return u;
     }
 
@@ -327,7 +330,7 @@ internal static class Providers
         var d = Decode(await p.FetchRawUserInfoAsync(t, ct), Struct(("id", Str), ("name", Str), ("email", Str),
             ("picture", Struct(("data", Struct(("url", Str)))))));
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "id"); u.Name = GoJson.Str(d, "name"); u.Email = GoJson.Str(d, "email"); u.AvatarUrl = GoJson.Str(d, "picture", "data", "url");
+        u.Id = GoJson.Str(d, "id"); Named(u, GoJson.Str(d, "name")); u.Email = GoJson.Str(d, "email"); u.AvatarUrl = GoJson.Str(d, "picture", "data", "url");
         return u;
     }
 
@@ -345,7 +348,7 @@ internal static class Providers
     {
         var d = Decode(await p.FetchRawUserInfoAsync(t, ct), Struct(("sub", Str), ("name", Str), ("picture", Str), ("email", Str), ("email_verified", Bool)));
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "sub"); u.Name = GoJson.Str(d, "name"); u.AvatarUrl = GoJson.Str(d, "picture");
+        u.Id = GoJson.Str(d, "sub"); Named(u, GoJson.Str(d, "name")); u.AvatarUrl = GoJson.Str(d, "picture");
         if (GoJson.Bool(d, "email_verified")) u.Email = GoJson.Str(d, "email");
         return u;
     }
@@ -382,7 +385,7 @@ internal static class Providers
     {
         var d = Decode(await p.FetchRawUserInfoAsync(t, ct), Struct(("data", Struct(("union_id", Str), ("name", Str), ("avatar_url", Str)))));
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "data", "union_id"); u.Name = GoJson.Str(d, "data", "name"); u.AvatarUrl = GoJson.Str(d, "data", "avatar_url");
+        u.Id = GoJson.Str(d, "data", "union_id"); Named(u, GoJson.Str(d, "data", "name")); u.AvatarUrl = GoJson.Str(d, "data", "avatar_url");
         return u;
     }
 
@@ -411,7 +414,7 @@ internal static class Providers
     {
         var d = Decode(await p.FetchRawUserInfoAsync(t, ct), Struct(("account_id", Str), ("name", Str), ("email", Str), ("email_verified", Bool), ("avatar_url", Str)));
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "account_id"); u.Name = GoJson.Str(d, "name"); u.AvatarUrl = GoJson.Str(d, "avatar_url");
+        u.Id = GoJson.Str(d, "account_id"); Named(u, GoJson.Str(d, "name")); u.AvatarUrl = GoJson.Str(d, "avatar_url");
         if (GoJson.Bool(d, "email_verified")) u.Email = GoJson.Str(d, "email");
         return u;
     }
@@ -430,7 +433,7 @@ internal static class Providers
     {
         var d = Decode(await p.FetchRawUserInfoAsync(t, ct), Struct(("id", Str), ("displayName", Str), ("mail", Str)));
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "id"); u.Name = GoJson.Str(d, "displayName");
+        u.Id = GoJson.Str(d, "id"); Named(u, GoJson.Str(d, "displayName"));
         var claim = GoJson.At(p.Extra, "idTokenEmailClaim") is { ValueKind: JsonValueKind.String } c ? c.GetString() : null;
         u.Email = claim switch
         {
@@ -474,7 +477,7 @@ internal static class Providers
         if (!GoJson.Bool(d, "data", "me", "enabled")) throw new OAuth2Exception("the monday.com user account is not enabled");
         var u = NewUser(d, t);
         string V(string k) => GoJson.Str(d, "data", "me", k);
-        u.Id = V("id"); u.Name = V("name"); u.AvatarUrl = V("photo_small");
+        u.Id = V("id"); Named(u, V("name")); u.AvatarUrl = V("photo_small");
         if (GoJson.Bool(d, "data", "me", "is_verified")) u.Email = V("email");
         return u;
     }
@@ -493,7 +496,7 @@ internal static class Providers
             ("id", Str), ("name", Str), ("object", Str), ("request_id", Str), ("type", Str)));
         var u = NewUser(d, t);
         string V(params string[] k) => GoJson.Str(d, ["bot", "owner", "user", .. k]);
-        u.Id = V("id"); u.Name = V("name"); u.Email = V("person", "email"); u.AvatarUrl = V("avatar_url");
+        u.Id = V("id"); Named(u, V("name")); u.Email = V("person", "email"); u.AvatarUrl = V("avatar_url");
         return u;
     }
 
@@ -563,7 +566,7 @@ internal static class Providers
     {
         var d = Decode(await AppleRaw(p, t, ct), Struct(("email_verified", Any), ("email", Str), ("sub", Str), ("name", Str)));
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "sub"); u.Name = GoJson.Str(d, "name");
+        u.Id = GoJson.Str(d, "sub"); Named(u, GoJson.Str(d, "name"));
         if (GoJson.CastBool(GoJson.At(d, "email_verified"))) u.Email = GoJson.Str(d, "email");
         return u;
     }
@@ -586,7 +589,7 @@ internal static class Providers
             ("status", Str), ("name", Str), ("avatar", Str)))))));
         if (GoJson.Str(d, "data", "Attributes", "status") != "active") throw new OAuth2Exception("the user is not active");
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "data", "id"); u.Name = GoJson.Str(d, "data", "Attributes", "name"); u.AvatarUrl = GoJson.Str(d, "data", "Attributes", "avatar");
+        u.Id = GoJson.Str(d, "data", "id"); Named(u, GoJson.Str(d, "data", "Attributes", "name")); u.AvatarUrl = GoJson.Str(d, "data", "Attributes", "avatar");
         return u;
     }
 
@@ -594,7 +597,7 @@ internal static class Providers
     {
         var d = Decode(await p.FetchRawUserInfoAsync(t, ct), Struct(("id", Str), ("display_name", Str), ("images", Slice(Struct(("url", Str))))));
         var u = NewUser(d, t);
-        u.Id = GoJson.Str(d, "id"); u.Name = GoJson.Str(d, "display_name");
+        u.Id = GoJson.Str(d, "id"); Named(u, GoJson.Str(d, "display_name"));
         if (GoJson.Items(d, "images") is [var first, ..]) u.AvatarUrl = GoJson.Str(first, "url");
         return u;
     }

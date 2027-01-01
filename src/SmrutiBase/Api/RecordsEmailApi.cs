@@ -21,31 +21,27 @@ internal static partial class RecordsApi
         g.Post("/confirm-email-change", e => ConfirmEmailChange(e, s, e.PathValue("collection"))).Bind(Apis.CollectionPathRateLimit("", "confirmEmailChange"));
     }
 
-    /// <summary>PocketBase's app.Store() keys that stop a second e-mail for 2 minutes (cleared at restart, kept in memory).</summary>
-    private static readonly ConcurrentDictionary<string, long> ResendKeys = new(StringComparer.Ordinal);
+    // The keys in app.Store() that stop a second e-mail for 2 minutes. They are where PocketBase has them, so a hook can take
+    // one away to let the next e-mail through.
+    private const string VerificationGuard = "@limitVerificationEmail_", PasswordResetGuard = "@limitPasswordResetEmail_";
 
-    private static bool HasResendKey(string key)
-    {
-        if (!ResendKeys.TryGetValue(key, out var until)) return false;
-        if (until > Environment.TickCount64) return true;
-        ResendKeys.TryRemove(key, out _);
-        return false;
-    }
+    private static string VerificationResendKey(Rec r) => VerificationGuard + r.Collection.Id + r.Id;
+    private static string PasswordResetResendKey(Rec r) => PasswordResetGuard + r.Collection.Id + r.Id;
 
-    private static void SetResendKey(string key)
+    private static void SetResendKey(AppState s, string key)
     {
-        var now = Environment.TickCount64;
-        ResendKeys[key] = now + 120_000;
-        if (ResendKeys.Count > 10_000)
-            foreach (var (k, until) in ResendKeys)
-                if (until <= now) ResendKeys.TryRemove(k, out _);
+        var store = s.App.Store();
+        store.Set(key, new Dictionary<string, object?>()); // Go's struct{}{}
+        _ = Task.Delay(TimeSpan.FromMinutes(2)).ContinueWith(_ => store.Remove(key), TaskScheduler.Default);
     }
 
     /// <summary>Forgets the resend guards, as PocketBase's restart after a restore does.</summary>
-    internal static void ClearResendKeys() => ResendKeys.Clear();
-
-    private static string VerificationResendKey(Rec r) => "@limitVerificationEmail_" + r.Collection.Id + r.Id;
-    private static string PasswordResetResendKey(Rec r) => "@limitPasswordResetEmail_" + r.Collection.Id + r.Id;
+    internal static void ClearResendKeys(AppState s)
+    {
+        var store = s.App.Store();
+        foreach (var key in store.Keys())
+            if (key.StartsWith(VerificationGuard, StringComparison.Ordinal) || key.StartsWith(PasswordResetGuard, StringComparison.Ordinal)) store.Remove(key);
+    }
 
     private static Task NoContent(HttpContext ctx)
     {
@@ -107,7 +103,7 @@ internal static partial class RecordsApi
         // An unknown address, a recent request or a verified record all answer 204 without an e-mail.
         if (rec is null) throw NoContentThen(ctx, NoRecordError(c, email));
         var resendKey = VerificationResendKey(rec);
-        if (rec.RawGet("verified") is not (1L or true) && HasResendKey(resendKey))
+        if (rec.RawGet("verified") is not (1L or true) && s.App.Store().Has(resendKey))
             throw NoContentThen(ctx, "try again later - you've already requested a verification email");
 
         await s.App.RecordRequestVerificationRequestHook.Trigger(new RecordRequestVerificationRequestEvent(e, c, rec), async ve =>
@@ -122,7 +118,7 @@ internal static partial class RecordsApi
             {
                 try { await Mailer.SendRecordVerificationAsync(s, target); }
                 catch (Exception ex) { s.Logs.AddApp(8, "Failed to send verification email", ("error", ex.Message)); }
-                SetResendKey(resendKey);
+                SetResendKey(s, resendKey);
             });
             await WriteAfterSuccessTx(true, s, () => NoContent(ctx));
         });
@@ -166,7 +162,7 @@ internal static partial class RecordsApi
                 await SaveAuthRecordAsync(s, updated, "An error occurred while saving the verified state.");
                 ve.Record = updated;
             }
-            ResendKeys.TryRemove(VerificationResendKey(ve.Record), out _);
+            s.App.Store().Remove(VerificationResendKey(ve.Record));
             await WriteAfterSuccessTx(true, s, () => NoContent(ctx));
         });
     }
@@ -191,7 +187,7 @@ internal static partial class RecordsApi
 
         var rec = FindByEmail(s, c, email) ?? throw NoContentThen(ctx, NoRecordError(c, email));
         var resendKey = PasswordResetResendKey(rec);
-        if (HasResendKey(resendKey)) throw NoContentThen(ctx, "try again later - you've already requested a password reset email");
+        if (s.App.Store().Has(resendKey)) throw NoContentThen(ctx, "try again later - you've already requested a password reset email");
 
         await s.App.RecordRequestPasswordResetRequestHook.Trigger(new RecordRequestPasswordResetRequestEvent(e, c, rec), pe =>
         {
@@ -204,7 +200,7 @@ internal static partial class RecordsApi
                     s.Logs.AddApp(8, "Failed to send password reset email", ("error", ex.Message));
                     return;
                 }
-                SetResendKey(resendKey);
+                SetResendKey(s, resendKey);
             });
             return WriteAfterSuccessTx(true, s, () => NoContent(ctx));
         });
@@ -241,7 +237,7 @@ internal static partial class RecordsApi
             if (rec.RawGet("verified") is not (1L or true) && (rec.RawGet("email") as string ?? "") == Claim(token, "email")) updated.RawSet("verified", 1L);
             await SaveAuthRecordAsync(s, updated, "Failed to set new password.");
             if (ReferenceEquals(pe.Record, rec)) pe.Record = updated;
-            ResendKeys.TryRemove(PasswordResetResendKey(rec), out _);
+            s.App.Store().Remove(PasswordResetResendKey(rec));
             await WriteAfterSuccessTx(true, s, () => NoContent(ctx));
         });
     }

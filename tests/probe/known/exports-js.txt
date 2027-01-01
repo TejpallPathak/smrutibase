@@ -1,20 +1,16 @@
-- something that is no field: null []
-- the store: object null false
 - toString: "["
 - something that is no field: (json: TypeError: Do not know how to serialize a BigInt) []
 - the store: object (json: TypeError: Do not know how to serialize a BigInt) false
 - String: throws TypeError: Cannot convert a Symbol value to a string
 - a date field: "11024-02-03 04:05:06.789Z"
 - toString: "{\"d\""
-- String: throws TypeError: Could not convert &{Object 0x<address> <nil> true map[a:1] [a] 0 0 <nil> map[]} (*goja.baseObject) to primitive
+- String: throws TypeError: Could not convert &{0x<address> <nil> 0x<address> [1]} (*goja.tinyObject) to primitive
 - toString: "{\"a\""
-+ something that is no field: [] []
-+ the store: object [] true
 + toString: ""
-+ something that is no field: (json: TypeError: BigInt are forbidden in JSON.stringify) []
-+ the store: object (json: TypeError: BigInt are forbidden in JSON.stringify) false
++ something that is no field: (json: TypeError: BigInt values are forbidden in JSON.stringify) []
++ the store: object (json: TypeError: BigInt values are forbidden in JSON.stringify) false
 + String: throws TypeError: cannot convert symbol to string
 + a date field: ""
 + toString: ""
-+ String: throws TypeError: toPrimitive
++ String: throws TypeError: cannot convert object to primitive value
 + toString: ""

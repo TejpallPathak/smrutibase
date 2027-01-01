@@ -25,9 +25,8 @@ internal class JsException : ScriptException
 
     /// <summary>
     /// The error as goja's <c>Exception.Error()</c> writes it, which PocketBase prints and logs: the thrown value,
-    /// then " at " and the innermost frame ("fn (file:line:col)"). goja also writes its bytecode position in
-    /// parentheses after the column, which QuickJS-ng doesn't have. A syntax error is written as goja's compiler
-    /// writes it, the position inside the message: "SyntaxError: file: Line 3:2 message".
+    /// then " at " and the innermost frame ("fn (file:line:col)"), or the place of a syntax error. goja also writes its
+    /// bytecode position in parentheses after the column, which QuickJS-ng doesn't have.
     /// </summary>
     public string GojaText
     {
@@ -43,12 +42,6 @@ internal class JsException : ScriptException
             // for either.
             foreach (var unnamed in (ReadOnlySpan<string>)["<anonymous> (", "<eval> ("])
                 if (first.StartsWith(unnamed, StringComparison.Ordinal) && first.EndsWith(')')) first = first[unnamed.Length..^1];
-            if (CompileError && System.Text.RegularExpressions.Regex.Match(first, @"^(.*):(\d+):(\d+)$") is { Success: true } m)
-            {
-                var prefix = (JsName ?? "SyntaxError") + ": ";
-                var text = Message.StartsWith(prefix, StringComparison.Ordinal) ? Message[prefix.Length..] : Message;
-                return prefix + m.Groups[1].Value + ": Line " + m.Groups[2].Value + ":" + m.Groups[3].Value + " " + text;
-            }
             return Message + " at " + first;
         }
     }

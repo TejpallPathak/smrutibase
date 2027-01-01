@@ -46,8 +46,9 @@ internal static class FlagBinds
         if (kind == GoFlagKind.String) return v.IsNullish ? "" : SecurityBinds.GoString(vm, v);
         if (kind == GoFlagKind.Float64) return v.IsNullish ? 0d : vm.ToNumber(v);
         if (kind == GoFlagKind.Float32) return v.IsNullish ? 0d : (double)(float)vm.ToNumber(v);
-        var n = kind == GoFlagKind.Uint16 || kind == GoFlagKind.Int32 || kind == GoFlagKind.Uint32 ? JsConvert.UInt32(vm, v) : SecurityBinds.GoInt64(vm, v);
-        if (Widths.TryGetValue(kind, out var bits)) n = kind.Zero() is ulong ? n & ((1L << bits) - 1) : n << (64 - bits) >> (64 - bits);
+        var narrow = Widths.TryGetValue(kind, out var bits);
+        var n = narrow ? JsConvert.UInt32(vm, v) : SecurityBinds.GoInt64(vm, v);
+        if (narrow) n = kind.Zero() is ulong ? n & ((1L << bits) - 1) : n << (64 - bits) >> (64 - bits);
         return kind.Zero() is ulong ? unchecked((ulong)n) : n;
     }
 
