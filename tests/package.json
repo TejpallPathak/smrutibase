@@ -7,7 +7,7 @@
     "frontends": "node frontends/run.mjs"
   },
   "dependencies": {
-    "eventsource": "5.1.7",
+    "eventsource": "5.1.9",
     "playwright-core": "1.66.1",
     "pocketbase": "0.30.0",
     "typescript": "6.0.3"
